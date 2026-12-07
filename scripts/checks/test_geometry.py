@@ -1,0 +1,162 @@
+"""Geometry tests (2026-12-07): the exact contact geometry (exact_geometry.py) and the caches built from OpenSHA.
+
+1. Primitives against brute force: segment-segment, point-triangle and triangle-triangle distances on random cases
+   (touching, crossing and separate), each against dense sampling (never longer than sampled; never shorter by more
+   than the sampling's resolution).
+2. OpenSHA's edges against the exact surfaces: geom2.csv's mid-depth edge midpoints (from OpenSHA's 1 km grid) against
+   the exact surfaces' edges, every subsection.
+3. OpenSHA's distances against the exact ones: near.csv's grid distance never shorter than contacts.csv's exact one,
+   and by how much it is longer.
+4. Geom.java's pre-filter (pairs whose centroids are more than DMAX + 55 km apart are never measured): safe if no two
+   subsections' surfaces reach more than 55 km from their centroids in total.
+5. Kagan angles: kagan.csv against an independent calculation (moment tensors' eigenvectors), every pair.
+
+    python test_geometry.py FAULT_SECTIONS WORK_DIR
+Prints one verdict per test; exit status 1 if any fails.
+"""
+import json
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+import exact_geometry as X                                    # noqa: E402
+from common import Work, kagan_from_tensors, read_csv_rows    # noqa: E402
+
+
+def brute_seg(p1, q1, p2, q2, n=400):
+    s = np.linspace(0, 1, n)[:, None]
+    A, B = p1 + s * (q1 - p1), p2 + s * (q2 - p2)
+    return np.sqrt(((A[:, None, :] - B[None, :, :]) ** 2).sum(-1)).min()
+
+
+def tri_points(a, b, c, n=60):
+    u, v = np.meshgrid(np.linspace(0, 1, n), np.linspace(0, 1, n))
+    m = (u + v) <= 1
+    u, v = u[m], v[m]
+    return a + u[:, None] * (b - a) + v[:, None] * (c - a)
+
+
+def brute_tri(T1, T2, n=60):
+    P, Q = tri_points(*T1, n=n), tri_points(*T2, n=n)
+    d = np.inf
+    for k in range(0, len(P), 400):
+        d = min(d, np.sqrt(((P[k:k + 400, None, :] - Q[None, :, :]) ** 2).sum(-1)).min())
+    return d
+
+
+def test_primitives(rng, log):
+    worst = dict(seg=0.0, tri=0.0)
+    bad = []
+    for k in range(300):
+        p1, q1, p2, q2 = rng.normal(size=(4, 3)) * rng.choice([0.1, 1, 10])
+        if k % 3 == 0:                      # touching: one end on the other segment
+            p2 = p1 + rng.random() * (q1 - p1)
+        ex, br = X.segseg(p1, q1, p2, q2), brute_seg(p1, q1, p2, q2)
+        res = np.linalg.norm(q1 - p1) / 399 + np.linalg.norm(q2 - p2) / 399
+        if ex > br + 1e-9 or br - ex > res:
+            bad.append(('segseg', k, ex, br))
+        worst['seg'] = max(worst['seg'], br - ex)
+    for k in range(120):
+        T1 = rng.normal(size=(3, 3)) * 5
+        T2 = rng.normal(size=(3, 3)) * 5 + (rng.normal(size=3) * (0 if k % 4 == 0 else rng.choice([1, 5, 20])))
+        ex, br = X.tritri(T1, T2), brute_tri(T1, T2)
+        res = 2 * max(np.ptp(T1, 0).max(), np.ptp(T2, 0).max()) / 59
+        if ex > br + 1e-9 or br - ex > res:
+            bad.append(('tritri', k, ex, br))
+        worst['tri'] = max(worst['tri'], br - ex)
+    ok = not bad
+    log(f'  {"PASS" if ok else "FAIL"}  primitives: 300 segment pairs, 120 triangle pairs against brute force'
+        f' (largest sampled excess {worst["seg"]:.2e}, {worst["tri"]:.2e} km)' + ('' if ok else f'; {len(bad)} wrong, e.g. {bad[0]}'))
+    return ok
+
+
+def test_edges(fs, W, log):
+    F = json.load(open(fs))['features']
+    SUB = X.surfaces(F)
+    xyz = X.frame(173.0, -41.5)
+    worst, who = 0.0, None
+    for i, S in enumerate(SUB):
+        T = xyz(S['tlon'], S['tlat'], S['up'])
+        B = xyz(S['blon'], S['blat'], S['lo'])
+        for k, ref in ((0, W.S[i]), (-1, W.E[i])):
+            mid = (T[k] + B[k]) / 2
+            dd = float(np.linalg.norm(mid - ref))
+            if dd > worst:
+                worst, who = dd, (i, 'start' if k == 0 else 'end')
+    ok = worst < 0.01
+    log(f'  {"PASS" if ok else "FAIL"}  edges: geom2.csv\'s mid-depth edge midpoints within {worst * 1000:.1f} m of the exact '
+        f'surfaces\' (worst: subsection {who[0]}, {who[1]} edge; limit 10 m)')
+    return ok, worst
+
+
+def test_distances(W, log):
+    near = {}
+    for t in read_csv_rows(os.path.join(W.work, 'near.csv'))[1]:
+        near[(int(t[0]), int(t[1]))] = float(t[2])
+    over, n, shorter = [], 0, []
+    for t in read_csv_rows(os.path.join(W.work, 'contacts.csv'))[1]:
+        i, j, ex = int(t[0]), int(t[1]), float(t[2])
+        g = near.get((i, j), near.get((j, i)))
+        if g is None:
+            continue
+        n += 1
+        over.append(g - ex)
+        if g < ex - 0.002:          # near.csv is rounded to 1 m, contacts.csv to 0.1 m
+            shorter.append((i, j, g, ex))
+    over = np.array(over)
+    ok = not shorter
+    log(f'  {"PASS" if ok else "FAIL"}  distances: OpenSHA\'s grid never shorter than exact on {n:,} pairs within 3 km '
+        f'(longer by median {np.median(over) * 1000:.0f} m, max {over.max() * 1000:.0f} m)' +
+        ('' if ok else f'; {len(shorter)} shorter, e.g. {shorter[0]}'))
+    return ok, float(over.max())
+
+
+def test_prefilter(fs, W, log, dmax_slack=55.0):
+    F = json.load(open(fs))['features']
+    SUB = X.surfaces(F)
+    rad = np.zeros(len(SUB))
+    for i, S in enumerate(SUB):
+        xyz = X.frame(S['tlon'][0], S['tlat'][0])
+        P = np.vstack([xyz(S['tlon'], S['tlat'], S['up']), xyz(S['blon'], S['blat'], S['lo'])])
+        c = P.mean(0)
+        rad[i] = np.sqrt(((P - c) ** 2).sum(1)).max()
+    top = np.sort(rad)[-2:].sum()
+    ok = top <= dmax_slack - 2.0      # 2 km margin for the centroid's definition (patch centres, not corners)
+    log(f'  {"PASS" if ok else "FAIL"}  pre-filter: the two widest subsections reach {top:.1f} km from their centroids in total '
+        f'(Geom.java skips pairs beyond DMAX + {dmax_slack:g} km; largest single reach {rad.max():.1f} km)')
+    return ok, top
+
+
+def test_kagan(W, log):
+    mech = W.mechanisms()
+    worst, n, who = 0.0, 0, None
+    for t in read_csv_rows(os.path.join(W.work, 'kagan.csv'))[1]:
+        i, j, k = int(t[0]), int(t[1]), float(t[2])
+        k2 = kagan_from_tensors(mech[i], mech[j])
+        n += 1
+        if abs(k - k2) > worst:
+            worst, who = abs(k - k2), (i, j, k, k2)
+    ok = worst <= 0.006
+    log(f'  {"PASS" if ok else "FAIL"}  Kagan angles: kagan.csv within {worst:.4f} deg of an independent calculation on {n:,} pairs'
+        + ('' if ok else f' (worst {who})'))
+    return ok, worst
+
+
+def run(fs, work, log=print):
+    rng = np.random.default_rng(0)
+    W = Work(work)
+    res = {}
+    res['primitives'] = test_primitives(rng, log)
+    res['edges'] = test_edges(fs, W, log)[0]
+    res['distances'] = test_distances(W, log)[0]
+    res['prefilter'] = test_prefilter(fs, W, log)[0]
+    res['kagan'] = test_kagan(W, log)[0]
+    return res
+
+
+if __name__ == '__main__':
+    r = run(sys.argv[1], sys.argv[2])
+    sys.exit(0 if all(r.values()) else 1)

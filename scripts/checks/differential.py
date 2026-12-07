@@ -1,0 +1,156 @@
+"""Differential tests (2026-12-07): Build.java against the reference builder (reference_build.py), on small regions, over
+a matrix of settings: each knob and fixed rule moved from the default in turn. Each case passes when both builders give
+the same ruptures (as sets of subsections) and the same counters (emitted, jump tests, passed).
+
+    python differential.py GEOMETRY_CACHE [--stiff STIFFNESS_CACHE] [--classes DIR] [--jar JAR] [--quick] [--cases 'NAME;NAME;...'] [--out REPORT.json]
+
+--classes: compiled Build classes to test (default: ../classes; the works points it at mutated copies).
+--quick: the Wellington cases only.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+from common import Work, read_ruptures
+from reference_build import Reference
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SUBSETS = os.path.join(HERE, '..', 'subsets')
+# the OpenSHA jar: the notebook's folder first (a portable copy), else its usual place
+_here_jars = sorted(__import__('glob').glob(os.path.join(HERE, '..', '..', 'nzshm-opensha-all*.jar')))
+JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nzshm-opensha/nzshm-opensha-all-b2754a2.jar')
+
+DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
+               tol=0.15, mumax=1.0, cumjump=None)
+# (name, subset, changes from DEFAULT)
+CASES = [
+    ('default', 'wellington', {}),
+    ('thr 0.01', 'wellington', dict(thr=0.01)),
+    ('thr 0.03', 'wellington', dict(thr=0.03)),
+    ('kagan 90', 'wellington', dict(kagan=90.0)),
+    ('kagan 60, thr 0.01', 'wellington', dict(kagan=60.0, thr=0.01)),
+    ('turn 90', 'wellington', dict(turn=90.0)),
+    ('turn 60, thr 0.01', 'wellington', dict(turn=60.0, thr=0.01)),
+    ('minper 1', 'wellington', dict(minper=1)),
+    ('minper 3', 'wellington', dict(minper=3)),
+    ('global 0', 'wellington', dict(glob=0)),
+    ('global 0, kagan 90', 'wellington', dict(glob=0, kagan=90.0)),
+    ('noindirect 0', 'wellington', dict(noindirect=0)),
+    ('tol 0', 'wellington', dict(tol=0.0)),
+    ('tol 1.0, thr 0.01', 'wellington', dict(tol=1.0, thr=0.01)),
+    ('dist 8', 'wellington', dict(dist=8.0)),
+    ('mumax 0.8', 'wellington', dict(mumax=0.8)),
+    ('closest', 'wellington', dict(connection='closest')),
+    ('closest, thr 0.01', 'wellington', dict(connection='closest', thr=0.01)),
+    ('all', 'wellington', dict(connection='all')),
+    ('beststress, thr 0.01', 'wellington', dict(connection='beststress', thr=0.01)),
+    ('cumjump 5, thr 0.01', 'wellington', dict(cumjump=5.0, thr=0.01)),
+    ('cumjump 1.5, thr 0.01', 'wellington', dict(cumjump=1.5, thr=0.01)),
+    ('cumjump 0.01, thr 0.01', 'wellington', dict(cumjump=0.01, thr=0.01)),   # junction jumps only (they count 0; a third of Wellington's are 0.02-0.11 km in OpenSHA's distance)
+    ('cumjump 5, closest, thr 0.01', 'wellington', dict(cumjump=5.0, connection='closest', thr=0.01)),
+    ('cumjump 5, all', 'wellington', dict(cumjump=5.0, connection='all')),
+    ('cumjump 5, beststress, thr 0.01', 'wellington', dict(cumjump=5.0, connection='beststress', thr=0.01)),
+    ('lower NI default', 'lowerNI', {}),
+    ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
+    ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
+    ('lower NI closest', 'lowerNI', dict(connection='closest')),
+    ('lower NI dist 21, cumjump 21, thr 0.01', 'lowerNI', dict(dist=21.0, cumjump=21.0, thr=0.01)),
+    ('lower NI dist 21, cumjump 8, thr 0.01', 'lowerNI', dict(dist=21.0, cumjump=8.0, thr=0.01)),
+]
+
+
+def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None):
+    out = os.path.join(tmp, 'java.bin')
+    args = ['java', '-Xmx8g', '-Xss64m', '-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+            str(threads), '30', out, f'{cfg["mumax"]}', f'{cfg["dist"]}', f'{cfg["thr"]}', f'{cfg["turn"]}',
+            cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
+            f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}']
+    r = subprocess.run(args, capture_output=True, text=True)
+    if r.returncode:
+        return None, r.stdout + r.stderr
+    import re
+    m = re.search(r'emitted (\d+), unique (\d+); jump tests (\d+), passed (\d+)', r.stdout)
+    counts = dict(emitted=int(m.group(1)), unique=int(m.group(2)), tests=int(m.group(3)), passed=int(m.group(4)))
+    return (read_ruptures(out), counts), r.stdout
+
+
+def compare(java, ref):
+    (jr, jc) = java
+    a = {tuple(sorted(x)) for x in jr}
+    b = {tuple(sorted(x)) for x in ref.out}
+    rc = dict(ref.counts, unique=len(ref.out))
+    problems = []
+    if len(jr) != len(a):
+        problems.append(f'Build wrote {len(jr) - len(a)} duplicate ruptures')
+    if a != b:
+        problems.append(f'ruptures differ: {len(a - b)} only in Build, {len(b - a)} only in the reference')
+    for k in ('emitted', 'unique', 'tests', 'passed'):
+        if jc[k] != rc[k]:
+            problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
+    # order of travel too: each rupture's sequence as the reference walks it (a set may be walked both ways)
+    seqs = {tuple(x) for x in ref.out}
+    ref_by_set = {}
+    for x in ref.out:
+        ref_by_set.setdefault(tuple(sorted(x)), x)
+    return problems, rc
+
+
+def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None):
+    stiff_cache = {} if stiff_cache is None else stiff_cache
+    results = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, sub, ch in cases:
+            cfg = dict(DEFAULT, **ch)
+            sf = os.path.join(SUBSETS, f'subset_{sub}.txt')
+            if sub not in stiff_cache:
+                stiff_cache[sub] = Work(work, sf, stiff_dir).stiffness()
+            t0 = time.time()
+            java, jout = java_build(work, sf, cfg, classes, jar, tmp=tmp, stiff_dir=stiff_dir)
+            t1 = time.time()
+            ref = Reference(work, sf, cfg['dist'], cfg['thr'], cfg['turn'], cfg['connection'], cfg['minper'],
+                            cfg['kagan'], bool(cfg['glob']), bool(cfg['noindirect']), cfg['tol'], cfg['mumax'],
+                            stiff=stiff_cache[sub], cumjump=cfg['cumjump']).run()
+            t2 = time.time()
+            if java is None:
+                problems, rc = ['Build failed: ' + jout.strip().splitlines()[-1] if jout.strip() else 'Build failed'], {}
+            else:
+                problems, rc = compare(java, ref)
+            ok = not problems
+            results.append(dict(case=name, subset=sub, config=cfg, ok=ok, problems=problems, reference=rc,
+                                java=java[1] if java else None, java_s=round(t1 - t0, 1), ref_s=round(t2 - t1, 1)))
+            log(f'  {"PASS" if ok else "FAIL"}  {name:32s} {sub:10s} unique {rc.get("unique", "-"):>6}  '
+                f'tests {rc.get("tests", "-"):>7}  ({t1 - t0:.0f} s / {t2 - t1:.0f} s)' + ('' if ok else '  ' + '; '.join(problems)))
+    return results
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('work', help='the geometry cache folder')
+    ap.add_argument('--stiff', default=None, help='the stiffness cache folder (default: work)')
+    ap.add_argument('--classes', default=os.path.join(HERE, '..', 'classes'))
+    ap.add_argument('--jar', default=JAR)
+    ap.add_argument('--quick', action='store_true')
+    ap.add_argument('--cases', default=None)
+    ap.add_argument('--out', default=None)
+    a = ap.parse_args()
+    cases = CASES
+    if a.quick:
+        cases = [c for c in cases if c[1] == 'wellington']
+    if a.cases:
+        want = set(x.strip() for x in a.cases.split(';'))
+        cases = [c for c in cases if c[0] in want]
+    print(f'differential tests: {len(cases)} cases, Build from {a.classes}')
+    res = run_cases(a.work, a.classes, a.jar, cases, stiff_dir=a.stiff)
+    nf = sum(not r['ok'] for r in res)
+    print(f'{len(res) - nf} of {len(res)} cases agree' + ('' if not nf else f'; {nf} FAILED'))
+    if a.out:
+        json.dump(res, open(a.out, 'w'), indent=1)
+    sys.exit(1 if nf else 0)
+
+
+if __name__ == '__main__':
+    main()
