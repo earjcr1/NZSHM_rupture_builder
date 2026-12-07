@@ -148,7 +148,16 @@ class Work:
         return self._stiff
 
 
-def pooled_median(stiff, j, sources, nmu):
+def friction_weights(nmu, taper_from):
+    """Integer weight of each friction value 0..(nmu-1)/100 in the pooled median: with a taper from taper_from, full
+    weight (M - T) up to it, then M - m, falling linearly to 0 at the last value (as Build.java); None: no taper."""
+    M, T = nmu - 1, (int(round(taper_from * 100)) if taper_from else None)
+    if T is None or T <= 0 or T >= M:
+        return None
+    return np.array([M - T if m <= T else M - m for m in range(nmu)], dtype=np.int64)
+
+
+def pooled_median(stiff, j, sources, nmu, wt=None):
     """Median over receiver j's patches x friction 0..(nmu-1)/100 of the dCFF from 1 m of slip on each source,
     summed over the sources in the order given (None if j has no stiffness)."""
     d = stiff.get(j)
@@ -173,7 +182,16 @@ def pooled_median(stiff, j, sources, nmu):
     pool = T[:, None] - mus[None, :] * S[:, None]
     if anycap:
         pool = pool + C.reshape(L, NM)[:, :nmu]
-    return float(np.median(pool))
+    if wt is None:
+        return float(np.median(pool))
+    # weighted median (friction taper): halfway between the smallest value whose cumulative weight reaches half the total
+    # and the smallest that exceeds it
+    v = pool.ravel()
+    w = np.tile(wt, L)
+    o = np.argsort(v, kind='stable')
+    s, c = v[o], np.cumsum(w[o])
+    W = c[-1]
+    return float(0.5 * (s[np.argmax(2 * c >= W)] + s[np.argmax(2 * c > W)]))
 
 
 def angle(a, b):
@@ -228,7 +246,7 @@ def run_settings(run_dir):
     else:
         work = stiff = r['WORK_DIR']
     tj = k.get('TOTAL_JUMP_KM', k.get('CUM_JUMP_KM'))     # (CUM_JUMP_KM: its first name, 2026-12-07)
-    return dict(dist=k.get('DIST_KM', tj), cumjump=tj, thr=k['DCFF_MIN_MPA'], turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
+    return dict(dist=k.get('DIST_KM', tj), cumjump=tj, taper=f.get('FRICTION_TAPER_FROM'), thr=k['DCFF_MIN_MPA'], turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'], raw=s)

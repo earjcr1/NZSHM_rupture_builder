@@ -72,6 +72,12 @@ MUTANTS = [
     ('Total jump: a junction jump counted at its distance, not 0',
      'm2.add(cl[q+2] == 1 ? 0 : cl[q+3]);',
      'm2.add(cl[q+3]);'),
+    ('Friction taper: weights one step off (M - m + 1)',
+     'WT[m] = m <= T0 ? M-T0 : M-m;',
+     'WT[m] = m <= T0 ? M-T0 : M-m+1;'),
+    ('Friction taper: the weighted median takes the lower middle value only',
+     'return 0.5*(lo+hi); }\n  static double wselect',
+     'return lo; }\n  static double wselect'),
     ('Cumulative jump: the running total not restored after a bestpair branch',
      'explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= je[2]; }',
      'explore(j, e, 1); visitedParent[parent[j]] = false; len--; }'),
@@ -79,7 +85,8 @@ MUTANTS = [
 
 # the cases each mutant faces (a subset of differential.CASES chosen to reach every rule)
 CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.01', 'minper 1', 'closest', 'tol 1.0, thr 0.01',
-                                         'cumjump 5, thr 0.01', 'cumjump 5, closest, thr 0.01', 'cumjump 0.01, thr 0.01')]
+                                         'cumjump 5, thr 0.01', 'cumjump 5, closest, thr 0.01', 'cumjump 0.01, thr 0.01',
+                                         'taper 0.8, thr 0.01', 'taper 0.8, closest, thr 0')]
 
 
 def compile_mutant(src_text, jar, outdir):

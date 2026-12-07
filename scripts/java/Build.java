@@ -5,12 +5,12 @@
 // (leading edge midpoint -> landing trailing edge midpoint, mid-depth) less than MAXTURN from the pre-jump direction, and
 // less than 90 deg from the post-jump direction (no pivot); both path tests skipped at a junction, where the leading and
 // trailing edges (each top to bottom) come within TOL km of each other (exact, edge_gaps.csv; the path's direction is then
-// mapping noise); post-jump direction less than MAXTURN from the pre-jump direction; and the Coulomb test: pooled median over receiver patches x friction 0..0.8 of the dCFF
+// mapping noise); post-jump direction less than MAXTURN from the pre-jump direction; and the Coulomb test: pooled median over receiver patches x friction 0..muMax (1.0 in the notebook; optionally tapered) of the dCFF
 // from 1 m slip on every subsection so far >= THR MPa (0.1 by default), and also without the last subsection (a jump right after a
 // rupture's first subsection therefore fails: option 1, the user's choice). At least 2 subsections.
 // MINPER (2026-12-07, the user's choice, default 2): at least that many subsections in every fault cluster (all of a
 // smaller fault): no switch, and no rupture recorded, until the current cluster has it.
-// CONNECTION 'closest' (2026-12-07, the user's choice, the default): one connection per pair of faults and direction of
+// CONNECTION 'closest' (2026-12-07, the user's choice; the notebook's default is now 'bestpair'): one connection per pair of faults and direction of
 // travel on the departing fault: the closest subsection pair (OpenSHA 3D distance) that passes the turn tests, exact ties
 // all kept; the Coulomb test still applies to it in each rupture's context. CONNECTION 'all': every passing landing.
 // CONNECTION 'bestpair' (option 1, 2026-12-07, the user's choice): on entering a fault, per neighbouring fault, only the departure
@@ -30,6 +30,8 @@ public class Build {
   static Set<Long> touching = new HashSet<>();   // fault-section pairs within TOL km (contacts.csv)
   static Set<Long> junction = new HashSet<>();   // edge pairs within TOL km (edge_gaps.csv): key ((i*n + j)*4 + ei*2 + ej)
   static boolean NOINDIRECT = true;
+  static int[] WT = null; static long WSUM;   // friction taper: integer weight of each friction value m (hundredths), and their sum; null: no taper
+  static final ThreadLocal<int[]> WBUF = ThreadLocal.withInitial(() -> new int[400*101]);
   static long CUMJUMP_M = Long.MAX_VALUE;   // the most a rupture may jump in total, metres (the sum of its jumps' near.csv distances); no limit by default
   static int[][][] candM;           // candM[s][d][q/3]: the jump distance (near.csv, metres) of cand[s][d]'s entry q; 0 at a junction
   static double[][] U;                 // unit forward (increasing index) travel vector of each subsection
@@ -50,7 +52,8 @@ public class Build {
   static double[] trail(int s, int d) { return d==0 ? Sx[s] : Ex[s]; }
 
   public static void main(String[] a) throws Exception {
-    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm]
+    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom]
+    // taperFrom: the friction from which each value's weight in the pooled median falls linearly to 0 at muMax (0 or absent: no taper)
     // distKm: the farthest single jump (candidate landings); totalJumpKm: the most a rupture may jump in total (0 or absent: no limit)
     // dir: the geometry cache (geom2, near, contacts, edge_gaps, kagan, mech); stiffDir: the stiffness cache (stiff_*.bin; default dir)
     String dir = a[0]; String subsetFile = a[1]; maxEmit = Long.parseLong(a[2]); int nth = Integer.parseInt(a[3]);
@@ -59,7 +62,12 @@ public class Build {
     if (a.length > 10) CONNECTION = a[10]; if (a.length > 11) MINPER = Integer.parseInt(a[11]); if (a.length > 12) MAXKAGAN = Double.parseDouble(a[12]); if (a.length > 13) GLOBAL = !a[13].equals("0"); if (a.length > 14) NOINDIRECT = !a[14].equals("0"); if (a.length > 15) TOL = Double.parseDouble(a[15]); String stiffDir = a.length > 16 ? a[16] : dir; if (a.length > 17 && Double.parseDouble(a[17]) > 0) CUMJUMP_M = Math.round(Double.parseDouble(a[17])*1000);
     System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? "; no indirect paths (non-consecutive faults may not touch)" : "")+"; mapping tolerance "+TOL+" km (junctions, touching)");
     System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km (a junction jump counts 0)" : "; no total jump limit"));
-    NMU = (int)Math.round(Double.parseDouble(a[6])*100) + 1; System.out.println("friction sweep 0.."+a[6]+" ("+NMU+" values)");
+    NMU = (int)Math.round(Double.parseDouble(a[6])*100) + 1; System.out.print("friction sweep 0.."+a[6]+" ("+NMU+" values)");
+    if (a.length > 18 && Double.parseDouble(a[18]) > 0 && Math.round(Double.parseDouble(a[18])*100) < NMU-1) {   // weights in units of 0.01: M-T up to T, then M-m
+      int M = NMU-1, T0 = (int)Math.round(Double.parseDouble(a[18])*100); WT = new int[NMU]; WSUM = 0;
+      for (int m=0;m<NMU;m++) { WT[m] = m <= T0 ? M-T0 : M-m; WSUM += WT[m]; }
+      System.out.println("; weighted median: full weight up to "+(T0/100.0)+", then tapering linearly to 0 at "+a[6]); }
+    else System.out.println();
     // geometry
     List<String[]> G = new ArrayList<>();
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/geom2.csv"))) { br.readLine(); String l; while ((l=br.readLine())!=null) G.add(l.split(",")); }
@@ -204,8 +212,25 @@ public class Build {
       else for (int l=0;l<L;l++) { T[l]+=v[l]; S[l]+=v[L+l]; } }
     int N = L*NMU;
     for (int l=0;l<L;l++) for (int m=0;m<NMU;m++) pool[l*NMU+m] = T[l] - 0.01*m*S[l] + (anyCap ? Cc[l*NM+m] : 0);
-    return median(pool, N);
+    return WT == null ? median(pool, N) : wmedian(pool, N, L);
   }
+  // weighted median (friction taper): halfway between the smallest value whose cumulative weight (of values <= it) reaches
+  // half the total and the smallest that exceeds it; with equal weights, the ordinary median
+  static double wmedian(double[] a, int N, int L) {
+    int[] w = WBUF.get(); if (w.length < N) { w = new int[N]; WBUF.set(w); }
+    for (int k=0;k<N;k++) w[k] = WT[k % NMU];
+    long W = (long)L * WSUM;
+    double lo = wselect(a, w, N, W, false), hi = wselect(a, w, N, W, true);
+    return 0.5*(lo+hi); }
+  static double wselect(double[] a, int[] w, int N, long W, boolean strict) {   // three-way quickselect on (value, weight)
+    int lo = 0, hi = N-1; long acc = 0;                                         // acc: weight of the values below a[lo..hi]
+    while (true) { double piv = a[(lo+hi)>>>1]; int lt = lo, i = lo, gt = hi;
+      while (i <= gt) { if (a[i] < piv) { swap(a, w, lt++, i++); } else if (a[i] > piv) { swap(a, w, i, gt--); } else i++; }
+      long wl = 0, we = 0; for (int k=lo;k<lt;k++) wl += w[k]; for (int k=lt;k<=gt;k++) we += w[k];
+      if (strict ? 2*(acc+wl) > W : 2*(acc+wl) >= W) hi = lt-1;
+      else if (strict ? 2*(acc+wl+we) > W : 2*(acc+wl+we) >= W) return piv;
+      else { acc += wl+we; lo = gt+1; } } }
+  static void swap(double[] a, int[] w, int i, int j) { double t = a[i]; a[i] = a[j]; a[j] = t; int u = w[i]; w[i] = w[j]; w[j] = u; }
   static double median(double[] a, int N) { double hi = select(a, 0, N-1, N/2); if (N%2==1) return hi;
     double lo = -Double.MAX_VALUE; for (int x=0;x<N/2;x++) lo = Math.max(lo, a[x]); return 0.5*(lo+hi); }
   static double select(double[] a, int lo, int hi, int k) { while (lo < hi) { double piv = a[(lo+hi)>>>1]; int i = lo, j = hi;

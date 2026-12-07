@@ -25,7 +25,7 @@ _here_jars = sorted(__import__('glob').glob(os.path.join(HERE, '..', '..', 'nzsh
 JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nzshm-opensha/nzshm-opensha-all-b2754a2.jar')
 
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
-               tol=0.15, mumax=1.0, cumjump=None)
+               tol=0.15, mumax=1.0, cumjump=None, taper=None)
 # (name, subset, changes from DEFAULT)
 CASES = [
     ('default', 'wellington', {}),
@@ -54,12 +54,17 @@ CASES = [
     ('cumjump 5, closest, thr 0.01', 'wellington', dict(cumjump=5.0, connection='closest', thr=0.01)),
     ('cumjump 5, all', 'wellington', dict(cumjump=5.0, connection='all')),
     ('cumjump 5, beststress, thr 0.01', 'wellington', dict(cumjump=5.0, connection='beststress', thr=0.01)),
+    ('taper 0.8', 'wellington', dict(taper=0.8)),
+    ('taper 0.8, thr 0.01', 'wellington', dict(taper=0.8, thr=0.01)),
+    ('taper 0.5, mumax 0.8, thr 0.03', 'wellington', dict(taper=0.5, mumax=0.8, thr=0.03)),
+    ('taper 0.8, closest, thr 0', 'wellington', dict(taper=0.8, connection='closest', thr=0.0)),
     ('lower NI default', 'lowerNI', {}),
     ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
     ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
     ('lower NI closest', 'lowerNI', dict(connection='closest')),
     ('lower NI dist 21, cumjump 21, thr 0.01', 'lowerNI', dict(dist=21.0, cumjump=21.0, thr=0.01)),
     ('lower NI dist 21, cumjump 8, thr 0.01', 'lowerNI', dict(dist=21.0, cumjump=8.0, thr=0.01)),
+    ('lower NI notebook (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
 ]
 
 
@@ -68,7 +73,7 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     args = ['java', '-Xmx8g', '-Xss64m', '-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', f'{cfg["dist"]}', f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
-            f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}']
+            f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}']
     r = subprocess.run(args, capture_output=True, text=True)
     if r.returncode:
         return None, r.stdout + r.stderr
@@ -113,7 +118,7 @@ def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=
             t1 = time.time()
             ref = Reference(work, sf, cfg['dist'], cfg['thr'], cfg['turn'], cfg['connection'], cfg['minper'],
                             cfg['kagan'], bool(cfg['glob']), bool(cfg['noindirect']), cfg['tol'], cfg['mumax'],
-                            stiff=stiff_cache[sub], cumjump=cfg['cumjump']).run()
+                            stiff=stiff_cache[sub], cumjump=cfg['cumjump'], taper=cfg['taper']).run()
             t2 = time.time()
             if java is None:
                 problems, rc = ['Build failed: ' + jout.strip().splitlines()[-1] if jout.strip() else 'Build failed'], {}
