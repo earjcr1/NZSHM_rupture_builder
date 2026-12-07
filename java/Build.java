@@ -3,9 +3,9 @@
 // along its fault, and at any subsection may switch to a candidate landing subsection j (with a continuation direction)
 // on a fault it has not visited: within DIST km (15 by default) (OpenSHA 3D surface distance, near.csv); the jump path
 // (leading edge midpoint -> landing trailing edge midpoint, mid-depth) less than MAXTURN from the pre-jump direction, and
-// less than 90 deg from the post-jump direction (no pivot); both path tests skipped when the path is shorter than TOUCH
-// (1 km): at a junction its direction is noise (the user's edit 2026-12-07 removed the centroid path, which used to
-// cover junctions); post-jump direction less than MAXTURN from the pre-jump direction; and the Coulomb test: pooled median over receiver patches x friction 0..0.8 of the dCFF
+// less than 90 deg from the post-jump direction (no pivot); both path tests skipped at a junction, where the leading and
+// trailing edges (each top to bottom) come within TOL km of each other (exact, edge_gaps.csv; the path's direction is then
+// mapping noise); post-jump direction less than MAXTURN from the pre-jump direction; and the Coulomb test: pooled median over receiver patches x friction 0..0.8 of the dCFF
 // from 1 m slip on every subsection so far >= THR MPa (0.1 by default), and also without the last subsection (a jump right after a
 // rupture's first subsection therefore fails: option 1, the user's choice). At least 2 subsections.
 // MINPER (2026-12-07, the user's choice, default 2): at least that many subsections in every fault cluster (all of a
@@ -17,15 +17,18 @@
 // point and landing with the highest min(model 1, model 2) pooled median over every departure point ahead (>= THR).
 // MAXKAGAN (2026-12-07, the user's choice 90): a switch only between subsections whose double couples differ by at most
 // this Kagan angle (kagan.csv; within a fault the angle is 0, one mechanism per fault section).
-// NOINDIRECT (2026-12-07, the user's request): no two non-consecutive faults of a rupture may touch (OpenSHA distance <= TOUCH = 1 km,
-// its surface grid spacing): a rupture may not leave a fault and later land on one touching it, when it could have continued directly.
+// NOINDIRECT (2026-12-07, the user's request): no two non-consecutive faults of a rupture may touch (exact surface distance <= TOL,
+// contacts.csv): a rupture may not leave a fault and later land on one touching it, when it could have continued directly.
+// TOL (2026-12-07, the user's choice 0.15 km): one mapping tolerance for both the junction test and NOINDIRECT: closer than this,
+// two surfaces or edges are taken as continuous (exact distances from exact_geometry.py, not OpenSHA's 1 km grid).
 // CONNECTION 'beststress' (option 4): at each jump, per landing fault, only the subsection with the highest min(model 1,
 // model 2) pooled median, if >= THR (both continuation directions that pass the turn tests); departures from any subsection.
 import java.io.*; import java.util.*; import java.util.concurrent.*; import java.util.concurrent.atomic.*;
 public class Build {
   static int n, NM = 101, NMU = 81; /* NM: stored friction grid 0..1.0; NMU: values used (81: 0..0.8, 101: 0..1.0) */ static int[] parent, prevS, nextS; static double[][] C, Sx, Ex;
-  static double MAXTURN = 135, THR = 0.1, DIST = 15; static String CONNECTION = "closest"; static int MINPER = 2; static int[] parentSize; static double MAXKAGAN = 180; static boolean GLOBAL = true; static double TOUCH = 1.0;   // km: OpenSHA's surface grid spacing
-  static Set<Long> touching = new HashSet<>();   // fault-section pairs within TOUCH km (near.csv)
+  static double MAXTURN = 135, THR = 0.1, DIST = 15; static String CONNECTION = "closest"; static int MINPER = 2; static int[] parentSize; static double MAXKAGAN = 180; static boolean GLOBAL = true; static double TOL = 0.15;   // km: mapping tolerance
+  static Set<Long> touching = new HashSet<>();   // fault-section pairs within TOL km (contacts.csv)
+  static Set<Long> junction = new HashSet<>();   // edge pairs within TOL km (edge_gaps.csv): key ((i*n + j)*4 + ei*2 + ej)
   static boolean NOINDIRECT = true;
   static double[][] U;                 // unit forward (increasing index) travel vector of each subsection
   static int[] pidx; static float[][] KP;   // fault section index; Kagan angle between fault sections (one mechanism each)
@@ -45,12 +48,12 @@ public class Build {
   static double[] trail(int s, int d) { return d==0 ? Sx[s] : Ex[s]; }
 
   public static void main(String[] a) throws Exception {
-    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0]
+    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm]
     String dir = a[0]; String subsetFile = a[1]; maxEmit = Long.parseLong(a[2]); int nth = Integer.parseInt(a[3]);
     deadline = System.currentTimeMillis() + (long)(Double.parseDouble(a[4])*60000); String outFile = a[5];
     DIST = Double.parseDouble(a[7]); THR = Double.parseDouble(a[8]); MAXTURN = Double.parseDouble(a[9]);
-    if (a.length > 10) CONNECTION = a[10]; if (a.length > 11) MINPER = Integer.parseInt(a[11]); if (a.length > 12) MAXKAGAN = Double.parseDouble(a[12]); if (a.length > 13) GLOBAL = !a[13].equals("0"); if (a.length > 14) NOINDIRECT = !a[14].equals("0");
-    System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? "; no indirect paths (non-consecutive faults may not touch, <= "+TOUCH+" km)" : ""));
+    if (a.length > 10) CONNECTION = a[10]; if (a.length > 11) MINPER = Integer.parseInt(a[11]); if (a.length > 12) MAXKAGAN = Double.parseDouble(a[12]); if (a.length > 13) GLOBAL = !a[13].equals("0"); if (a.length > 14) NOINDIRECT = !a[14].equals("0"); if (a.length > 15) TOL = Double.parseDouble(a[15]);
+    System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? "; no indirect paths (non-consecutive faults may not touch)" : "")+"; mapping tolerance "+TOL+" km (junctions, touching)");
     NMU = (int)Math.round(Double.parseDouble(a[6])*100) + 1; System.out.println("friction sweep 0.."+a[6]+" ("+NMU+" values)");
     // geometry
     List<String[]> G = new ArrayList<>();
@@ -72,8 +75,16 @@ public class Build {
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/near.csv"))) { br.readLine(); String l;
       while ((l=br.readLine())!=null) { String[] t=l.split(","); if (Double.parseDouble(t[2]) > DIST) continue;
         int i=Integer.parseInt(t[0]), j=Integer.parseInt(t[1]); int dm = (int)Math.round(Double.parseDouble(t[2])*1000);   // metres
-        if (Double.parseDouble(t[2]) <= TOUCH) { touching.add((long)parent[i]*1000003L+parent[j]); touching.add((long)parent[j]*1000003L+parent[i]); }
         nb.get(i).add(new int[]{j, dm}); nb.get(j).add(new int[]{i, dm}); } }
+    // exact contacts (exact_geometry.py): touching fault sections, and junction edge pairs, within TOL
+    try (BufferedReader br = new BufferedReader(new FileReader(dir+"/contacts.csv"))) { br.readLine(); String l;
+      while ((l=br.readLine())!=null) { String[] t=l.split(","); if (Double.parseDouble(t[2]) > TOL) continue;
+        int i=Integer.parseInt(t[0]), j=Integer.parseInt(t[1]); touching.add((long)parent[i]*1000003L+parent[j]); touching.add((long)parent[j]*1000003L+parent[i]); } }
+    try (BufferedReader br = new BufferedReader(new FileReader(dir+"/edge_gaps.csv"))) { br.readLine(); String l;
+      while ((l=br.readLine())!=null) { String[] t=l.split(","); if (Double.parseDouble(t[4]) > TOL) continue;
+        int i=Integer.parseInt(t[0]), ei=Integer.parseInt(t[1]), j=Integer.parseInt(t[2]), ej=Integer.parseInt(t[3]);
+        junction.add(((long)i*n+j)*4 + ei*2 + ej); junction.add(((long)j*n+i)*4 + ej*2 + ei); } }
+    System.out.println("within the mapping tolerance: "+touching.size()/2+" touching fault-section pairs; "+junction.size()/2+" junction edge pairs");
     Map<Long, Double> kag = new HashMap<>();             // Kagan angle per pair (kagan.csv, kagan_pairs.py)
     if (MAXKAGAN < 180) try (BufferedReader br = new BufferedReader(new FileReader(dir+"/kagan.csv"))) { br.readLine(); String l;
       while ((l=br.readLine())!=null) { String[] t=l.split(","); int i=Integer.parseInt(t[0]), j=Integer.parseInt(t[1]); double k=Double.parseDouble(t[2]);
@@ -88,7 +99,7 @@ public class Build {
         for (int e=0;e<2;e++) {
           double[] ed = sub(trail(j,e), lead(s,d));             // the jump path (edge path)
           double aD = ang(v, travel(j,e));                      // post-jump direction vs pre-jump direction
-          boolean shortPath = norm(ed) < TOUCH;                 // a junction: the path's direction is noise, its tests skipped
+          boolean shortPath = junction.contains(((long)s*n+j)*4 + (d==0 ? 1 : 0)*2 + (e==0 ? 0 : 1));   // leading edge of s, trailing edge of j within TOL: a junction, path tests skipped
           double aE = shortPath ? 0 : ang(v, ed);               // jump path vs pre-jump direction
           double aF = shortPath ? 0 : ang(ed, travel(j,e));     // pivot: jump path vs post-jump direction
           boolean pathOK = aE < MAXTURN, dirOK = aD < MAXTURN, nopivot = aF < 90;
@@ -108,8 +119,8 @@ public class Build {
       cand[s][d] = f2.stream().mapToInt(Integer::intValue).toArray(); }
     System.out.printf("connections kept: %d of %d candidate landings (%d fault pairs x directions)%n", kept, all, best.size());
     System.out.println("candidate pairs (x direction) left out by the Kagan limit: "+kagOut);
-    System.out.printf("candidate landings (subsection x direction): %d; jump path tested %d, shorter than %.0f km (path tests skipped) %d; within 10 deg of a limit (tested) %d%n",
-        nCand, kinds[2], TOUCH, kinds[1], nearLimit);
+    System.out.printf("candidate landings (subsection x direction): %d; jump path tested %d, at a junction (edges within %.0f m: path tests skipped) %d; within 10 deg of a limit (tested) %d%n",
+        nCand, kinds[2], TOL*1000, kinds[1], nearLimit);
     // unit travel vectors, and Kagan angles between fault sections (GLOBAL checks)
     U = new double[n][]; for (int i=0;i<n;i++) { double[] v = sub(Ex[i], Sx[i]); double nv = norm(v); U[i] = new double[]{v[0]/nv, v[1]/nv, v[2]/nv}; }
     if (GLOBAL && MAXKAGAN < 180) setupKagan(dir);
