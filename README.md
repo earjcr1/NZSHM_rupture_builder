@@ -31,14 +31,16 @@ These are the rules as of 2026-12-08. The knob names are those of the notebook (
 - **Checked against the whole rupture so far.** The landing subsection's propagation direction must be within `MAX_TURN_DEG` of every subsection's so far, each in its own direction of travel. Its Kagan angle (from strike, dip and rake) must be within `MAX_KAGAN_DEG` (90°) of every subsection's so far.
 - **The stress test at each switch** (`STRESS_TEST`). The source is 1 m of slip on every subsection of the rupture so far (model 1), and the same without the last subsection (model 2). The switch passes if the landing subsection's score is at least `DCFF_MIN_MPA` in **both** models. A switch right after a rupture's first subsection therefore fails, because model 2 has no source.
   - `'cff'` (the default): ΔCFF is computed on every 2 km patch of the landing subsection at every friction value from 0 to 1.0 (step 0.01). The score is the median over that pooled set (patches × friction). The median is weighted by friction: values up to `FRICTION_TAPER_FROM` (0.8) count fully, and above it their weight falls linearly to 0 at 1.0. An effective friction near 1.0 is implausible, but a hard cut at 0.8 would be arbitrary too.
-  - `'shear_or_unclamping'` (2026-12-08): the score is the larger of two medians over the landing subsection's patches: the shear stress change in its rake, and its unclamping (the normal stress change, tension positive). Friction plays no part. For the patch pairs where the cap binds (below; about 0.1% of pairs, which are stored only as capped ΔCFF at each friction), the shear is the capped ΔCFF at friction 0, and the unclamping is the capped ΔCFF at friction 1.0 minus that at 0.
+  - `'shear_or_unclamping'` (2026-12-08): the score is the larger of two medians over the landing subsection's patches: the shear stress change in its rake, and its unclamping (the normal stress change, tension positive). Friction plays no part.
 - **One crossing per neighbouring fault, chosen by stress** (`CONNECTION = 'bestpair'`). On entering a fault, only one departure point and landing are kept for each neighbouring fault: those with the highest score, the lower of the two models' scores. Every departure point ahead whose jump fits the rupture's remaining jump budget is considered. Where faults connect therefore emerges from the stress, rupture by rupture. Alternatives for comparison: `'closest'`, `'beststress'` and `'all'`.
 
-### Stiffness, as OpenSHA's rupture builder computes it
+### Stiffness
+As OpenSHA's rupture builder computes it, except for the cap:
 - 2 km × 2 km patches filling each subsection surface (FILL_OVERLAP).
 - Okada (1992) half-space with λ = μ = 30 GPa (Poisson's ratio 0.25).
 - Each source slips in its own rake; shear is resolved in the receiver's rake; σ is positive in compression.
-- Each patch-to-patch ΔCFF is capped at ±1× the receiving patch's self-stiffness, at every friction value.
+- Stored as raw sums: each receiving patch's shear and normal stress change from 1 m of slip on every patch of the source subsection. ΔCFF = Δτ − μ Δσ follows exactly at any friction (step 0.01).
+- **No patch-pair cap** (since 2026-12-08). OpenSHA caps each patch-to-patch ΔCFF at ±1× the receiving patch's self-stiffness, at each friction value, to tame the singular stresses next to uniform-slip patch edges where surfaces meet. Here the scores are medians over patches, which a few near-field patch pairs barely move. On the 387k fault model, leaving the cap out changed no rupture under either stress test, at thresholds of 0 and 0.1 MPa, though it moved some scores by up to 0.25 MPa. Without it, the stored stresses are free of friction, which the shear-or-unclamping test needs.
 - Only sources within `SOURCE_RADIUS_KM` (150 km, centroids) of the receiver are included. Sources beyond it move a score by at most ~0.007 MPa (`scripts/checks/audit.py`).
 
 ## Running it
@@ -80,7 +82,7 @@ Requirements:
   - the differential tests against an independent reference builder in plain Python;
   - mutation tests, which check that a deliberately broken Build fails a differential case;
   - determinism across thread counts;
-  - an audit of the approximations (far sources, the cap's friction grid);
+  - an audit of the approximations (far sources) and of consistency;
   - `the_works.py`, which runs them all.
 
 ## Against published observations

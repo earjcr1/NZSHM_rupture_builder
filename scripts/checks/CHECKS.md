@@ -10,7 +10,7 @@ run folder. Run them from this folder (`scripts/checks/`) with the notebook's Py
 | After every build | `checkup.py RUN_DIR` (the notebook's last step) | ~1 min |
 | After changing `Build.java`, `Stiff.java`, the geometry code or a rule | `the_works.py RUN_DIR` on a fresh run | ~35 min |
 | Quick look after a small change | `the_works.py RUN_DIR --quick` | ~3 min |
-| After changing an approximation (`SOURCE_RADIUS_KM`, the cap, the friction grid) or the stiffness cache | `audit.py RUN_DIR` (and `StiffCapProbe` on every receiver, below) | ~10 min (probe ~25 min) |
+| After changing an approximation (`SOURCE_RADIUS_KM`, the friction grid) or the stiffness cache | `audit.py RUN_DIR` | ~10 min |
 
 `RUN_DIR` must be a run made with labeled caches (since 2026-12-07): its `settings.json` names the caches it read, and
 the checks read the same ones.
@@ -55,11 +55,10 @@ the rules, the audit asks whether the rules hold up.
 - A. Far sources: Stiff leaves out sources beyond `SOURCE_RADIUS_KM`. For a sample of switches whose rupture reaches
   beyond it, Stiff is rerun with every source (2,000 km) and the switch rescored: how far the scores move, and whether a
   decision flips. Also checks Stiff reproduces the cached pairs exactly.
-- B. The cap's friction grid: Stiff tests whether a pair needs the patch cap at every 4th friction value only;
-  `StiffCapProbe.java` tests all of them and measures what the shortcut misses. `--cap-csv` reuses a saved probe run.
-- C. Consistency: Stiff's constants as the stiffness cache and the notebook state them; Build's friction grid and
+- (B, the cap's friction grid, and `StiffCapProbe.java` went with the patch-pair cap on 2026-12-08.)
+- C. Consistency: Stiff's constants (and that it stores raw sums, no cap) as the stiffness cache and README.md state them; Build's friction grid and
   guards; the run's settings; the caches cover what the run needs; how sharply `MAPPING_TOL_KM` separates the edge gaps.
-- D. Margins: how many decisions lie close enough to the threshold for A or B to flip them.
+- D. Margins: how many decisions lie close enough to the threshold for A to flip them.
 
 **`the_works.py RUN_DIR [--quick]`: all of the above,** with one summary in `RUN_DIR/the_works_report.txt`.
 
@@ -70,6 +69,21 @@ action needed), then the detail. Each script exits with status 1 if it flags any
 FAILED.
 
 ## Last results
+
+**2026-12-08, `the_works.py` on `j21_c0_t135_k90_m2_e150_bestpair_1796679880`** (the benchmark's knobs rebuilt with the
+patch-pair cap removed: a new stiffness cache, `stiffness_fs-9c746980_r150_code-f1ed5b2a`; 265,688 ruptures, the same set
+as with the cap): 48 min, every part passed except one audit flag.
+- Geometry 5/5; differential 45/45 cases agree; mutation 27/27 caught; checkup nothing flagged; determinism: 1, 2 and 7
+  threads give the run's set and counters exactly (535-553 ruptures stored in the other direction).
+- Audit A, far sources: FLAG, 1 of 805 sampled far-reaching switches flipped, a switch at the threshold (score 1.05e-05 ->
+  -8.90e-06 MPa with every source beyond 150 km). Scores move by median 3.4e-04, at most 4.4e-03 MPa (mean +6.1e-04), so
+  at most ~0.16% of the run's 1,130,890 switch decisions would change with every source included (2026-12-07: 0 of 816,
+  bound ~0.12%). The approximation is as small as before; the flag is a switch sampled at 0 MPa. Stiff reproduced all
+  45,179 cached pairs it recomputed.
+- Audit C, consistency: all pass, including the new checks that Stiff stores raw sums with no cap and that the stiffness
+  cache and README.md say so. Audit D: 0.55% of switches lie within the largest far-source shift of the threshold.
+- Also on 2026-12-08: builds on the new cache give exactly the sets of the scratch builds made without the cap (cff 265,688;
+  shear-or-unclamping 636,654), and with the cap and without it every set is the same, at thresholds of 0 and 0.1 MPa.
 
 **2026-12-07, `the_works.py` on `j21_c0_t135_k90_m2_e150_bestpair_1796636585`** (the user's benchmark: TOTAL_JUMP_KM 21,
 DCFF_MIN_MPA 0, MAX_KAGAN_DEG 90, taper from 0.8; 265,688 ruptures): all passed in 32 min.

@@ -8,8 +8,9 @@ Conventions (as the caches store them):
   near.csv    subsection pairs on different faults with OpenSHA's 3D surface distance (km)
   kagan.csv   Kagan angle per near.csv pair (rounded to 0.01 deg); mech.csv each subsection's strike, dip, rake
   contacts.csv / edge_gaps.csv   exact closest approaches (exact_geometry.py): surfaces; edges (0 start, 1 end)
-  stiff_*.bin per (receiver j, source i): j, i, L (receiver patches), capped flag, then either L tau sums and L sigma
-              sums (1 m of slip on every source patch), or L x 101 capped dCFF sums (friction 0..1.0 step 0.01)
+  stiff_*.bin per (receiver j, source i): j, i, L (receiver patches), a flag byte (always 0 since 2026-12-08, when the
+              patch-pair cap was dropped; 1 marked a capped pair), then L tau sums and L sigma sums (1 m of slip on every
+              source patch)
   ruptures.bin per rupture: its length, then its subsections in order of travel (big-endian int16)
 """
 import glob
@@ -22,7 +23,7 @@ from collections import defaultdict
 
 import numpy as np
 
-NM = 101        # stored friction grid: 0..1.0, step 0.01
+NM = 101        # the friction grid: 0..1.0, step 0.01
 
 
 def read_ruptures(path, max_bytes=None):
@@ -130,7 +131,8 @@ class Work:
 
     # ---- stiffness ----
     def stiffness(self):
-        """{receiver: {source: (capped, values float64, L)}} for receivers and sources in the subset."""
+        """{receiver: {source: (values float64: L tau sums then L sigma sums, L)}} for receivers and sources in the
+        subset. A cache with capped pairs (made before 2026-12-08) is refused, as Build refuses it."""
         if self._stiff is None:
             rec = defaultdict(dict)
             for f in sorted(glob.glob(os.path.join(self.stiff_dir, 'stiff_*.bin'))):
@@ -138,11 +140,13 @@ class Work:
                 p = 0
                 while p < len(b):
                     j, i, L = struct.unpack_from('>iii', b, p)
-                    cap = b[p + 12] == 1
+                    if b[p + 12] == 1:
+                        raise ValueError(f'{self.stiff_dir} has patch pairs stored capped (made before 2026-12-08): '
+                                         'build a new stiffness cache')
                     p += 13
-                    k = L * NM if cap else 2 * L
+                    k = 2 * L
                     if self.ins[j] and self.ins[i]:
-                        rec[j][i] = (cap, np.frombuffer(b, dtype='>f4', count=k, offset=p).astype(np.float64), L)
+                        rec[j][i] = (np.frombuffer(b, dtype='>f4', count=k, offset=p).astype(np.float64), L)
                     p += 4 * k
             self._stiff = dict(rec)
         return self._stiff
@@ -163,25 +167,10 @@ def pooled_median(stiff, j, sources, nmu, wt=None):
     d = stiff.get(j)
     if not d:
         return None
-    L = next(iter(d.values()))[2]
-    T, S = np.zeros(L), np.zeros(L)
-    C, anycap = None, False
-    for s in sources:
-        x = d.get(s)
-        if x is None:
-            continue
-        cap, v, _ = x
-        if cap:
-            if not anycap:
-                C, anycap = np.zeros(L * NM), True
-            C += v
-        else:
-            T += v[:L]
-            S += v[L:]
+    T, S = sums(d, sources)
     mus = 0.01 * np.arange(nmu)
     pool = T[:, None] - mus[None, :] * S[:, None]
-    if anycap:
-        pool = pool + C.reshape(L, NM)[:, :nmu]
+    L = len(T)
     if wt is None:
         return float(np.median(pool))
     # weighted median (friction taper): halfway between the smallest value whose cumulative weight reaches half the total
@@ -196,26 +185,24 @@ def pooled_median(stiff, j, sources, nmu, wt=None):
 
 def shear_unclamp_medians(stiff, j, sources):
     """Medians over receiver j's patches of the shear stress change and of the unclamping (normal stress change, tension
-    positive) from 1 m of slip on each source (None if j has no stiffness). Pairs the cap binds on (stored as the capped
-    dCFF at each friction): shear the capped dCFF at friction 0, unclamping the capped dCFF at 1.0 minus that at 0."""
+    positive) from 1 m of slip on each source (None if j has no stiffness)."""
     d = stiff.get(j)
     if not d:
         return None
-    L = next(iter(d.values()))[2]
-    T, S, C0, C1 = np.zeros(L), np.zeros(L), np.zeros(L), np.zeros(L)
+    T, S = sums(d, sources)
+    return float(np.median(T)), float(np.median(-S))
+
+
+def sums(d, sources):
+    """Each receiver patch's tau and sigma summed over the sources (d: a receiver's {source: (values, L)})."""
+    L = next(iter(d.values()))[1]
+    T, S = np.zeros(L), np.zeros(L)
     for s in sources:
         x = d.get(s)
-        if x is None:
-            continue
-        cap, v, _ = x
-        if cap:
-            c = v.reshape(L, NM)
-            C0 += c[:, 0]
-            C1 += c[:, NM - 1]
-        else:
-            T += v[:L]
-            S += v[L:]
-    return float(np.median(T + C0)), float(np.median(-S + (C1 - C0)))
+        if x is not None:
+            T += x[0][:L]
+            S += x[0][L:]
+    return T, S
 
 
 def angle(a, b):

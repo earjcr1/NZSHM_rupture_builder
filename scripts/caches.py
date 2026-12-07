@@ -8,7 +8,8 @@ shapes its contents, so that a change to any of them gives a new folder and noth
       exact_geometry.py, and the OpenSHA jar (by file name).
   stiffness_fs-<fault sections>_r<SOURCE_RADIUS_KM>_code-<code>/    stiff_*.bin, receivers.txt (receivers computed so far)
       shaped by: the fault-sections file's contents; SOURCE_RADIUS_KM; Stiff.java and the jar. (Patch size, Lame
-      constants, the friction grid and the cap are fixed in Stiff.java, so its code covers them.) The stiffness of a
+      constants and the stored quantities (raw tau and sigma sums; no cap since 2026-12-08) are fixed in Stiff.java, so
+      its code covers them.) The stiffness of a
       receiver does not depend on the geometry cache, which only says which receivers a run needs.
 
 <fault sections> and <code> are the first 8 hex digits of SHA-256 hashes: of the file's bytes, and of the code with its
@@ -118,7 +119,7 @@ def stiffness_cache(work, scripts, fault_sections, jar, source_radius_km):
     label = f'fs-{fs[:8]}_r{float(source_radius_km):g}_code-{code[:8]}'
     return _folder(work, 'stiffness', label, dict(kind='stiffness', fault_sections=fault_sections, fault_sections_sha256=fs,
                                                   source_radius_km=float(source_radius_km), code_sha256=code, code=parts,
-                                                  fixed_in_code='2 km patches, lambda = mu = 30 GPa, friction 0..1.0 step 0.01, cap 1x self-stiffness'))
+                                                  fixed_in_code='2 km patches, lambda = mu = 30 GPa, raw tau and sigma sums per receiver patch, no cap'))
 
 
 def geometry_complete(d):

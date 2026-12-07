@@ -358,7 +358,7 @@ def main():
         say(f'  {"Coulomb" if ref.rule == "cff" else "shear-or-unclamping"} scores at the switches (min of the two models): min {s.min():.4f}, 10% {np.percentile(s, 10):.4f}, '
             f'median {np.median(s):.4f} MPa')
         # absolute margins (a relative one means nothing at a threshold of 0): the share of passing switches whose score
-        # a small change in the stresses (sources left out beyond SOURCE_RADIUS_KM, the cap's friction grid) could flip
+        # a small change in the stresses (sources left out beyond SOURCE_RADIUS_KM) could flip
         say('  within this much above the threshold: ' + ', '.join(f'{e:g} MPa {np.mean(s - thr < e):.2%}'
                                                                      for e in (1e-4, 1e-3, 1e-2)))
     pc = n * (n - 1) / 2 / 2.0 ** 64          # pairs of distinct ruptures x the chance one pair shares a 64-bit key

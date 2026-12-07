@@ -1,23 +1,19 @@
 """The audit (2026-12-07): probes of the approximations and of the rules' internal consistency, for a built run. Where the
 checkup asks "did Build follow the rules?", the audit asks "are the rules and their approximations what we think?".
 
-    python audit.py RUN_DIR [--far-receivers 120 | --far-csv FILE] [--cap-csv FILE | --cap-receivers 60] [--threads 7]
-                            [--skip-far] [--skip-cap]
+    python audit.py RUN_DIR [--far-receivers 120 | --far-csv FILE] [--threads 7] [--skip-far]
 
 Writes RUN_DIR/audit_report.txt (flags first). Parts:
 A. Far sources. Stiff leaves out sources farther than SOURCE_RADIUS_KM from the receiver (centroids). For a sample of the
    run's switches whose rupture so far reaches beyond that radius, Stiff is rerun with a 2,000 km radius (every source)
    on their landing subsections, and both Coulomb models rescored: how far the truncation moves a score, and whether any
    decision flips. The pairs within the radius must come out bit-identical to the cache (Stiff reproducible).
-B. The cap's friction grid. Stiff decides whether a source -> receiver pair needs the patch-pair cap by testing every 4th
-   friction value; StiffCapProbe tests all of them and reports the pairs stored uncapped that should be capped, with
-   the largest error in a receiver patch's dCFF. (Slow: ~4 s per receiver per core. A probe of every receiver kept beside the stiffness cache as
-   cap_probe_all_receivers.csv is used if present; --cap-csv gives another.)
-C. Consistency: Stiff's constants (patch size, Lame constants, cap, friction grid) as caches.py and the notebook state
-   them; Build's friction grid within Stiff's and its guards; the run's settings (DIST_KM = TOTAL_JUMP_KM, NEAR_KM,
+(B, the cap's friction grid, was dropped with the patch-pair cap on 2026-12-08: Stiff stores raw tau and sigma sums.)
+C. Consistency: Stiff's constants (patch size, Lame constants, no cap) as caches.py and README.md state them; Build's
+   friction grid and its guards; the run's settings (DIST_KM = TOTAL_JUMP_KM, NEAR_KM,
    FRICTION_MAX, the taper); the caches cover what the run needs (stiffness receivers, Kagan pairs); and how sharply
    MAPPING_TOL_KM separates the edge gaps the junction test reads.
-D. Margins: how many of the run's switch decisions lie close enough to the threshold for A or B to flip them.
+D. Margins: how many of the run's switch decisions lie close enough to the threshold for A to flip them.
 """
 import argparse
 import glob
@@ -36,7 +32,7 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
-from common import NM, Work, friction_weights, run_settings, shear_unclamp_medians
+from common import Work, friction_weights, run_settings, shear_unclamp_medians, sums
 from checkup import read_flat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,21 +46,9 @@ def java_cmd(jar, classes, mem='12g'):
 
 def pool(stiff, j, sources, nmu):
     """Receiver j's patches x friction dCFF from 1 m on each source (as common.pooled_median builds it)."""
-    d = stiff.get(j)
-    L = next(iter(d.values()))[2]
-    T, S, C = np.zeros(L), np.zeros(L), np.zeros(L * NM)
-    for s in sources:
-        x = d.get(s)
-        if x is None:
-            continue
-        cap, v, _ = x
-        if cap:
-            C += v
-        else:
-            T += v[:L]
-            S += v[L:]
+    T, S = sums(stiff.get(j), sources)
     mus = 0.01 * np.arange(nmu)
-    return T[:, None] - mus[None, :] * S[:, None] + C.reshape(L, NM)[:, :nmu]
+    return T[:, None] - mus[None, :] * S[:, None]
 
 
 def wmedian(p, wt):
@@ -157,10 +141,10 @@ def part_far(a, st, say, flags, notes, out):
         # reproducibility: every cached pair identical in the far run
         diff, npairs = 0, 0
         for j in recs:
-            for s, (cap, v, L) in near.get(j, {}).items():
+            for s, (v, L) in near.get(j, {}).items():
                 npairs += 1
                 x = full[j].get(s)
-                if x is None or x[0] != cap or not np.array_equal(x[1], v):
+                if x is None or not np.array_equal(x[0], v):
                     diff += 1
         say(f'  the cache\'s {npairs:,} pairs for these receivers recomputed: {diff} differ')
         if diff:
@@ -195,91 +179,42 @@ def part_far(a, st, say, flags, notes, out):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def part_cap(a, st, say, flags, notes, out):
-    saved = os.path.join(st['stiff'], 'cap_probe_all_receivers.csv')   # a probe of every receiver, kept beside the cache
-    if not a.cap_csv and os.path.exists(saved):
-        a.cap_csv = saved
-    if a.cap_csv:
-        f = a.cap_csv
-        say(f'  from {f}' + (' (every receiver of this cache)' if f.endswith('cap_probe_all_receivers.csv') else ''))
-        lg = f[:-4] + '.log'
-        if os.path.exists(lg):
-            say('  ' + [l for l in open(lg).read().splitlines() if l.startswith('receivers')][-1])
-    else:
-        recs = sorted(random.Random(1).sample(sorted(Work(st['work'], None, st['stiff']).stiffness()), a.cap_receivers))
-        tmp = tempfile.mkdtemp(prefix='audit_cap_')
-        cls = os.path.join(tmp, 'cls')
-        os.makedirs(cls)
-        r = subprocess.run(['javac', '-nowarn', '-sourcepath', '', '-implicit:none', '-cp', a.jar, '-d', cls,
-                            os.path.join(HERE, 'StiffCapProbe.java')], capture_output=True, text=True)
-        if r.returncode:
-            flags.append('B: StiffCapProbe does not compile: ' + r.stderr.strip().splitlines()[0])
-            return
-        f = os.path.join(tmp, 'cap.csv')
-        t0 = time.time()
-        R = st['raw']['fixed_rules']['SOURCE_RADIUS_KM']
-        r = subprocess.run(java_cmd(a.jar, cls) + ['StiffCapProbe', st['fault_sections'], str(R), str(a.threads),
-                                                   ','.join(map(str, recs)), f], capture_output=True, text=True)
-        if r.returncode:
-            flags.append('B: StiffCapProbe failed: ' + (r.stdout + r.stderr).strip().splitlines()[-1])
-            return
-        say(f'  StiffCapProbe on {len(recs)} random receivers: {time.time() - t0:.0f} s; ' + r.stdout.strip().splitlines()[-1])
-    c = pd.read_csv(f)
-    out['cap'] = c
-    if len(c) == 0:
-        say('  pairs stored uncapped that should be capped: none')
-        return
-    per = c.groupby('receiver').max_err_mpa_per_m.sum()
-    say(f'  pairs stored uncapped that should be capped: {len(c)} (on {c.receiver.nunique()} receivers); their error in a '
-        f'patch\'s dCFF: median {c.max_err_mpa_per_m.median():.2e}, max {c.max_err_mpa_per_m.max():.2e} MPa per m of slip; '
-        f'summed per receiver (a bound on the score\'s error) max {per.max():.2e}')
-    out['cap_bound'] = float(per.max())
-    if per.max() > 1e-3:
-        flags.append(f'B: Stiff\'s every-4th-friction cap test misses binding pairs worth up to {per.max():.2e} MPa on a receiver '
-                     f'(fix: test every friction value in Stiff.java; the cache would need recomputing)')
-    else:
-        notes.append(f'B: Stiff\'s every-4th-friction cap test misses {len(c)} binding pairs, but they move a patch\'s dCFF by at most '
-                     f'{c.max_err_mpa_per_m.max():.1e} MPa')
-
-
 def part_consistency(a, st, say, flags, notes, out):
     stiff_src = open(os.path.join(SCRIPTS, 'java', 'Stiff.java')).read()
     build_src = open(os.path.join(SCRIPTS, 'java', 'Build.java')).read()
     m = re.search(r'new SubSectStiffnessCalculator\(s, ([\d.]+)d, ([\deE.+-]+), ([\deE.+-]+), ([\d.]+), PatchAlignment\.(\w+), ([\d.]+)d\)', stiff_src)
-    nm_s = re.search(r'static final int NM = (\d+);', stiff_src)
     nm_b = re.search(r'static int n, NM = (\d+)', build_src)
-    if not (m and nm_s and nm_b):
+    capped = 'writeByte(0)' not in stiff_src or 'Math.min(cp' in stiff_src
+    if not (m and nm_b):
         flags.append('C: could not read Stiff.java\'s or Build.java\'s constants (update audit.py)')
         return
-    patch, lam, mu, _, align, cap = m.groups()
-    say(f'  Stiff.java: {float(patch):g} km patches ({align}), lambda {float(lam):g} MPa, mu {float(mu):g} MPa, cap {float(cap):g} x self, '
-        f'friction 0..{(int(nm_s.group(1)) - 1) / 100:g} step 0.01; Build reads {nm_b.group(1)} stored friction values')
+    patch, lam, mu, _, align, _ = m.groups()
+    say(f'  Stiff.java: {float(patch):g} km patches ({align}), lambda {float(lam):g} MPa, mu {float(mu):g} MPa, '
+        f'{"a cap in the code" if capped else "raw tau and sigma sums, no cap"}; Build\'s friction grid 0..{(int(nm_b.group(1)) - 1) / 100:g}')
+    if capped:
+        flags.append('C: Stiff.java looks to cap patch pairs again; the checks and Build assume raw sums (update them)')
     cj = json.load(open(os.path.join(st['stiff'], 'cache.json')))
     stated = cj.get('fixed_in_code', '')
-    want = [f'{float(patch):g} km patches', f'lambda = mu = {float(lam) / 1000:g} GPa' if lam == mu else 'lambda',
-            f'friction 0..{(int(nm_s.group(1)) - 1) / 100:.1f} step 0.01', f'cap {float(cap):g}x self-stiffness']
+    want = [f'{float(patch):g} km patches', f'lambda = mu = {float(lam) / 1000:g} GPa' if lam == mu else 'lambda', 'no cap']
     miss = [w for w in want if w not in stated]
     say(f'  the stiffness cache states: "{stated}"' + (f'; missing: {miss}' if miss else ': matches Stiff.java'))
     if miss:
         flags.append(f'C: the stiffness cache\'s statement of Stiff\'s constants does not match Stiff.java: {miss}')
-    nb = json.load(open(os.path.join(SCRIPTS, '..', 'rupture_builder.ipynb')))
-    doc = ''.join(nb['cells'][0]['source'])
-    want_doc = [f'{float(patch):g} km × {float(patch):g} km patches', f'λ = μ = {float(lam) / 1000:g} GPa', f'±{float(cap):g}×', 'step 0.01']
+    doc = open(os.path.join(SCRIPTS, '..', 'README.md')).read()
+    want_doc = [f'{float(patch):g} km × {float(patch):g} km patches', f'λ = μ = {float(lam) / 1000:g} GPa', 'No patch-pair cap', 'step 0.01']
     miss = [w for w in want_doc if w not in doc]
-    say('  the notebook\'s description: ' + ('matches Stiff.java' if not miss else f'missing {miss}'))
+    say('  README.md\'s description: ' + ('matches Stiff.java' if not miss else f'missing {miss}'))
     if miss:
-        flags.append(f'C: the notebook\'s description does not state Stiff\'s constants as the code has them: {miss}')
-    if nm_s.group(1) != nm_b.group(1):
-        flags.append(f'C: Build reads {nm_b.group(1)} friction values per patch, Stiff stores {nm_s.group(1)}')
+        flags.append(f'C: README.md does not state Stiff\'s constants as the code has them: {miss}')
     if 'muMax must be in' not in build_src or 'taperFrom' not in build_src:
-        flags.append('C: Build has no guard against a friction sweep beyond the stored grid, or a taper at or above it')
+        flags.append('C: Build has no guard against a friction sweep beyond its grid, or a taper at or above it')
     # the run's settings
     k = st['raw']['knobs']
     fr = st['raw']['fixed_rules']
     gc = json.load(open(os.path.join(st['work'], 'cache.json')))
     checks = [('DIST_KM = TOTAL_JUMP_KM', k.get('DIST_KM') == k.get('TOTAL_JUMP_KM')),
               (f'NEAR_KM ({gc["near_km"]:g}) >= DIST_KM', gc['near_km'] >= k['DIST_KM']),
-              (f'FRICTION_MAX ({fr["FRICTION_MAX"]}) <= {(int(nm_s.group(1)) - 1) / 100:g}', fr['FRICTION_MAX'] <= (int(nm_s.group(1)) - 1) / 100),
+              (f'FRICTION_MAX ({fr["FRICTION_MAX"]}) <= {(int(nm_b.group(1)) - 1) / 100:g}', fr['FRICTION_MAX'] <= (int(nm_b.group(1)) - 1) / 100),
               ('FRICTION_TAPER_FROM below FRICTION_MAX', not fr.get('FRICTION_TAPER_FROM') or fr['FRICTION_TAPER_FROM'] < fr['FRICTION_MAX'])]
     for name, ok in checks:
         if not ok:
@@ -338,8 +273,7 @@ def part_margins(a, st, say, flags, notes, out):
     say(f'  {len(sc):,} random switches of the run: score above the threshold: median {np.median(sc):.3f}, '
         f'10% {np.percentile(sc, 10):.4f}, 1% {np.percentile(sc, 1):.5f} MPa; {far.mean():.1%} have a rupture so far reaching '
         f'beyond {R:g} km (~{nfar:,.0f} of the run\'s {len(rq):,} switches; only these can move under A)')
-    for name, eps, sub in (('A (far sources, max seen)', out.get('far_max'), far), ('A (far sources, 99%)', out.get('far_q99'), far),
-                           ('B (cap grid, bound)', out.get('cap_bound'), np.ones(len(sc), bool))):
+    for name, eps, sub in (('A (far sources, max seen)', out.get('far_max'), far), ('A (far sources, 99%)', out.get('far_q99'), far)):
         if eps is None:
             continue
         share = float(np.mean(sub & (sc < eps)))
@@ -364,14 +298,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('run')
     ap.add_argument('--far-receivers', type=int, default=120)
-    ap.add_argument('--cap-receivers', type=int, default=60)
-    ap.add_argument('--cap-csv', default=None, help='a StiffCapProbe output to use instead of running it')
     ap.add_argument('--margin-sample', type=int, default=4000)
     ap.add_argument('--threads', type=int, default=7)
     ap.add_argument('--jar', default=None)
     ap.add_argument('--skip-far', action='store_true')
     ap.add_argument('--far-csv', default=None, help='reuse part A from an earlier audit (its audit_far_sources.csv)')
-    ap.add_argument('--skip-cap', action='store_true')
     a = ap.parse_args()
     st = run_settings(a.run)
     a.jar = a.jar or st['raw']['run_settings'].get('JAR')
@@ -381,7 +312,7 @@ def main():
     say = lambda s: (lines.append(s), print(s, flush=True))
     t0 = time.time()
     parts = [('C. CONSISTENCY', part_consistency, False), ('A. FAR SOURCES', part_far, a.skip_far),
-             ('B. THE CAP\'S FRICTION GRID', part_cap, a.skip_cap), ('D. MARGINS', part_margins, False)]
+             ('D. MARGINS', part_margins, False)]
     for title, fn, skip in parts:
         say(title + (' (skipped)' if skip else ''))
         if not skip:

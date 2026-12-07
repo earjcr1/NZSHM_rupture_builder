@@ -9,7 +9,7 @@ RUN_DIR: a built run (its settings name the caches and the fault sections). Part
   mutation      mutation.py: deliberately broken Builds must each fail a differential case (~25 min; not with --quick)
   checkup       checkup.py RUN_DIR: the run's every rupture shape-checked, rules re-derived at every switch of a sample
   determinism   determinism.py RUN_DIR: rebuilt at 1, 2 and 7 threads; same set and counters as the run (not with --quick)
-  audit         audit.py RUN_DIR: approximations (far sources, the cap's friction grid) and consistency (--quick: consistency
+  audit         audit.py RUN_DIR: approximations (far sources) and consistency (--quick: consistency
                 and margins only)
 Writes RUN_DIR/the_works_report.txt: one line per part (passed / FAILED, time), then each part's last lines.
 """
@@ -42,7 +42,7 @@ def main():
         ('mutation', None if a.quick else [PY, 'mutation.py', st['work'], '--stiff', st['stiff']]),
         ('checkup', [PY, 'checkup.py', run]),
         ('determinism', None if a.quick else [PY, 'determinism.py', run]),
-        ('audit', [PY, 'audit.py', run] + (['--skip-far', '--skip-cap'] if a.quick else [])),
+        ('audit', [PY, 'audit.py', run] + (['--skip-far'] if a.quick else [])),
     ]
     summary, tails = [], []
     t_all = time.time()
