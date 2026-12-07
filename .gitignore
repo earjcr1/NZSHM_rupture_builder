@@ -1,0 +1,4 @@
+# the OpenSHA fat jar (121 MB) is over GitHub's 100 MB limit: kept outside the repo (JAR in the notebook)
+*.jar
+__pycache__/
+.DS_Store
