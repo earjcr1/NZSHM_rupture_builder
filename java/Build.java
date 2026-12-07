@@ -85,13 +85,17 @@ public class Build {
       List<Integer> fl = new ArrayList<>(); double[] v = travel(s,d);
       for (int[] jj : nb.get(s)) { int j = jj[0]; if (!inSubset[j] || !inSubset[s]) continue;
         if (MAXKAGAN < 180 && kag.getOrDefault((long)s*n+j, 0.0) > MAXKAGAN) { kagOut++; continue; }
-        double aC = ang(v, sub(C[j], C[s]));
+//        double aC = ang(v, sub(C[j], C[s]));
         for (int e=0;e<2;e++) {
           double[] ed = sub(trail(j,e), lead(s,d)); double aE = ang(v, ed);
           double aD = ang(v, travel(j,e));
-          boolean pathOK = aC < MAXTURN || aE < MAXTURN, dirOK = aD < MAXTURN;
-          if (Math.abs(aC-MAXTURN)<10 || Math.abs(aD-MAXTURN)<10 || Math.abs(aE-MAXTURN)<10) nearLimit++;
-          if (pathOK && dirOK) { fl.add(j); fl.add(e); int kind = (aC < MAXTURN ? 1 : 0) | (aE < MAXTURN ? 2 : 0); fl.add(kind); fl.add(jj[1]); kinds[kind]++; nCand++; }
+          double aF = ang(ed, travel(j,e));
+//          boolean pathOK = aC < MAXTURN || aE < MAXTURN, dirOK = aD < MAXTURN;
+//          if (Math.abs(aC-MAXTURN)<10 || Math.abs(aD-MAXTURN)<10 || Math.abs(aE-MAXTURN)<10) nearLimit++;
+//          if (pathOK && dirOK) { fl.add(j); fl.add(e); int kind = (aC < MAXTURN ? 1 : 0) | (aE < MAXTURN ? 2 : 0); fl.add(kind); fl.add(jj[1]); kinds[kind]++; nCand++; }
+          boolean pathOK = aE < MAXTURN, dirOK = aD < MAXTURN, nopivot = aF < 90;
+          if (Math.abs(aD-MAXTURN)<10 || Math.abs(aE-MAXTURN)<10) nearLimit++;
+          if (pathOK && dirOK && nopivot) { fl.add(j); fl.add(e); int kind = (aE < MAXTURN ? 2 : 0); fl.add(kind); fl.add(jj[1]); kinds[kind]++; nCand++; }
         } }
       cand[s][d] = fl.stream().mapToInt(Integer::intValue).toArray();
     }
