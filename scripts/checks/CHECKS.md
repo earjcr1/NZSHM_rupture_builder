@@ -1,0 +1,93 @@
+# Checks of the rupture builder
+
+Everything here reads the caches and runs; nothing changes a run except that each check writes its report into the
+run folder. Run them from this folder (`scripts/checks/`) with the notebook's Python.
+
+## When to run what
+
+| When | Run | Time |
+|---|---|---|
+| After every build | `checkup.py RUN_DIR` (the notebook's last step) | ~1 min |
+| After changing `Build.java`, `Stiff.java`, the geometry code or a rule | `the_works.py RUN_DIR` on a fresh run | ~35 min |
+| Quick look after a small change | `the_works.py RUN_DIR --quick` | ~3 min |
+| After changing an approximation (`SOURCE_RADIUS_KM`, the cap, the friction grid) or the stiffness cache | `audit.py RUN_DIR` (and `StiffCapProbe` on every receiver, below) | ~10 min (probe ~25 min) |
+
+`RUN_DIR` must be a run made with labeled caches (since 2026-12-07): its `settings.json` names the caches it read, and
+the checks read the same ones.
+
+## What each check does
+
+**`checkup.py RUN_DIR`: did this run follow the rules?** Read-only and independent of `Build.java`: the rules are
+re-derived from the caches in `common.py` and `reference_build.py`.
+1. The run: `settings.json` against the build log's own statement of its rules (including the total jump limit and the
+   taper); the build finished; the rupture count matches.
+2. Every rupture's shape: one-way contiguous runs along each fault, no fault twice, `MIN_PER_FAULT`, no duplicates.
+3. On a sample of 2,000 ruptures, every rule at every switch: a candidate landing, the checks against the rupture so far,
+   the Coulomb test in both models (with the taper), bestpair's choice, the total jump distance. And prefix closure.
+4. Margins: how close the Coulomb scores come to the threshold, in MPa; the odds that Build's 64-bit dedupe dropped a
+   rupture.
+
+**`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
+Python builder (`reference_build.py`) is run beside Build on two small regions (Wellington, lower North Island) over 37
+settings, each knob and fixed rule moved in turn. Each case must give the same ruptures and the same internal counts
+(starts, emitted, jump tests, passed). `--quick`: Wellington only.
+
+**`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
+purpose in 21 ways (an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, ...), one at a time,
+and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach.
+When you add a rule to Build, add a mutant for it here and a differential case that catches it.
+
+**`test_geometry.py FAULT_SECTIONS GEOMETRY_CACHE`: is the geometry right?** The exact-distance primitives against brute
+force; OpenSHA's edges and grid distances against the exact surfaces; Geom.java's distance pre-filter is safe; every
+Kagan angle against an independent calculation.
+
+**`determinism.py RUN_DIR`: is the run reproducible?** Rebuilds the run at 1, 2 and 7 threads with the code and caches as
+they are now. The set and the counters must match each other and the run. Which direction a rupture is stored in may
+differ (when both directions build it, the first to arrive is kept); the report counts those.
+
+**`audit.py RUN_DIR`: are the approximations and the rules what we think?** Where the checkup asks whether Build followed
+the rules, the audit asks whether the rules hold up.
+- A. Far sources: Stiff leaves out sources beyond `SOURCE_RADIUS_KM`. For a sample of switches whose rupture reaches
+  beyond it, Stiff is rerun with every source (2,000 km) and the switch rescored: how far the scores move, and whether a
+  decision flips. Also checks Stiff reproduces the cached pairs exactly.
+- B. The cap's friction grid: Stiff tests whether a pair needs the patch cap at every 4th friction value only;
+  `StiffCapProbe.java` tests all of them and measures what the shortcut misses. `--cap-csv` reuses a saved probe run.
+- C. Consistency: Stiff's constants as the stiffness cache and the notebook state them; Build's friction grid and
+  guards; the run's settings; the caches cover what the run needs; how sharply `MAPPING_TOL_KM` separates the edge gaps.
+- D. Margins: how many decisions lie close enough to the threshold for A or B to flip them.
+
+**`the_works.py RUN_DIR [--quick]`: all of the above,** with one summary in `RUN_DIR/the_works_report.txt`.
+
+## Reading the reports
+
+Each report starts with its verdict, then any FLAG lines (something to act on), then NOTE lines (worth knowing, no
+action needed), then the detail. Each script exits with status 1 if it flags anything, so `the_works.py` shows it as
+FAILED.
+
+## Last results
+
+**2026-12-07, `the_works.py` on `j21_c0_t135_k90_m2_e150_bestpair_1796636585`** (the user's benchmark: TOTAL_JUMP_KM 21,
+DCFF_MIN_MPA 0, MAX_KAGAN_DEG 90, taper from 0.8; 265,688 ruptures): all passed in 32 min.
+- Geometry 5/5; differential 37/37 cases agree; mutation 21/21 caught; checkup nothing flagged; determinism: 1, 2 and 7
+  threads give the run's set and counters exactly (about 500 ruptures, 0.2%, stored in the other direction).
+- Audit A, far sources: adding every source beyond 150 km moves a switch's score by median 3e-4, at most 6.8e-3 MPa,
+  usually upward (mean +7e-4). No decision flipped among 816 sampled far-reaching switches, so at most ~0.12% of the run's
+  switch decisions would change with every source included. Stiff reproduced all 45,613 cached pairs it recomputed bit
+  for bit.
+- Audit B, the cap's friction grid: `StiffCapProbe` on every receiver of the stiffness cache (2,325 receivers, 762,786
+  pairs, ~23 min): Stiff's every-4th-friction test catches every pair the cap binds on (911, the cache's own count); none
+  missed. The probe's output is kept beside the cache (`cap_probe_all_receivers.csv`), and the audit reads it from there;
+  rerun the probe if `Stiff.java` or the fault sections change (a new stiffness cache).
+- Audit C, consistency: all checks pass. Note: the junction test's edge gaps (closest approach of two edges, top to
+  bottom) run continuously through MAPPING_TOL_KM = 150 m (..., 134, 146, 147 | 158, 164, ... m): 242 junction edge pairs at
+  120 m, 255 at 150 m, 281 at 188 m. Trace ends that should meet do separate cleanly (8-114 m, then 230 m), which is what
+  150 m was chosen on; the edges, with depth, do not.
+- Found and fixed along the way: Build accepted a friction sweep beyond the stored grid (`FRICTION_MAX` > 1.0 would have
+  read the next patch's values for capped pairs) and silently ignored a taper at or above `FRICTION_MAX`; it now stops with
+  an error for both. The checkup did not exit nonzero when it flagged something; it does now.
+
+**Speed (2026-12-07).** Build on the full set with these knobs, 7 threads: 5.7 s without the taper, 11.3 s with it; the
+weighted median now uses one weighted quickselect and one pass instead of two selects: 8.6 s (walk 7 s -> 5 s). Build is
+not the bottleneck of a run: the export (~15 s), the full-set scalars (~12 s) and the report (~1 min) are. In the checks,
+the reference's weighted median dominated the checkup (half its time, a stable argsort); the plain sort gives identical
+results and is 1.7x faster.

@@ -62,7 +62,11 @@ public class Build {
     if (a.length > 10) CONNECTION = a[10]; if (a.length > 11) MINPER = Integer.parseInt(a[11]); if (a.length > 12) MAXKAGAN = Double.parseDouble(a[12]); if (a.length > 13) GLOBAL = !a[13].equals("0"); if (a.length > 14) NOINDIRECT = !a[14].equals("0"); if (a.length > 15) TOL = Double.parseDouble(a[15]); String stiffDir = a.length > 16 ? a[16] : dir; if (a.length > 17 && Double.parseDouble(a[17]) > 0) CUMJUMP_M = Math.round(Double.parseDouble(a[17])*1000);
     System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? "; no indirect paths (non-consecutive faults may not touch)" : "")+"; mapping tolerance "+TOL+" km (junctions, touching)");
     System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km (a junction jump counts 0)" : "; no total jump limit"));
-    NMU = (int)Math.round(Double.parseDouble(a[6])*100) + 1; System.out.print("friction sweep 0.."+a[6]+" ("+NMU+" values)");
+    NMU = (int)Math.round(Double.parseDouble(a[6])*100) + 1;
+    if (NMU > NM || NMU < 2) throw new IllegalArgumentException("muMax must be in 0.01..1.0 (the stiffness cache stores friction 0..1.0): "+a[6]);
+    if (a.length > 18 && Double.parseDouble(a[18]) > 0 && Math.round(Double.parseDouble(a[18])*100) >= NMU-1)
+      throw new IllegalArgumentException("taperFrom ("+a[18]+") must be below muMax ("+a[6]+"), or 0 for no taper");
+    System.out.print("friction sweep 0.."+a[6]+" ("+NMU+" values)");
     if (a.length > 18 && Double.parseDouble(a[18]) > 0 && Math.round(Double.parseDouble(a[18])*100) < NMU-1) {   // weights in units of 0.01: M-T up to T, then M-m
       int M = NMU-1, T0 = (int)Math.round(Double.parseDouble(a[18])*100); WT = new int[NMU]; WSUM = 0;
       for (int m=0;m<NMU;m++) { WT[m] = m <= T0 ? M-T0 : M-m; WSUM += WT[m]; }
@@ -218,17 +222,20 @@ public class Build {
   // half the total and the smallest that exceeds it; with equal weights, the ordinary median
   static double wmedian(double[] a, int N, int L) {
     int[] w = WBUF.get(); if (w.length < N) { w = new int[N]; WBUF.set(w); }
-    for (int k=0;k<N;k++) w[k] = WT[k % NMU];
+    for (int l=0;l<L;l++) System.arraycopy(WT, 0, w, l*NMU, NMU);
     long W = (long)L * WSUM;
-    double lo = wselect(a, w, N, W, false), hi = wselect(a, w, N, W, true);
+    double lo = wselect(a, w, N, W);                     // the smallest value whose cumulative weight reaches half
+    long cw = 0; double nxt = Double.POSITIVE_INFINITY;  // the weight up to lo, and the next value above it with weight
+    for (int k=0;k<N;k++) { double v = a[k]; if (v <= lo) cw += w[k]; else if (w[k] > 0 && v < nxt) nxt = v; }
+    double hi = 2*cw > W ? lo : nxt;                     // the smallest value whose cumulative weight exceeds half
     return 0.5*(lo+hi); }
-  static double wselect(double[] a, int[] w, int N, long W, boolean strict) {   // three-way quickselect on (value, weight)
-    int lo = 0, hi = N-1; long acc = 0;                                         // acc: weight of the values below a[lo..hi]
+  static double wselect(double[] a, int[] w, int N, long W) {   // three-way quickselect on (value, weight)
+    int lo = 0, hi = N-1; long acc = 0;                         // acc: weight of the values below a[lo..hi]
     while (true) { double piv = a[(lo+hi)>>>1]; int lt = lo, i = lo, gt = hi;
       while (i <= gt) { if (a[i] < piv) { swap(a, w, lt++, i++); } else if (a[i] > piv) { swap(a, w, i, gt--); } else i++; }
       long wl = 0, we = 0; for (int k=lo;k<lt;k++) wl += w[k]; for (int k=lt;k<=gt;k++) we += w[k];
-      if (strict ? 2*(acc+wl) > W : 2*(acc+wl) >= W) hi = lt-1;
-      else if (strict ? 2*(acc+wl+we) > W : 2*(acc+wl+we) >= W) return piv;
+      if (2*(acc+wl) >= W) hi = lt-1;
+      else if (2*(acc+wl+we) >= W) return piv;
       else { acc += wl+we; lo = gt+1; } } }
   static void swap(double[] a, int[] w, int i, int j) { double t = a[i]; a[i] = a[j]; a[j] = t; int u = w[i]; w[i] = w[j]; w[j] = u; }
   static double median(double[] a, int N) { double hi = select(a, 0, N-1, N/2); if (N%2==1) return hi;

@@ -188,7 +188,7 @@ def pooled_median(stiff, j, sources, nmu, wt=None):
     # and the smallest that exceeds it
     v = pool.ravel()
     w = np.tile(wt, L)
-    o = np.argsort(v, kind='stable')
+    o = np.argsort(v)       # (ties' order cannot change the result)
     s, c = v[o], np.cumsum(w[o])
     W = c[-1]
     return float(0.5 * (s[np.argmax(2 * c >= W)] + s[np.argmax(2 * c > W)]))

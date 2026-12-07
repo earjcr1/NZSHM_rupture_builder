@@ -1,0 +1,72 @@
+"""The works (2026-12-07): every check of the rupture builder in one go, with one summary. See CHECKS.md for what each
+part checks and when to run it.
+
+    python the_works.py RUN_DIR [--quick] [--skip NAME,NAME]
+
+RUN_DIR: a built run (its settings name the caches and the fault sections). Parts, in order:
+  geometry      test_geometry.py: exact geometry primitives; OpenSHA's edges, distances and pre-filter; Kagan angles
+  differential  differential.py: Build against the reference builder on small regions, ~37 settings (--quick: Wellington only)
+  mutation      mutation.py: deliberately broken Builds must each fail a differential case (~25 min; not with --quick)
+  checkup       checkup.py RUN_DIR: the run's every rupture shape-checked, rules re-derived at every switch of a sample
+  determinism   determinism.py RUN_DIR: rebuilt at 1, 2 and 7 threads; same set and counters as the run (not with --quick)
+  audit         audit.py RUN_DIR: approximations (far sources, the cap's friction grid) and consistency (--quick: consistency
+                and margins only)
+Writes RUN_DIR/the_works_report.txt: one line per part (passed / FAILED, time), then each part's last lines.
+"""
+import argparse
+import os
+import subprocess
+import sys
+import time
+
+from common import run_settings
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PY = sys.executable
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('run')
+    ap.add_argument('--quick', action='store_true')
+    ap.add_argument('--skip', default='')
+    a = ap.parse_args()
+    run = os.path.abspath(a.run)
+    st = run_settings(run)
+    if not st['caches_known']:
+        sys.exit('this run predates labeled caches; build a new run first')
+    skip = set(x for x in a.skip.split(',') if x)
+    parts = [
+        ('geometry', [PY, 'test_geometry.py', st['fault_sections'], st['work']]),
+        ('differential', [PY, 'differential.py', st['work'], '--stiff', st['stiff']] + (['--quick'] if a.quick else [])),
+        ('mutation', None if a.quick else [PY, 'mutation.py', st['work'], '--stiff', st['stiff']]),
+        ('checkup', [PY, 'checkup.py', run]),
+        ('determinism', None if a.quick else [PY, 'determinism.py', run]),
+        ('audit', [PY, 'audit.py', run] + (['--skip-far', '--skip-cap'] if a.quick else [])),
+    ]
+    summary, tails = [], []
+    t_all = time.time()
+    for name, cmd in parts:
+        if cmd is None or name in skip:
+            summary.append(f'  {name:13s} skipped')
+            print(summary[-1], flush=True)
+            continue
+        t0 = time.time()
+        print(f'---- {name}: {" ".join(os.path.basename(c) if i < 2 else c for i, c in enumerate(cmd))}', flush=True)
+        r = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True)
+        out = (r.stdout + ('\n' + r.stderr if r.returncode and r.stderr else '')).strip().splitlines()
+        ok = r.returncode == 0
+        summary.append(f'  {name:13s} {"passed" if ok else "FAILED"}  ({time.time() - t0:.0f} s)')
+        print(summary[-1], flush=True)
+        tails.append(f'---- {name} ----\n' + '\n'.join(out[-25:]))
+    nfail = sum('FAILED' in s for s in summary)
+    head = f'THE WORKS on {os.path.basename(run)}: ' + ('all passed' if not nfail else f'{nfail} FAILED') + \
+           f' ({(time.time() - t_all) / 60:.0f} min{", quick" if a.quick else ""})'
+    text = '\n'.join([head] + summary + [''] + tails) + '\n'
+    open(os.path.join(run, 'the_works_report.txt'), 'w').write(text)
+    print(head)
+    sys.exit(1 if nfail else 0)
+
+
+if __name__ == '__main__':
+    main()

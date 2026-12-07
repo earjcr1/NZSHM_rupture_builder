@@ -16,13 +16,14 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    'bestpair', the switch the best-scoring pair for its next fault, planned on entering the departing fault.
    And prefix closure: Build records a rupture at every step once its last fault has MIN_PER_FAULT subsections, so
    every such prefix of a rupture must be in the set too.
-4. Margins: the Coulomb scores' distance above the threshold; the odds that Build's 64-bit dedupe hash dropped a rupture
+4. Margins: the Coulomb scores' distance above the threshold (in MPa); the odds that Build's 64-bit dedupe hash dropped a rupture
    (a collision); the size of the set.
 """
 import argparse
 import os
 import re
 import random
+import sys
 import time
 from collections import Counter
 
@@ -154,13 +155,19 @@ def main():
     cnt = build_counts(os.path.join(a.run, 'build.log'))
     log = open(os.path.join(a.run, 'build.log')).read()
     say('1. THE RUN')
-    say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'thr', 'turn', 'kagan', 'minper', 'tol',
-                                                            'mumax', 'glob', 'noindirect'))
+    say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'cumjump', 'thr', 'turn', 'kagan', 'minper',
+                                                            'tol', 'mumax', 'taper', 'glob', 'noindirect'))
         + (f'; subset {os.path.basename(st["subset"])}' if st['subset'] else ''))
     expect = [f'connection: {st["connection"]};', f'at least {st["minper"]} subsections per fault',
               f'Kagan angle at a switch <= {float(st["kagan"])}', f'mapping tolerance {st["tol"]} km',
               f'friction sweep 0..{st["mumax"]}']
+    if st['cumjump']:
+        expect.append(f'total jump distance <= {float(st["cumjump"])} km')
+    if st['taper']:
+        expect.append(f'weighted median: full weight up to {float(st["taper"])},')
     miss = [e for e in expect if e not in log]
+    if not st['taper'] and 'weighted median' in log:
+        flags.append('the build used a friction taper that settings.json does not record')
     if miss:
         flags.append(f'build log does not state these settings: {miss}')
     if cnt is None:
@@ -288,8 +295,11 @@ def main():
     if len(s):
         thr = st['thr']
         say(f'  Coulomb scores at the switches (min of the two models): min {s.min():.4f}, 10% {np.percentile(s, 10):.4f}, '
-            f'median {np.median(s):.4f} MPa; within 10% above the threshold {np.mean(s < 1.1 * thr):.1%}, '
-            f'within 1% {np.mean(s < 1.01 * thr):.1%}')
+            f'median {np.median(s):.4f} MPa')
+        # absolute margins (a relative one means nothing at a threshold of 0): the share of passing switches whose score
+        # a small change in the stresses (sources left out beyond SOURCE_RADIUS_KM, the cap's friction grid) could flip
+        say('  within this much above the threshold: ' + ', '.join(f'{e:g} MPa {np.mean(s - thr < e):.2%}'
+                                                                     for e in (1e-4, 1e-3, 1e-2)))
     pc = n * (n - 1) / 2 / 2.0 ** 64          # pairs of distinct ruptures x the chance one pair shares a 64-bit key
     say(f'  Build\'s 64-bit dedupe hash: expected collisions (each would drop a rupture silently) {pc:.1e}')
     if pc > 1e-3:
@@ -304,6 +314,7 @@ def main():
     text = '\n'.join(head + lines) + '\n'
     open(os.path.join(a.run, 'checkup_report.txt'), 'w').write(text)
     print(text)
+    sys.exit(1 if flags else 0)
 
 
 if __name__ == '__main__':
