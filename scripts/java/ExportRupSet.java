@@ -3,7 +3,10 @@
 // model are taken from a reference NZSHM22 rupture set on the same fault sections, so magnitudes, areas and lengths are
 // computed exactly as NZSHM22's (checked on the reference's own ruptures before exporting). Faults and jumps
 // (ClusterRuptures) are read from the subsection order, as for any single-stranded rupture set.
-// Args: reference.zip ruptures.bin out.zip [name]
+// Args: reference.zip ruptures.bin out.zip [name [sampleSize sample.zip]]
+// With sampleSize, a set larger than that is also written as a random sample of that many ruptures (seed 0, in the
+// original order) to sample.zip: the report's pages are built from it when the whole set would not fit in memory
+// (2026-12-07; its histograms still come from every rupture, RupScalars.java).
 import java.io.*; import java.util.*;
 import org.opensha.commons.logicTree.LogicTreeBranch;
 import org.opensha.sha.earthquake.faultSysSolution.*;
@@ -44,5 +47,18 @@ public class ExportRupSet {
     if (a.length > 3) rs.setInfoString(a[3]);
     rs.write(new File(a[2]));
     System.out.printf("%,d ruptures (M %.2f-%.2f) written to %s%n", rs.getNumRuptures(), rs.getMinMag(), rs.getMaxMag(), a[2]);
+    if (a.length > 5) {
+      int k = Integer.parseInt(a[4]); File sf = new File(a[5]);
+      if (rups.size() > k) {
+        rs = null;
+        List<Integer> idx = new ArrayList<>(); for (int r=0;r<rups.size();r++) idx.add(r);
+        Collections.shuffle(idx, new Random(0)); idx = new ArrayList<>(idx.subList(0, k)); Collections.sort(idx);
+        List<List<Integer>> sub = new ArrayList<>(k); for (int r : idx) sub.add(rups.get(r));
+        FaultSystemRupSet ss = build(ref, sub);
+        ss.setInfoString((a.length > 3 ? a[3]+": " : "")+"random sample of "+k+" of "+rups.size()+" ruptures");
+        ss.write(sf);
+        System.out.printf("random sample of %,d of %,d ruptures written to %s%n", k, rups.size(), a[5]);
+      } else if (sf.exists()) sf.delete();
+    }
   }
 }
