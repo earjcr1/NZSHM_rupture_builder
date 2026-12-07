@@ -18,6 +18,9 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    every such prefix of a rupture must be in the set too.
 4. Margins: the Coulomb scores' distance above the threshold (in MPa); the odds that Build's 64-bit dedupe hash dropped a rupture
    (a collision); the size of the set.
+5. The exported rupture set, rupture_set/ (2026-12-08; what the Gibbs sampler reads): the files an NZSHM22 rupture set
+   has; indices.csv the same ruptures as ruptures.bin, in order of travel; the build's fault sections; average slips as
+   the Gibbs workflow checks them.
 """
 import argparse
 import os
@@ -138,6 +141,57 @@ def check_switches(ref, r, thr, plans=None):
         if ref.capm is not None and cum > ref.capm:
             return 'total jump distance over the limit', k, scores
     return None, None, scores
+
+
+EXPORT_FILES = ('README', 'modules.json', 'ruptures/modules.json', 'ruptures/indices.csv', 'ruptures/properties.csv',
+                'ruptures/average_slips.csv', 'ruptures/fault_sections.geojson', 'ruptures/named_faults.json',
+                'ruptures/logic_tree_branch.json')
+
+
+def check_export(run, st, flat, lens, say, flags):
+    """5. The exported rupture set, rupture_set/ (what the Gibbs sampler reads): an NZSHM22 rupture set's files; indices.csv
+    the same ruptures as ruptures.bin, in order and in order of travel; the fault sections the build's own; average slips
+    as the Gibbs workflow checks them (cru_common.rupture_slips: 10^(1.5 M + 9.05) / (3e10 A), to 1e-9)."""
+    rs = os.path.join(run, 'rupture_set')
+    say('5. THE EXPORTED RUPTURE SET (rupture_set/, for the Gibbs sampler)')
+    if not os.path.isdir(rs):
+        say('  none: a run from before 2026-12-08, or the notebook\'s export step not run')
+        return
+    miss = [f for f in EXPORT_FILES if not os.path.isfile(os.path.join(rs, f))]
+    if miss:
+        flags.append(f'rupture_set/ lacks {", ".join(miss)}')
+    r = os.path.join(rs, 'ruptures')
+    bad = []
+    if os.path.isfile(os.path.join(r, 'indices.csv')):
+        with open(os.path.join(r, 'indices.csv')) as f:
+            f.readline()
+            rows = [l.split(',') for l in f.read().splitlines()]
+        rl = np.array([len(x) - 2 for x in rows], np.int64)
+        same = (len(rows) == len(lens) and np.array_equal(rl, lens)
+                and all(int(x[0]) == i and int(x[1]) == len(x) - 2 for i, x in enumerate(rows))
+                and np.array_equal(np.array([int(v) for x in rows for v in x[2:]], np.int32), flat))
+        if not same:
+            bad.append(f'indices.csv is not ruptures.bin ({len(rows):,} rows, {len(lens):,} ruptures)')
+    fs = st.get('fault_sections')
+    if fs and os.path.isfile(fs) and os.path.isfile(os.path.join(r, 'fault_sections.geojson')):
+        import filecmp
+        if not filecmp.cmp(fs, os.path.join(r, 'fault_sections.geojson'), shallow=False):
+            bad.append('fault_sections.geojson is not the build\'s FAULT_SECTIONS (REFERENCE_RUPSET on other sections?)')
+    if all(os.path.isfile(os.path.join(r, f)) for f in ('properties.csv', 'average_slips.csv')):
+        P = np.loadtxt(os.path.join(r, 'properties.csv'), delimiter=',', skiprows=1, ndmin=2)
+        D = np.loadtxt(os.path.join(r, 'average_slips.csv'), delimiter=',', skiprows=1, ndmin=2)
+        if not (len(P) == len(D) == len(lens) and np.array_equal(P[:, 0], np.arange(len(P)))
+                and np.array_equal(D[:, 0], np.arange(len(D)))):
+            bad.append('properties.csv or average_slips.csv: not one row per rupture, indexed 0, 1, 2, ...')
+        else:
+            err = float(np.max(np.abs(10.0 ** (1.5 * P[:, 1] + 9.05) / (3e10 * P[:, 3]) / D[:, 1] - 1)))
+            say(f'  average slips against 10^(1.5 M + 9.05) / (3e10 A): largest relative difference {err:.1e}')
+            if err > 1e-9:
+                bad.append(f'average slips are not NZSHM22\'s scaling (largest relative difference {err:.1e}): '
+                           'the Gibbs sampler refuses MOMENT_CONSTANT other than 9.05 on them')
+    flags += [f'rupture_set/: {b}' for b in bad]
+    say(f'  {rs}: ' + ('the files an NZSHM22 rupture set has; indices.csv = ruptures.bin; the build\'s fault sections'
+                       if not miss and not bad else 'see the flags'))
 
 
 def main():
@@ -307,9 +361,11 @@ def main():
     big = sum(v for k, v in nf.items() if k > BIG_FAULTS)
     if n > BIG_SET or big:
         flags.append(f'large set: {n:,} ruptures, {big:,} with more than {BIG_FAULTS} faults')
+
+    check_export(a.run, st, flat, lens, say, flags)
     say(f'  checkup took {time.time() - t0:.0f} s')
 
-    head = [f'CHECKUP of {os.path.basename(os.path.normpath(a.run))}: ' + (f'{len(flags)} flags' if flags else 'nothing flagged')]
+    head =[f'CHECKUP of {os.path.basename(os.path.normpath(a.run))}: ' + (f'{len(flags)} flags' if flags else 'nothing flagged')]
     head += [f'  FLAG: {f}' for f in flags] + ['']
     text = '\n'.join(head + lines) + '\n'
     open(os.path.join(a.run, 'checkup_report.txt'), 'w').write(text)

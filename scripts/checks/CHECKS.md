@@ -26,6 +26,9 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    the Coulomb test in both models (with the taper), bestpair's choice, the total jump distance. And prefix closure.
 4. Margins: how close the Coulomb scores come to the threshold, in MPa; the odds that Build's 64-bit dedupe dropped a
    rupture.
+5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
+   `indices.csv` the same ruptures as `ruptures.bin`, in order of travel; the build's own fault sections; average slips
+   as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9).
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
 Python builder (`reference_build.py`) is run beside Build on two small regions (Wellington, lower North Island) over 37

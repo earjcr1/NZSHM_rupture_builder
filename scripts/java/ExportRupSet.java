@@ -2,7 +2,9 @@
 // zip, for OpenSHA's report pages (2026-12-07). Sections, logic tree branch, scaling relationship and slip-along-rupture
 // model are taken from a reference NZSHM22 rupture set on the same fault sections, so magnitudes, areas and lengths are
 // computed exactly as NZSHM22's (checked on the reference's own ruptures before exporting). Faults and jumps
-// (ClusterRuptures) are read from the subsection order, as for any single-stranded rupture set.
+// (ClusterRuptures) are read from the subsection order, as for any single-stranded rupture set. Named faults are copied
+// from the reference, so the files match an NZSHM22 rupture set's one for one (2026-12-08: for the Gibbs sampler, which
+// reads the set unzipped; the notebook unzips it into the run folder's rupture_set/).
 // Args: reference.zip ruptures.bin out.zip [name [sampleSize sample.zip]]
 // With sampleSize, a set larger than that is also written as a random sample of that many ruptures (seed 0, in the
 // original order) to sample.zip: the report's pages are built from it when the whole set would not fit in memory
@@ -29,6 +31,8 @@ public class ExportRupSet {
     b.addModule(branch);
     FaultSystemRupSet rs = b.build();
     rs.addModule(ClusterRuptures.singleStranded(rs));
+    NamedFaults nf = ref.getModule(NamedFaults.class);   // fault name -> parent section IDs, as in the reference (2026-12-08):
+    if (nf != null) rs.addModule(new NamedFaults(rs, nf.get()));   // the same fault sections, so it carries over as is
     return rs;
   }
   public static void main(String[] a) throws Exception {
