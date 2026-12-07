@@ -1,11 +1,11 @@
 // All-at-once rupture build (2026-12-07, the user's rules). A rupture is a single strand: contiguous runs of subsections
 // on fault sections (parents), joined by fault switches. It starts at any subsection in either direction, grows freely
 // along its fault, and at any subsection may switch to a candidate landing subsection j (with a continuation direction)
-// on a fault it has not visited: within DIST km (15 by default) (OpenSHA 3D surface distance, near.csv); jump path less than MAXTURN from
-// the pre-jump direction, by the centroid path OR the edge path (leading edge midpoint -> landing trailing edge midpoint,
-// mid-depth; no special case for short edge paths: at a junction the centroid path, still several km long, decides,
-// and on this fault model no candidate turns on it, 2026-12-07); post-jump direction less than MAXTURN
-// from the pre-jump direction; and the Coulomb test: pooled median over receiver patches x friction 0..0.8 of the dCFF
+// on a fault it has not visited: within DIST km (15 by default) (OpenSHA 3D surface distance, near.csv); the jump path
+// (leading edge midpoint -> landing trailing edge midpoint, mid-depth) less than MAXTURN from the pre-jump direction, and
+// less than 90 deg from the post-jump direction (no pivot); both path tests skipped when the path is shorter than TOUCH
+// (1 km): at a junction its direction is noise (the user's edit 2026-12-07 removed the centroid path, which used to
+// cover junctions); post-jump direction less than MAXTURN from the pre-jump direction; and the Coulomb test: pooled median over receiver patches x friction 0..0.8 of the dCFF
 // from 1 m slip on every subsection so far >= THR MPa (0.1 by default), and also without the last subsection (a jump right after a
 // rupture's first subsection therefore fails: option 1, the user's choice). At least 2 subsections.
 // MINPER (2026-12-07, the user's choice, default 2): at least that many subsections in every fault cluster (all of a
@@ -31,7 +31,7 @@ public class Build {
   static int[] pidx; static float[][] KP;   // fault section index; Kagan angle between fault sections (one mechanism each)
   static int[][] srcPos;            // srcPos[j] -> sparse: for receiver j, arrays below
   static int[][] recSrc; static float[][][] recDat; static boolean[][] recCap; static int[] recL;
-  static int[][][] cand;            // cand[s][d] -> flattened (j, e, kind) triples; d: 0 = +1, 1 = -1
+  static int[][][] cand;            // cand[s][d] -> flattened (j, e, kind) triples; d: 0 = +1, 1 = -1; kind: 1 short path, 2 path tested
   static boolean[] inSubset;
   static AtomicLong nTests = new AtomicLong(), nPass = new AtomicLong(), nEmit = new AtomicLong();
   static long maxEmit; static long deadline;
@@ -85,17 +85,15 @@ public class Build {
       List<Integer> fl = new ArrayList<>(); double[] v = travel(s,d);
       for (int[] jj : nb.get(s)) { int j = jj[0]; if (!inSubset[j] || !inSubset[s]) continue;
         if (MAXKAGAN < 180 && kag.getOrDefault((long)s*n+j, 0.0) > MAXKAGAN) { kagOut++; continue; }
-//        double aC = ang(v, sub(C[j], C[s]));
         for (int e=0;e<2;e++) {
-          double[] ed = sub(trail(j,e), lead(s,d)); double aE = ang(v, ed);
-          double aD = ang(v, travel(j,e));
-          double aF = ang(ed, travel(j,e));
-//          boolean pathOK = aC < MAXTURN || aE < MAXTURN, dirOK = aD < MAXTURN;
-//          if (Math.abs(aC-MAXTURN)<10 || Math.abs(aD-MAXTURN)<10 || Math.abs(aE-MAXTURN)<10) nearLimit++;
-//          if (pathOK && dirOK) { fl.add(j); fl.add(e); int kind = (aC < MAXTURN ? 1 : 0) | (aE < MAXTURN ? 2 : 0); fl.add(kind); fl.add(jj[1]); kinds[kind]++; nCand++; }
+          double[] ed = sub(trail(j,e), lead(s,d));             // the jump path (edge path)
+          double aD = ang(v, travel(j,e));                      // post-jump direction vs pre-jump direction
+          boolean shortPath = norm(ed) < TOUCH;                 // a junction: the path's direction is noise, its tests skipped
+          double aE = shortPath ? 0 : ang(v, ed);               // jump path vs pre-jump direction
+          double aF = shortPath ? 0 : ang(ed, travel(j,e));     // pivot: jump path vs post-jump direction
           boolean pathOK = aE < MAXTURN, dirOK = aD < MAXTURN, nopivot = aF < 90;
-          if (Math.abs(aD-MAXTURN)<10 || Math.abs(aE-MAXTURN)<10) nearLimit++;
-          if (pathOK && dirOK && nopivot) { fl.add(j); fl.add(e); int kind = (aE < MAXTURN ? 2 : 0); fl.add(kind); fl.add(jj[1]); kinds[kind]++; nCand++; }
+          if (Math.abs(aD-MAXTURN)<10 || (!shortPath && (Math.abs(aE-MAXTURN)<10 || Math.abs(aF-90)<10))) nearLimit++;
+          if (pathOK && dirOK && nopivot) { fl.add(j); fl.add(e); int kind = shortPath ? 1 : 2; fl.add(kind); fl.add(jj[1]); kinds[kind]++; nCand++; }
         } }
       cand[s][d] = fl.stream().mapToInt(Integer::intValue).toArray();
     }
@@ -110,8 +108,8 @@ public class Build {
       cand[s][d] = f2.stream().mapToInt(Integer::intValue).toArray(); }
     System.out.printf("connections kept: %d of %d candidate landings (%d fault pairs x directions)%n", kept, all, best.size());
     System.out.println("candidate pairs (x direction) left out by the Kagan limit: "+kagOut);
-    System.out.printf("candidate landings (subsection x direction): %d; by path test: centroid only %d, edge only %d, both %d; within 10 deg of the limit (tested) %d%n",
-        nCand, kinds[1], kinds[2], kinds[3], nearLimit);
+    System.out.printf("candidate landings (subsection x direction): %d; jump path tested %d, shorter than %.0f km (path tests skipped) %d; within 10 deg of a limit (tested) %d%n",
+        nCand, kinds[2], TOUCH, kinds[1], nearLimit);
     // unit travel vectors, and Kagan angles between fault sections (GLOBAL checks)
     U = new double[n][]; for (int i=0;i<n;i++) { double[] v = sub(Ex[i], Sx[i]); double nv = norm(v); U[i] = new double[]{v[0]/nv, v[1]/nv, v[2]/nv}; }
     if (GLOBAL && MAXKAGAN < 180) setupKagan(dir);
