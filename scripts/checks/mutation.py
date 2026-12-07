@@ -19,11 +19,11 @@ SRC = os.path.join(HERE, '..', 'java', 'Build.java')
 # (name, text in Build.java, replacement): each text must occur exactly once
 MUTANTS = [
     ('Coulomb: model 2 keeps the last subsection (bestpair plan)',
-     'm2 = m1 < THR ? 0 : pooledMedian(j, path, len-1, T, S, Cc, pool);',
-     'm2 = m1 < THR ? 0 : pooledMedian(j, path, len, T, S, Cc, pool);'),
+     'm2 = m1 < THR ? 0 : score(j, path, len-1, T, S, Cc, pool);',
+     'm2 = m1 < THR ? 0 : score(j, path, len, T, S, Cc, pool);'),
     ('Coulomb: model 2 drops the first subsection, not the last',
-     'double m1 = pooledMedian(j, path, len, T, S, Cc, pool); if (m1 < THR) continue;',
-     'double m1 = pooledMedian(j, path, len, T, S, Cc, pool); if (m1 < THR) continue; if (len > 1) { int t0 = path[0]; path[0] = path[len-1]; path[len-1] = t0; }'),
+     'double m1 = score(j, path, len, T, S, Cc, pool); if (m1 < THR) continue;',
+     'double m1 = score(j, path, len, T, S, Cc, pool); if (m1 < THR) continue; if (len > 1) { int t0 = path[0]; path[0] = path[len-1]; path[len-1] = t0; }'),
     ('Coulomb: friction step 0.0125, not 0.01',
      'pool[l*NMU+m] = T[l] - 0.01*m*S[l]',
      'pool[l*NMU+m] = T[l] - 0.0125*m*S[l]'),
@@ -78,6 +78,24 @@ MUTANTS = [
     ('Friction taper: the weighted median takes the lower middle value only',
      'return 0.5*(lo+hi); }\n  static double wselect',
      'return lo; }\n  static double wselect'),
+    ('Shear or unclamping: AND, not OR',
+     'return Math.max(sh, un); }',
+     'return Math.min(sh, un); }'),
+    ('Unclamping: sign flipped (compression counted as unclamping)',
+     'pool[l] = -S[l] + (anyCap ? Cc[l*NM+NM-1] - Cc[l*NM] : 0);',
+     'pool[l] = S[l] + (anyCap ? Cc[l*NM+NM-1] - Cc[l*NM] : 0);'),
+    ('Shear: the friction-1.0 dCFF of capped pairs, not friction 0',
+     'pool[l] = T[l] + (anyCap ? Cc[l*NM] : 0);',
+     'pool[l] = T[l] + (anyCap ? Cc[l*NM+NM-1] : 0);'),
+    ('Shear or unclamping: the mode switch ignored (always Coulomb)',
+     'if (a[19].equals("shear_or_unclamping")) RULE = 1;',
+     'if (a[19].equals("shear_or_unclamping")) RULE = 0;'),
+    ('Shear or unclamping: unclamping alone',
+     'return Math.max(sh, un); }',
+     'return un; }'),
+    ('No model 2 after one subsection counted as 0 (passes at THR 0)',
+     'double m2 = len > 1 ? score(j, path, len-1, T, S, Cc, pool) : -Double.MAX_VALUE; if (m2 < THR) continue;',
+     'double m2 = len > 1 ? score(j, path, len-1, T, S, Cc, pool) : 0; if (m2 < THR) continue;'),
     ('Cumulative jump: the running total not restored after a bestpair branch',
      'explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= je[2]; }',
      'explore(j, e, 1); visitedParent[parent[j]] = false; len--; }'),
@@ -86,7 +104,9 @@ MUTANTS = [
 # the cases each mutant faces (a subset of differential.CASES chosen to reach every rule)
 CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.01', 'minper 1', 'closest', 'tol 1.0, thr 0.01',
                                          'cumjump 5, thr 0.01', 'cumjump 5, closest, thr 0.01', 'cumjump 0.01, thr 0.01',
-                                         'taper 0.8, thr 0.01', 'taper 0.8, closest, thr 0')]
+                                         'taper 0.8, thr 0.01', 'taper 0.8, closest, thr 0',
+                                         'shear-or-unclamping, thr 0', 'shear-or-unclamping, thr 0.03',
+                                         'shear-or-unclamping, thr 0.05, closest', 'closest, thr 0, minper 1')]
 
 
 def compile_mutant(src_text, jar, outdir):

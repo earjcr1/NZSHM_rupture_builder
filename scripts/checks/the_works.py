@@ -5,7 +5,7 @@ part checks and when to run it.
 
 RUN_DIR: a built run (its settings name the caches and the fault sections). Parts, in order:
   geometry      test_geometry.py: exact geometry primitives; OpenSHA's edges, distances and pre-filter; Kagan angles
-  differential  differential.py: Build against the reference builder on small regions, ~37 settings (--quick: Wellington only)
+  differential  differential.py: Build against the reference builder on small regions, ~45 settings (--quick: Wellington only)
   mutation      mutation.py: deliberately broken Builds must each fail a differential case (~25 min; not with --quick)
   checkup       checkup.py RUN_DIR: the run's every rupture shape-checked, rules re-derived at every switch of a sample
   determinism   determinism.py RUN_DIR: rebuilt at 1, 2 and 7 threads; same set and counters as the run (not with --quick)

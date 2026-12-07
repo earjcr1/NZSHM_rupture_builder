@@ -194,6 +194,30 @@ def pooled_median(stiff, j, sources, nmu, wt=None):
     return float(0.5 * (s[np.argmax(2 * c >= W)] + s[np.argmax(2 * c > W)]))
 
 
+def shear_unclamp_medians(stiff, j, sources):
+    """Medians over receiver j's patches of the shear stress change and of the unclamping (normal stress change, tension
+    positive) from 1 m of slip on each source (None if j has no stiffness). Pairs the cap binds on (stored as the capped
+    dCFF at each friction): shear the capped dCFF at friction 0, unclamping the capped dCFF at 1.0 minus that at 0."""
+    d = stiff.get(j)
+    if not d:
+        return None
+    L = next(iter(d.values()))[2]
+    T, S, C0, C1 = np.zeros(L), np.zeros(L), np.zeros(L), np.zeros(L)
+    for s in sources:
+        x = d.get(s)
+        if x is None:
+            continue
+        cap, v, _ = x
+        if cap:
+            c = v.reshape(L, NM)
+            C0 += c[:, 0]
+            C1 += c[:, NM - 1]
+        else:
+            T += v[:L]
+            S += v[L:]
+    return float(np.median(T + C0)), float(np.median(-S + (C1 - C0)))
+
+
 def angle(a, b):
     """Angle between two vectors, degrees."""
     na, nb = math.sqrt(a @ a), math.sqrt(b @ b)
@@ -246,7 +270,8 @@ def run_settings(run_dir):
     else:
         work = stiff = r['WORK_DIR']
     tj = k.get('TOTAL_JUMP_KM', k.get('CUM_JUMP_KM'))     # (CUM_JUMP_KM: its first name, 2026-12-07)
-    return dict(dist=k.get('DIST_KM', tj), cumjump=tj, taper=f.get('FRICTION_TAPER_FROM'), thr=k['DCFF_MIN_MPA'], turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
+    return dict(dist=k.get('DIST_KM', tj), cumjump=tj, taper=f.get('FRICTION_TAPER_FROM'), thr=k['DCFF_MIN_MPA'],
+                rule=k.get('STRESS_TEST', 'cff'), turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'], raw=s)

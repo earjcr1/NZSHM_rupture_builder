@@ -23,20 +23,22 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    taper); the build finished; the rupture count matches.
 2. Every rupture's shape: one-way contiguous runs along each fault, no fault twice, `MIN_PER_FAULT`, no duplicates.
 3. On a sample of 2,000 ruptures, every rule at every switch: a candidate landing, the checks against the rupture so far,
-   the Coulomb test in both models (with the taper), bestpair's choice, the total jump distance. And prefix closure.
-4. Margins: how close the Coulomb scores come to the threshold, in MPa; the odds that Build's 64-bit dedupe dropped a
+   the stress test in both models (the pooled dCFF median with the taper, or under `STRESS_TEST = 'shear_or_unclamping'`
+   the larger of the median shear and the median unclamping), bestpair's choice, the total jump distance. And prefix
+   closure.
+4. Margins: how close the stress scores come to the threshold, in MPa; the odds that Build's 64-bit dedupe dropped a
    rupture.
 5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
    `indices.csv` the same ruptures as `ruptures.bin`, in order of travel; the build's own fault sections; average slips
    as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9).
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
-Python builder (`reference_build.py`) is run beside Build on two small regions (Wellington, lower North Island) over 37
+Python builder (`reference_build.py`) is run beside Build on two small regions (Wellington, lower North Island) over 45
 settings, each knob and fixed rule moved in turn. Each case must give the same ruptures and the same internal counts
 (starts, emitted, jump tests, passed). `--quick`: Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 21 ways (an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, ...), one at a time,
+purpose in 27 ways (an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, ...), one at a time,
 and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach.
 When you add a rule to Build, add a mutant for it here and a differential case that catches it.
 

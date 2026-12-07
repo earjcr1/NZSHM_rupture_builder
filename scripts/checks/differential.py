@@ -25,7 +25,7 @@ _here_jars = sorted(__import__('glob').glob(os.path.join(HERE, '..', '..', 'nzsh
 JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nzshm-opensha/nzshm-opensha-all-b2754a2.jar')
 
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
-               tol=0.15, mumax=1.0, cumjump=None, taper=None)
+               tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff')
 # (name, subset, changes from DEFAULT)
 CASES = [
     ('default', 'wellington', {}),
@@ -58,6 +58,14 @@ CASES = [
     ('taper 0.8, thr 0.01', 'wellington', dict(taper=0.8, thr=0.01)),
     ('taper 0.5, mumax 0.8, thr 0.03', 'wellington', dict(taper=0.5, mumax=0.8, thr=0.03)),
     ('taper 0.8, closest, thr 0', 'wellington', dict(taper=0.8, connection='closest', thr=0.0)),
+    # the shear-or-unclamping test (2026-12-08; thr its threshold too): thresholds, each connection rule
+    ('shear-or-unclamping, thr 0', 'wellington', dict(rule='shear_or_unclamping', thr=0.0)),
+    ('shear-or-unclamping', 'wellington', dict(rule='shear_or_unclamping')),
+    ('shear-or-unclamping, thr 0.03', 'wellington', dict(rule='shear_or_unclamping', thr=0.03)),
+    ('shear-or-unclamping, thr 0.05, closest', 'wellington', dict(rule='shear_or_unclamping', thr=0.05, connection='closest')),
+    ('shear-or-unclamping, thr 0.05, beststress', 'wellington', dict(rule='shear_or_unclamping', thr=0.05, connection='beststress')),
+    ('shear-or-unclamping, all', 'wellington', dict(rule='shear_or_unclamping', connection='all')),   # (thr 0 + all + minper 1 runs out of memory)
+    ('closest, thr 0, minper 1', 'wellington', dict(connection='closest', thr=0.0, minper=1)),
     ('lower NI default', 'lowerNI', {}),
     ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
     ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
@@ -65,6 +73,7 @@ CASES = [
     ('lower NI dist 21, cumjump 21, thr 0.01', 'lowerNI', dict(dist=21.0, cumjump=21.0, thr=0.01)),
     ('lower NI dist 21, cumjump 8, thr 0.01', 'lowerNI', dict(dist=21.0, cumjump=8.0, thr=0.01)),
     ('lower NI notebook (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
+    ('lower NI shear-or-unclamping, thr 0.03 (dist 21, cumjump 21, kagan 90)', 'lowerNI', dict(dist=21.0, cumjump=21.0, kagan=90.0, rule='shear_or_unclamping', thr=0.03)),
 ]
 
 
@@ -73,7 +82,7 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     args = ['java', '-Xmx8g', '-Xss64m', '-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', f'{cfg["dist"]}', f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
-            f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}']
+            f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
     r = subprocess.run(args, capture_output=True, text=True)
     if r.returncode:
         return None, r.stdout + r.stderr
@@ -116,9 +125,11 @@ def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=
             t0 = time.time()
             java, jout = java_build(work, sf, cfg, classes, jar, tmp=tmp, stiff_dir=stiff_dir)
             t1 = time.time()
-            ref = Reference(work, sf, cfg['dist'], cfg['thr'], cfg['turn'], cfg['connection'], cfg['minper'],
-                            cfg['kagan'], bool(cfg['glob']), bool(cfg['noindirect']), cfg['tol'], cfg['mumax'],
-                            stiff=stiff_cache[sub], cumjump=cfg['cumjump'], taper=cfg['taper']).run()
+            # no reference when Build failed: a case that runs Build out of memory would take the reference hours
+            ref = None if java is None else Reference(
+                work, sf, cfg['dist'], cfg['thr'], cfg['turn'], cfg['connection'], cfg['minper'], cfg['kagan'],
+                bool(cfg['glob']), bool(cfg['noindirect']), cfg['tol'], cfg['mumax'], stiff=stiff_cache[sub],
+                cumjump=cfg['cumjump'], taper=cfg['taper'], rule=cfg['rule']).run()
             t2 = time.time()
             if java is None:
                 problems, rc = ['Build failed: ' + jout.strip().splitlines()[-1] if jout.strip() else 'Build failed'], {}

@@ -210,7 +210,8 @@ def main():
     log = open(os.path.join(a.run, 'build.log')).read()
     say('1. THE RUN')
     say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'cumjump', 'thr', 'turn', 'kagan', 'minper',
-                                                            'tol', 'mumax', 'taper', 'glob', 'noindirect'))
+                                                            'tol', 'mumax', 'taper', 'glob', 'noindirect', 'rule'))
+
         + (f'; subset {os.path.basename(st["subset"])}' if st['subset'] else ''))
     expect = [f'connection: {st["connection"]};', f'at least {st["minper"]} subsections per fault',
               f'Kagan angle at a switch <= {float(st["kagan"])}', f'mapping tolerance {st["tol"]} km',
@@ -219,6 +220,12 @@ def main():
         expect.append(f'total jump distance <= {float(st["cumjump"])} km')
     if st['taper']:
         expect.append(f'weighted median: full weight up to {float(st["taper"])},')
+    if st['rule'] == 'shear_or_unclamping':
+        expect.append(f'stress test: median shear change or median unclamping >= {float(st["thr"])} MPa')
+    elif 'stress test:' in log:   # builds before 2026-12-08 do not state the test (always the pooled dCFF)
+        expect.append(f'stress test: pooled median dCFF >= {float(st["thr"])} MPa')
+    if st['rule'] != 'shear_or_unclamping' and 'stress test: median shear' in log:
+        flags.append('the build used the shear-or-unclamping test, which settings.json does not record')
     miss = [e for e in expect if e not in log]
     if not st['taper'] and 'weighted median' in log:
         flags.append('the build used a friction taper that settings.json does not record')
@@ -238,7 +245,7 @@ def main():
 
     ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
-                    cumjump=st['cumjump'], taper=st['taper'])
+                    cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'])
     # the caches read here against those the build read: its own counts of what it loaded
     say(f'  caches: {os.path.basename(st["work"])}, {os.path.basename(st["stiff"])}' if st['caches_known'] else
         '  caches: not recorded (a run from before labeled caches): checked against WORK_DIR as it is now')
@@ -317,7 +324,7 @@ def main():
     missing_prefix = 0
     for q in pick:
         r = tuple(int(x) for x in flat[starts[q]:starts[q] + lens[q]])
-        v, k, sc = check_switches(ref, r, st['thr'], plans)
+        v, k, sc = check_switches(ref, r, ref.thr, plans)
         nj += len(runs_of(r, par)) - 1
         scores += sc
         if v:
@@ -347,8 +354,8 @@ def main():
     say('4. MARGINS')
     s = np.array([x for x in scores if x is not None])
     if len(s):
-        thr = st['thr']
-        say(f'  Coulomb scores at the switches (min of the two models): min {s.min():.4f}, 10% {np.percentile(s, 10):.4f}, '
+        thr = ref.thr
+        say(f'  {"Coulomb" if ref.rule == "cff" else "shear-or-unclamping"} scores at the switches (min of the two models): min {s.min():.4f}, 10% {np.percentile(s, 10):.4f}, '
             f'median {np.median(s):.4f} MPa')
         # absolute margins (a relative one means nothing at a threshold of 0): the share of passing switches whose score
         # a small change in the stresses (sources left out beyond SOURCE_RADIUS_KM, the cap's friction grid) could flip

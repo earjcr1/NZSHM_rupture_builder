@@ -36,7 +36,7 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
-from common import NM, Work, friction_weights, run_settings
+from common import NM, Work, friction_weights, run_settings, shear_unclamp_medians
 from checkup import read_flat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -78,10 +78,19 @@ def wmedian(p, wt):
     return float(0.5 * (s[np.argmax(2 * c >= W)] + s[np.argmax(2 * c > W)]))
 
 
-def score(stiff, j, prefix, nmu, wt):
+def score(stiff, j, prefix, nmu, wt, st=None):
+    """(model 1, model 2) scores of the run's stress test: the pooled dCFF median, or (STRESS_TEST 'shear_or_unclamping')
+    the larger of the median shear and the median unclamping (each passes at >= thr_of(st))."""
+    if st is not None and st['rule'] == 'shear_or_unclamping':
+        return tuple(max(shear_unclamp_medians(stiff, j, x)) for x in (prefix, prefix[:-1]))
     m1 = wmedian(pool(stiff, j, prefix, nmu), wt)
     m2 = wmedian(pool(stiff, j, prefix[:-1], nmu), wt)
     return m1, m2
+
+
+def thr_of(st):
+    """The score a switch needs: DCFF_MIN_MPA, under either stress test."""
+    return st['thr']
 
 
 def switches(flat, starts, lens, par):
@@ -158,14 +167,14 @@ def part_far(a, st, say, flags, notes, out):
             flags.append(f'A: {diff} of {npairs:,} cached stiffness pairs differ when Stiff recomputes them (Stiff not reproducible, or the cache is stale)')
         nmu = int(round(st['mumax'] * 100)) + 1
         wt = friction_weights(nmu, st['taper'])
-        thr = st['thr']
+        thr = thr_of(st)
         rows = []
         for j in recs:
             for q, p in by_rec[j]:
                 r = [int(x) for x in flat[starts[q]:starts[q] + lens[q]]]
                 pre = r[:p]
-                n1, n2 = score(near, j, pre, nmu, wt)
-                f1, f2 = score(full, j, pre, nmu, wt)
+                n1, n2 = score(near, j, pre, nmu, wt, st)
+                f1, f2 = score(full, j, pre, nmu, wt, st)
                 nfar = int((np.linalg.norm(C[pre] - C[j], axis=1) > R).sum())
                 rows.append((j, q, p, nfar, min(n1, n2), min(f1, f2), f1 - n1, f2 - n2))
         df = pd.DataFrame(rows, columns=['receiver', 'rupture', 'pos', 'far_sources', 'score', 'score_full', 'd1', 'd2'])
@@ -322,9 +331,9 @@ def part_margins(a, st, say, flags, notes, out):
     for k in pick:
         q, p = rq[k], rpos[k]
         r = [int(x) for x in flat[starts[q]:starts[q] + lens[q]]]
-        sc.append(min(score(stiff, r[p], r[:p], nmu, wt)))
+        sc.append(min(score(stiff, r[p], r[:p], nmu, wt, st)))
         far.append(bool((np.linalg.norm(C[r[:p]] - C[r[p]], axis=1) > R).any()))
-    sc, far = np.array(sc) - st['thr'], np.array(far)
+    sc, far = np.array(sc) - thr_of(st), np.array(far)
     nfar = far.mean() * len(rq)
     say(f'  {len(sc):,} random switches of the run: score above the threshold: median {np.median(sc):.3f}, '
         f'10% {np.percentile(sc, 10):.4f}, 1% {np.percentile(sc, 1):.5f} MPa; {far.mean():.1%} have a rupture so far reaching '
@@ -339,7 +348,7 @@ def part_margins(a, st, say, flags, notes, out):
         out.setdefault('margin', {})[name] = share
     if 'far' in out:
         df = out['far']
-        nf = int(((df.score >= st['thr']) != (df.score_full >= st['thr'])).sum())
+        nf = int(((df.score >= thr_of(st)) != (df.score_full >= thr_of(st))).sum())
         hi = (nf + 3) / len(df)          # ~95% upper bound on the flip rate (rule of three when none flipped)
         say(f'  flip rate measured in A: {nf} of {len(df)} far-reaching switches (95% bound {hi:.2%}); mean change '
             f'{df.d.mean():+.2e} MPa (adding the far sources {"raises" if df.d.mean() > 0 else "lowers"} scores on average)')

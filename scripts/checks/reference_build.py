@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from common import Work, angle, dc_axes, friction_weights, pooled_median
+from common import Work, angle, dc_axes, friction_weights, pooled_median, shear_unclamp_medians
 
 sys.setrecursionlimit(100000)
 
@@ -35,8 +35,14 @@ def kagan_axes(A, B):
 
 class Reference:
     def __init__(self, work, subset, dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0,
-                 glob=True, noindirect=True, tol=0.15, mumax=1.0, stiff=None, stiff_dir=None, cumjump=None, taper=None):
+                 glob=True, noindirect=True, tol=0.15, mumax=1.0, stiff=None, stiff_dir=None, cumjump=None, taper=None,
+                 rule='cff'):
         W = self.W = Work(work, subset, stiff_dir)
+        if rule not in ('cff', 'shear_or_unclamping'):
+            raise ValueError(f'rule {rule!r}: cff or shear_or_unclamping')
+        # the stress test (2026-12-08): 'cff' the pooled dCFF median >= thr; 'shear_or_unclamping' the larger of the median
+        # shear and the median unclamping >= thr
+        self.rule = rule
         self.thr, self.turn, self.connection, self.minper = thr, turn, connection, minper
         self.kagan, self.glob, self.noindirect = kagan, glob, noindirect
         # the most a rupture may jump in total, metres (the sum of its jumps' near.csv distances); None: no limit
@@ -121,10 +127,18 @@ class Reference:
                 return False
         return True
 
+    def score(self, j, sources):
+        """One model's stress-test score on j (passes at >= thr): the pooled dCFF median ('cff'), or the larger of the
+        median shear and the median unclamping ('shear_or_unclamping'); None if j has no stiffness."""
+        if self.rule == 'cff':
+            return pooled_median(self.stiff, j, sources, self.nmu, self.wt)
+        r = shear_unclamp_medians(self.stiff, j, sources)
+        return None if r is None else max(r)
+
     def coulomb(self, path, j):
-        """(model 1, model 2): pooled medians from every subsection so far, and without the last one."""
-        m1 = pooled_median(self.stiff, j, path, self.nmu, self.wt)
-        m2 = pooled_median(self.stiff, j, path[:-1], self.nmu, self.wt) if len(path) > 1 else None
+        """(model 1, model 2): scores from every subsection so far, and without the last one."""
+        m1 = self.score(j, path)
+        m2 = self.score(j, path[:-1]) if len(path) > 1 else None
         return m1, m2
 
     def has_stiff(self, j):
@@ -169,8 +183,8 @@ class Reference:
                         continue
                     scored.add(j)
                     self.counts['tests'] += 1
-                    m1 = pooled_median(self.stiff, j, p, self.nmu, self.wt)
-                    m2 = 0.0 if m1 < self.thr else pooled_median(self.stiff, j, p[:-1], self.nmu, self.wt)
+                    m1 = self.score(j, p)
+                    m2 = 0.0 if m1 < self.thr else self.score(j, p[:-1])
                     v = min(m1, m2)
                     if v >= self.thr:
                         b = best.get(W.parent[j])
@@ -220,8 +234,8 @@ class Reference:
                     continue
                 scored.add(j)
                 self.counts['tests'] += 1
-                m1 = pooled_median(self.stiff, j, path, self.nmu, self.wt)
-                m2 = 0.0 if m1 < self.thr else (pooled_median(self.stiff, j, path[:-1], self.nmu, self.wt) if len(path) > 1 else 0.0)
+                m1 = self.score(j, path)
+                m2 = 0.0 if m1 < self.thr else (self.score(j, path[:-1]) if len(path) > 1 else -math.inf)   # no model 2: fails
                 v = min(m1, m2)
                 if v >= self.thr:
                     b = bestJ.get(W.parent[j])
@@ -241,10 +255,10 @@ class Reference:
                 if not self.whole_ok(path, dirs, j, e):
                     continue
                 self.counts['tests'] += 1
-                m1 = pooled_median(self.stiff, j, path, self.nmu, self.wt)
+                m1 = self.score(j, path)
                 if m1 < self.thr:
                     continue
-                m2 = pooled_median(self.stiff, j, path[:-1], self.nmu, self.wt) if len(path) > 1 else 0.0
+                m2 = self.score(j, path[:-1]) if len(path) > 1 else -math.inf   # no model 2 after one subsection: fails
                 if m2 < self.thr:
                     continue
                 self.counts['passed'] += 1
@@ -264,10 +278,12 @@ def main():
     ap.add_argument('--tol', type=float, default=0.15); ap.add_argument('--mumax', type=float, default=1.0)
     ap.add_argument('--cumjump', type=float, default=None, help='the most a rupture may jump in total, km (default: no limit)')
     ap.add_argument('--taper', type=float, default=None, help='friction from which weights taper linearly to 0 at mumax (default: none)')
+    ap.add_argument('--rule', default='cff', help="the stress test: cff (default) or shear_or_unclamping")
     a = ap.parse_args()
     t0 = time.time()
     R = Reference(a.work, a.subset, a.dist, a.thr, a.turn, a.connection, a.minper, a.kagan, bool(a.glob),
-                  bool(a.noindirect), a.tol, a.mumax, stiff_dir=a.stiff, cumjump=a.cumjump, taper=a.taper).run()
+                  bool(a.noindirect), a.tol, a.mumax, stiff_dir=a.stiff, cumjump=a.cumjump, taper=a.taper,
+                  rule=a.rule).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')
