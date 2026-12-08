@@ -23,6 +23,7 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    the Gibbs workflow checks them.
 """
 import argparse
+import math
 import os
 import re
 import random
@@ -92,7 +93,8 @@ def check_switches(ref, r, thr, plans=None):
     rs = runs_of(r, par)
     # a one-subsection run's direction is the one its switch was validated under (tried both ways)
     rdir = [run_direction(x, W) for x in rs]
-    scores, pos, cum = [], 0, 0          # cum: the jump distance so far, metres
+    scores, pos = [], 0
+    cum = 0.0 if ref.plimit else 0       # cum: the jump distance so far, metres; under JUMP_LIMIT 'stress', sum of log10 P
     for k in range(1, len(rs)):
         dep_run, land_run = rs[k - 1], rs[k]
         pos += len(dep_run)
@@ -112,10 +114,16 @@ def check_switches(ref, r, thr, plans=None):
         okw = [(d, e) for d, e in okc if ref.whole_ok(prefix, dirs_for(d), j, e)]
         if not okw:
             return 'fails a check against the whole rupture so far (direction, Kagan, no indirect paths)', k, scores
-        m1, m2 = ref.coulomb(prefix, j)
-        sc = None if m1 is None or m2 is None else min(m1, m2)
-        scores.append(sc)
-        if sc is None or sc < thr:
+        # the stress test per landing direction (under LANDING_RECEIVER 'minimum' the receivers depend on it): the
+        # directions left are those that pass
+        sce = {}
+        for e in sorted({e for _, e in okw}):
+            m1, m2 = ref.coulomb(prefix, j, e)
+            sce[e] = None if m1 is None or m2 is None else min(m1, m2)
+        known = [v for v in sce.values() if v is not None]
+        scores.append(max(known) if known else None)
+        okw = [(d, e) for d, e in okw if sce[e] is not None and sce[e] >= thr]
+        if not okw:
             return 'Coulomb score below the threshold', k, scores
         if ref.connection == 'bestpair':
             entry = pos - len(dep_run)
@@ -129,7 +137,8 @@ def check_switches(ref, r, thr, plans=None):
                     pl = ref.plan(pref0, dirs_for(d)[:entry + 1], vis, pref0[-1], d, cum)
                     if plans is not None:
                         plans[key] = pl
-                hit |= any(x[0] == j for x in pl.get(s, []))
+                es_d = {e for dd, e in okw if dd == d}
+                hit |= any(x[0] == j and x[1] in es_d for x in pl.get(s, []))
             if not hit:
                 return 'bestpair: not the best-scoring pair for its next fault', k, scores
         if rdir[k - 1] is None:
@@ -137,6 +146,11 @@ def check_switches(ref, r, thr, plans=None):
         if rdir[k] is None:
             rdir[k] = next(e for d, e in okw if d == rdir[k - 1])
         junc = (s, 1 if rdir[k - 1] == 0 else 0, j, 0 if rdir[k] == 0 else 1) in ref.junction
+        if ref.plimit:                                # P = min(1, slip so far x score / sdrop); a junction P = 1
+            cum += 0.0 if junc else ref.jump_lp(j, rdir[k], prefix, sce[rdir[k]])
+            if cum < ref.lmin:
+                return 'product of jump probabilities below P_MIN', k, scores
+            continue
         cum += 0 if junc else ref.jumpm[(s, j)]      # a junction jump counts 0 toward the total
         if ref.capm is not None and cum > ref.capm:
             return 'total jump distance over the limit', k, scores
@@ -209,8 +223,9 @@ def main():
     cnt = build_counts(os.path.join(a.run, 'build.log'))
     log = open(os.path.join(a.run, 'build.log')).read()
     say('1. THE RUN')
-    say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'cumjump', 'thr', 'turn', 'kagan', 'minper',
-                                                            'tol', 'mumax', 'taper', 'glob', 'noindirect', 'rule'))
+    say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'cumjump', 'jump_limit', 'pmin', 'pscore', 'thr',
+                                                            'turn', 'kagan', 'minper', 'tol', 'mumax', 'taper', 'glob',
+                                                            'noindirect', 'rule', 'landing'))
 
         + (f'; subset {os.path.basename(st["subset"])}' if st['subset'] else ''))
     expect = [f'connection: {st["connection"]};', f'at least {st["minper"]} subsections per fault',
@@ -218,12 +233,26 @@ def main():
               f'friction sweep 0..{st["mumax"]}']
     if st['cumjump']:
         expect.append(f'total jump distance <= {float(st["cumjump"])} km')
+    if st['jump_limit'] == 'stress':
+        sc_name = 'stress-test score' if st['pscore'] == 'stress_test' and st['rule'] == 'shear_or_unclamping' else 'Coulomb score'
+        expect += ['no total jump limit', f'jump limit: product of P = min(1, slip so far x {sc_name} / {float(st["sdrop"])} MPa) >=']
+        mp = re.search(r'jump limit: product of P .* >= (\S+) \(log10', log)
+        if mp and not math.isclose(float(mp.group(1)), float(st['pmin']), rel_tol=1e-9):
+            flags.append(f'the build used P_MIN {mp.group(1)}, settings.json says {st["pmin"]}')
+        if not os.path.isfile(st['areas']):
+            flags.append(f'JUMP_LIMIT stress: the run folder has no section_areas.csv')
+    elif 'jump limit: product' in log:
+        flags.append('the build used JUMP_LIMIT stress, which settings.json does not record')
     if st['taper']:
         expect.append(f'weighted median: full weight up to {float(st["taper"])},')
     if st['rule'] == 'shear_or_unclamping':
         expect.append(f'stress test: median shear change or median unclamping >= {float(st["thr"])} MPa')
     elif 'stress test:' in log:   # builds before 2026-12-08 do not state the test (always the pooled dCFF)
         expect.append(f'stress test: pooled median dCFF >= {float(st["thr"])} MPa')
+    if st['landing'] == 'minimum':
+        expect.append(f'landing receivers: the first {st["minper"]} subsections of the landing fault')
+    elif 'landing receivers:' in log:
+        flags.append('the build pooled the landing fault\'s first subsections (LANDING_RECEIVER minimum), which settings.json does not record')
     if st['rule'] != 'shear_or_unclamping' and 'stress test: median shear' in log:
         flags.append('the build used the shear-or-unclamping test, which settings.json does not record')
     miss = [e for e in expect if e not in log]
@@ -245,7 +274,8 @@ def main():
 
     ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
-                    cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'])
+                    cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], jump_limit=st['jump_limit'], pmin=st['pmin'],
+                    sdrop=st['sdrop'], areas=st['areas'], pscore=st['pscore'], landing=st['landing'])
     # the caches read here against those the build read: its own counts of what it loaded
     say(f'  caches: {os.path.basename(st["work"])}, {os.path.basename(st["stiff"])}' if st['caches_known'] else
         '  caches: not recorded (a run from before labeled caches): checked against WORK_DIR as it is now')

@@ -161,13 +161,28 @@ def friction_weights(nmu, taper_from):
     return np.array([M - T if m <= T else M - m for m in range(nmu)], dtype=np.int64)
 
 
+def receiver_sums(stiff, recs, sources):
+    """(T, S): each receiver patch's tau and sigma summed over the sources, for receiver j (an int) or receivers recs
+    (their patches one after another, pooled as one receiver's: LANDING_RECEIVER 'minimum'); None if any has no stiffness."""
+    recs = [recs] if isinstance(recs, (int, np.integer)) else list(recs)
+    Ts, Ss = [], []
+    for j in recs:
+        d = stiff.get(j)
+        if not d:
+            return None
+        T, S = sums(d, sources)
+        Ts.append(T)
+        Ss.append(S)
+    return (Ts[0], Ss[0]) if len(recs) == 1 else (np.concatenate(Ts), np.concatenate(Ss))
+
+
 def pooled_median(stiff, j, sources, nmu, wt=None):
-    """Median over receiver j's patches x friction 0..(nmu-1)/100 of the dCFF from 1 m of slip on each source,
-    summed over the sources in the order given (None if j has no stiffness)."""
-    d = stiff.get(j)
-    if not d:
+    """Median over receiver j's patches (or receivers j's, pooled) x friction 0..(nmu-1)/100 of the dCFF from 1 m of slip
+    on each source, summed over the sources in the order given (None if a receiver has no stiffness)."""
+    r = receiver_sums(stiff, j, sources)
+    if r is None:
         return None
-    T, S = sums(d, sources)
+    T, S = r
     mus = 0.01 * np.arange(nmu)
     pool = T[:, None] - mus[None, :] * S[:, None]
     L = len(T)
@@ -184,12 +199,12 @@ def pooled_median(stiff, j, sources, nmu, wt=None):
 
 
 def shear_unclamp_medians(stiff, j, sources):
-    """Medians over receiver j's patches of the shear stress change and of the unclamping (normal stress change, tension
-    positive) from 1 m of slip on each source (None if j has no stiffness)."""
-    d = stiff.get(j)
-    if not d:
+    """Medians over receiver j's patches (or receivers j's, pooled) of the shear stress change and of the unclamping
+    (normal stress change, tension positive) from 1 m of slip on each source (None if a receiver has no stiffness)."""
+    r = receiver_sums(stiff, j, sources)
+    if r is None:
         return None
-    T, S = sums(d, sources)
+    T, S = r
     return float(np.median(T)), float(np.median(-S))
 
 
@@ -257,7 +272,12 @@ def run_settings(run_dir):
     else:
         work = stiff = r['WORK_DIR']
     tj = k.get('TOTAL_JUMP_KM', k.get('CUM_JUMP_KM'))     # (CUM_JUMP_KM: its first name, 2026-12-07)
-    return dict(dist=k.get('DIST_KM', tj), cumjump=tj, taper=f.get('FRICTION_TAPER_FROM'), thr=k['DCFF_MIN_MPA'],
+    jl = k.get('JUMP_LIMIT', 'distance')                 # (JUMP_LIMIT 'stress' since 2026-12-08: no total distance)
+    stress = jl == 'stress'
+    return dict(dist=k.get('DIST_KM', tj), cumjump=None if stress else tj, jump_limit=jl,
+                pmin=k.get('P_MIN') if stress else None, sdrop=float(f.get('STRESS_DROP_MPA', 3.0)),
+                pscore=k.get('P_SCORE', 'coulomb'), landing=k.get('LANDING_RECEIVER', 'subsection'), areas=os.path.join(run_dir, 'section_areas.csv') if stress else None,
+                taper=f.get('FRICTION_TAPER_FROM'), thr=k['DCFF_MIN_MPA'],
                 rule=k.get('STRESS_TEST', 'cff'), turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],

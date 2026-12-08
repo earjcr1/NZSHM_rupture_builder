@@ -7,7 +7,8 @@ Writes RUN_DIR/audit_report.txt (flags first). Parts:
 A. Far sources. Stiff leaves out sources farther than SOURCE_RADIUS_KM from the receiver (centroids). For a sample of the
    run's switches whose rupture so far reaches beyond that radius, Stiff is rerun with a 2,000 km radius (every source)
    on their landing subsections, and both Coulomb models rescored: how far the truncation moves a score, and whether any
-   decision flips. The pairs within the radius must come out bit-identical to the cache (Stiff reproducible).
+   decision flips. The pairs within the radius must come out bit-identical to the cache (Stiff reproducible). Under
+   LANDING_RECEIVER 'minimum' a switch's receivers are the landing fault's first MIN_PER_FAULT subsections, as Build's.
 (B, the cap's friction grid, was dropped with the patch-pair cap on 2026-12-08: Stiff stores raw tau and sigma sums.)
 C. Consistency: Stiff's constants (patch size, Lame constants, no cap) as caches.py and README.md state them; Build's
    friction grid and its guards; the run's settings (DIST_KM = TOTAL_JUMP_KM, NEAR_KM,
@@ -32,7 +33,7 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
-from common import Work, friction_weights, run_settings, shear_unclamp_medians, sums
+from common import Work, friction_weights, receiver_sums, run_settings, shear_unclamp_medians
 from checkup import read_flat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,8 +46,9 @@ def java_cmd(jar, classes, mem='12g'):
 
 
 def pool(stiff, j, sources, nmu):
-    """Receiver j's patches x friction dCFF from 1 m on each source (as common.pooled_median builds it)."""
-    T, S = sums(stiff.get(j), sources)
+    """Receiver j's (or receivers j's, pooled) patches x friction dCFF from 1 m on each source (as common.pooled_median
+    builds it)."""
+    T, S = receiver_sums(stiff, j, sources)
     mus = 0.01 * np.arange(nmu)
     return T[:, None] - mus[None, :] * S[:, None]
 
@@ -70,6 +72,21 @@ def score(stiff, j, prefix, nmu, wt, st=None):
     m1 = wmedian(pool(stiff, j, prefix, nmu), wt)
     m2 = wmedian(pool(stiff, j, prefix[:-1], nmu), wt)
     return m1, m2
+
+
+def receivers(r, p, par, psize, st):
+    """The receivers Build scored for the switch landing at r[p] (r in order of travel): the landing subsection, or under
+    LANDING_RECEIVER 'minimum' the landing fault's first MIN_PER_FAULT subsections in the direction of travel (fewer where
+    the fault ends): the start of the rupture's run on that fault."""
+    j = r[p]
+    if st['landing'] != 'minimum':
+        return [j]
+    k, out = min(st['minper'], psize[j]), []
+    for x in r[p:]:
+        if par[x] != par[j] or len(out) == k:
+            break
+        out.append(x)
+    return out
 
 
 def thr_of(st):
@@ -117,6 +134,9 @@ def part_far(a, st, say, flags, notes, out):
     rng.shuffle(recs)
     recs = sorted(recs[:a.far_receivers])
     nsw = sum(len(by_rec[j]) for j in recs)
+    rv = {(q, p): receivers([int(x) for x in flat[starts[q]:starts[q] + lens[q]]], p, par, W.psize, st)
+          for j in recs for q, p in by_rec[j]}
+    allrec = sorted({x for v in rv.values() for x in v})
     say(f'  {len(by_rec):,} landing subsections have switches whose rupture so far reaches beyond {R:g} km; sampled '
         f'{len(recs)} of them ({nsw} switches); Stiff rerun with a {FAR_KM:g} km radius on those')
     if not recs:
@@ -124,7 +144,7 @@ def part_far(a, st, say, flags, notes, out):
     tmp = tempfile.mkdtemp(prefix='audit_far_')
     try:
         shutil.copy(os.path.join(st['work'], 'near.csv'), os.path.join(tmp, 'near.csv'))
-        keep = set(recs)
+        keep = set(allrec)
         with open(os.path.join(tmp, 'receivers.txt'), 'w') as f:     # Stiff computes only the receivers not listed here
             f.write('\n'.join(str(i) for i in range(W.n) if i not in keep) + '\n')
         t0 = time.time()
@@ -134,13 +154,13 @@ def part_far(a, st, say, flags, notes, out):
         if r.returncode:
             flags.append('A: Stiff with the far radius failed: ' + (r.stdout + r.stderr).strip().splitlines()[-1])
             return
-        say(f'  Stiff ({FAR_KM:g} km, {len(recs)} receivers): {time.time() - t0:.0f} s')
+        say(f'  Stiff ({FAR_KM:g} km, {len(allrec)} receivers): {time.time() - t0:.0f} s')
         Wf = Work(st['work'], None, tmp)
         full = Wf.stiffness()
-        near = {j: W.stiffness()[j] for j in recs if j in W.stiffness()}
+        near = {j: W.stiffness()[j] for j in allrec if j in W.stiffness()}
         # reproducibility: every cached pair identical in the far run
         diff, npairs = 0, 0
-        for j in recs:
+        for j in allrec:
             for s, (v, L) in near.get(j, {}).items():
                 npairs += 1
                 x = full[j].get(s)
@@ -157,8 +177,8 @@ def part_far(a, st, say, flags, notes, out):
             for q, p in by_rec[j]:
                 r = [int(x) for x in flat[starts[q]:starts[q] + lens[q]]]
                 pre = r[:p]
-                n1, n2 = score(near, j, pre, nmu, wt, st)
-                f1, f2 = score(full, j, pre, nmu, wt, st)
+                n1, n2 = score(near, rv[(q, p)], pre, nmu, wt, st)
+                f1, f2 = score(full, rv[(q, p)], pre, nmu, wt, st)
                 nfar = int((np.linalg.norm(C[pre] - C[j], axis=1) > R).sum())
                 rows.append((j, q, p, nfar, min(n1, n2), min(f1, f2), f1 - n1, f2 - n2))
         df = pd.DataFrame(rows, columns=['receiver', 'rupture', 'pos', 'far_sources', 'score', 'score_full', 'd1', 'd2'])
@@ -224,8 +244,13 @@ def part_consistency(a, st, say, flags, notes, out):
     near = pd.read_csv(os.path.join(st['work'], 'near.csv'))
     nd = near[near.dist_km <= k['DIST_KM']]
     need = set(nd.i) | set(nd.j)
+    if st['landing'] == 'minimum':           # and the receivers after each landing along its fault (MIN_PER_FAULT in all)
+        par = pd.read_csv(os.path.join(st['work'], 'geom2.csv')).parent.values
+        need |= {x + o for x in list(need) for o in range(-(st['minper'] - 1), st['minper'])
+                 if 0 <= x + o < len(par) and par[x + o] == par[x]}
     have = {int(x) for x in open(os.path.join(st['stiff'], 'receivers.txt')).read().split()}
-    say(f'  stiffness receivers: {len(need):,} needed (within DIST_KM of another fault), {len(need - have)} missing')
+    say(f'  stiffness receivers: {len(need):,} needed (within DIST_KM of another fault'
+        + (', and the MIN_PER_FAULT receivers along each landing\'s fault' if st['landing'] == 'minimum' else '') + f'), {len(need - have)} missing')
     if need - have:
         flags.append(f'C: {len(need - have)} candidate landing subsections have no stiffness (Build would fail them)')
     kg = pd.read_csv(os.path.join(st['work'], 'kagan.csv'))          # subsection pairs, as near.csv
@@ -266,7 +291,7 @@ def part_margins(a, st, say, flags, notes, out):
     for k in pick:
         q, p = rq[k], rpos[k]
         r = [int(x) for x in flat[starts[q]:starts[q] + lens[q]]]
-        sc.append(min(score(stiff, r[p], r[:p], nmu, wt, st)))
+        sc.append(min(score(stiff, receivers(r, p, W.parent, W.psize, st), r[:p], nmu, wt, st)))
         far.append(bool((np.linalg.norm(C[r[:p]] - C[r[p]], axis=1) > R).any()))
     sc, far = np.array(sc) - thr_of(st), np.array(far)
     nfar = far.mean() * len(rq)

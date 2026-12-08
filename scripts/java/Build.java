@@ -28,6 +28,17 @@
 // unclamping (the normal stress change, tension positive) is >= THR MPa (thrMPa, the threshold under either test); a switch needs both
 // models to pass, as before. Friction plays no part. A model's score is max(median shear, median unclamping), and
 // 'bestpair' and 'beststress' rank by it, as they rank by the pooled median under 'cff'.
+// JUMP_LIMIT (2026-12-08, the user's request; args 20-24): 'distance' (default) the total jump distance above; 'stress':
+// instead, the product over a rupture's switches of P = min(1, D x c / SDROP) >= P_MIN, where c is the lower of the two
+// models' scores (PSCORE 'coulomb': the pooled dCFF median with the taper, under either test; 'stress_test': the run's own
+// test score), D the rupture's average slip so far (its area so far A, km2, from a section-areas file: M = log10 A + 4.2,
+// D = 10^(1.5 M + 9.05) / (3e10 A 1e6), the export's scaling), SDROP a typical stress drop (3 MPa); a switch at a junction
+// has P = 1. Kept as sum log10 P >= log10 P_MIN. The single-jump reach (DIST) still applies.
+// LANDING_RECEIVER (2026-12-08, the user's request; arg 25): 'subsection' (default) the stress test's receiver is the
+// landing subsection alone; 'minimum': the first MINPER subsections of the landing fault in the direction of travel
+// (fewer where the fault, or the subset, ends first), their patches pooled into one median, as if one receiver. A landing's
+// score then depends on its continuation direction: 'bestpair' and 'beststress' rank a landing by the higher of its
+// directions' scores (those that pass) and keep only the directions that pass; a jump test still counts once per landing.
 // Stiffness (2026-12-08): every pair is stored as raw (sum tau, sum sigma) per receiver patch, with no patch-pair cap (see
 // Stiff.java); a cache with capped pairs (made before 2026-12-08) is refused.
 import java.io.*; import java.util.*; import java.util.concurrent.*; import java.util.concurrent.atomic.*;
@@ -40,6 +51,9 @@ public class Build {
   static int RULE = 0;   // 0: pooled dCFF median; 1: shear or unclamping
   static int[] WT = null; static long WSUM;   // friction taper: integer weight of each friction value m (hundredths), and their sum; null: no taper
   static final ThreadLocal<int[]> WBUF = ThreadLocal.withInitial(() -> new int[400*101]);
+  static boolean PLIMIT = false; static double LMIN = 0, SDROP = 3.0; static boolean PSCORE_TEST = false; static double[] AREA;   // JUMP_LIMIT 'stress'
+  static boolean LANDMIN = false;   // LANDING_RECEIVER 'minimum'
+  static int[][][] RUN; static boolean[][] RUNOK; static int RECV_MAX = 1;   // RUN[j][e]: the receivers scored for a landing on j continuing in direction e (one shared array when just j); RUNOK: all have stiffness
   static long CUMJUMP_M = Long.MAX_VALUE;   // the most a rupture may jump in total, metres (the sum of its jumps' near.csv distances); no limit by default
   static int[][][] candM;           // candM[s][d][q/3]: the jump distance (near.csv, metres) of cand[s][d]'s entry q; 0 at a junction
   static double[][] U;                 // unit forward (increasing index) travel vector of each subsection
@@ -60,7 +74,8 @@ public class Build {
   static double[] trail(int s, int d) { return d==0 ? Sx[s] : Ex[s]; }
 
   public static void main(String[] a) throws Exception {
-    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom] [cff|shear_or_unclamping]
+    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom] [cff|shear_or_unclamping] [distance|stress P_MIN SDROP areas.csv coulomb|stress_test] [subsection|minimum]
+    // (with 'distance', args 21-24 are placeholders, e.g. 0 0 none coulomb, when arg 25 is given)
     // taperFrom: the friction from which each value's weight in the pooled median falls linearly to 0 at muMax (0 or absent: no taper)
     // distKm: the farthest single jump (candidate landings); totalJumpKm: the most a rupture may jump in total (0 or absent: no limit)
     // dir: the geometry cache (geom2, near, contacts, edge_gaps, kagan, mech); stiffDir: the stiffness cache (stiff_*.bin; default dir)
@@ -68,6 +83,16 @@ public class Build {
     deadline = System.currentTimeMillis() + (long)(Double.parseDouble(a[4])*60000); String outFile = a[5];
     DIST = Double.parseDouble(a[7]); THR = Double.parseDouble(a[8]); MAXTURN = Double.parseDouble(a[9]);
     if (a.length > 10) CONNECTION = a[10]; if (a.length > 11) MINPER = Integer.parseInt(a[11]); if (a.length > 12) MAXKAGAN = Double.parseDouble(a[12]); if (a.length > 13) GLOBAL = !a[13].equals("0"); if (a.length > 14) NOINDIRECT = !a[14].equals("0"); if (a.length > 15) TOL = Double.parseDouble(a[15]); String stiffDir = a.length > 16 ? a[16] : dir; if (a.length > 17 && Double.parseDouble(a[17]) > 0) CUMJUMP_M = Math.round(Double.parseDouble(a[17])*1000);
+    if (a.length > 20 && a[20].equals("stress")) { PLIMIT = true; CUMJUMP_M = Long.MAX_VALUE;
+      double pmin = Double.parseDouble(a[21]); if (!(pmin > 0 && pmin <= 1)) throw new IllegalArgumentException("P_MIN must be in (0, 1]: "+a[21]);
+      LMIN = Math.log10(pmin); SDROP = Double.parseDouble(a[22]);
+      List<String> al = java.nio.file.Files.readAllLines(new File(a[23]).toPath()); List<Double> av = new ArrayList<>();
+      for (String l : al.subList(1, al.size())) if (!l.isBlank()) { String[] t = l.split(","); if (Integer.parseInt(t[0]) != av.size()) throw new IllegalStateException("section areas out of order at "+t[0]); av.add(Double.parseDouble(t[1])); }
+      AREA = av.stream().mapToDouble(Double::doubleValue).toArray();
+      if (a.length > 24) { if (a[24].equals("stress_test")) PSCORE_TEST = true; else if (!a[24].equals("coulomb")) throw new IllegalArgumentException("P score must be coulomb or stress_test: "+a[24]); } }
+    else if (a.length > 20 && !a[20].equals("distance")) throw new IllegalArgumentException("jump limit must be distance or stress: "+a[20]);
+    if (a.length > 25) { if (a[25].equals("minimum")) LANDMIN = true; else if (!a[25].equals("subsection"))
+      throw new IllegalArgumentException("landing receiver must be subsection or minimum: "+a[25]); }
     System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? "; no indirect paths (non-consecutive faults may not touch)" : "")+"; mapping tolerance "+TOL+" km (junctions, touching)");
     System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km (a junction jump counts 0)" : "; no total jump limit"));
     NMU = (int)Math.round(Double.parseDouble(a[6])*100) + 1;
@@ -82,9 +107,12 @@ public class Build {
     else System.out.println();
     if (a.length > 19) { if (a[19].equals("shear_or_unclamping")) RULE = 1; else if (!a[19].equals("cff"))
       throw new IllegalArgumentException("rule must be cff or shear_or_unclamping: "+a[19]); }
+    if (PLIMIT) {
+      System.out.println("jump limit: product of P = min(1, slip so far x "+(PSCORE_TEST && RULE == 1 ? "stress-test score" : "Coulomb score")+" / "+SDROP+" MPa) >= "+Math.pow(10, LMIN)+" (log10 "+LMIN+"; a junction P = 1)"); }
     if (RULE == 1) {
       System.out.println("stress test: median shear change or median unclamping >= "+THR+" MPa over the landing subsection's patches, in both models (friction not used)"); }
     else System.out.println("stress test: pooled median dCFF >= "+THR+" MPa in both models");
+    if (LANDMIN) System.out.println("landing receivers: the first "+MINPER+" subsections of the landing fault in the direction of travel (fewer where it ends), pooled");
     // geometry
     List<String[]> G = new ArrayList<>();
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/geom2.csv"))) { br.readLine(); String l; while ((l=br.readLine())!=null) G.add(l.split(",")); }
@@ -93,6 +121,7 @@ public class Build {
       C[i] = new double[]{Double.parseDouble(t[3]),Double.parseDouble(t[4]),Double.parseDouble(t[5])};
       Sx[i] = new double[]{Double.parseDouble(t[6]),Double.parseDouble(t[7]),Double.parseDouble(t[8])};
       Ex[i] = new double[]{Double.parseDouble(t[9]),Double.parseDouble(t[10]),Double.parseDouble(t[11])}; }
+    if (PLIMIT && AREA.length != n) throw new IllegalStateException("section areas: "+AREA.length+" rows for "+n+" subsections");
     for (int i=0;i<n;i++) { prevS[i] = (i>0 && parent[i-1]==parent[i]) ? i-1 : -1; nextS[i] = (i<n-1 && parent[i+1]==parent[i]) ? i+1 : -1; }
     parentSize = new int[n]; { Map<Integer,Integer> ps = new HashMap<>(); for (int i=0;i<n;i++) ps.merge(parent[i],1,Integer::sum);
       for (int i=0;i<n;i++) parentSize[i] = ps.get(parent[i]); }
@@ -159,6 +188,18 @@ public class Build {
     if (GLOBAL && MAXKAGAN < 180) setupKagan(dir);
     // stiffness
     loadStiff(stiffDir);
+    RUN = new int[n][2][]; RUNOK = new boolean[n][2]; long runShort = 0, runNoStiff = 0;
+    for (int j=0;j<n;j++) { int[] one = {j};
+      for (int e=0;e<2;e++) { int[] r = one;
+        if (LANDMIN) { int k = Math.min(MINPER, parentSize[j]); List<Integer> rl = new ArrayList<>(); int x = j;
+          while (rl.size() < k) { rl.add(x); x = e==0 ? nextS[x] : prevS[x]; if (x < 0 || !inSubset[x]) break; }
+          if (rl.size() > 1) r = rl.stream().mapToInt(Integer::intValue).toArray();
+          if (inSubset[j] && rl.size() < k) runShort++; }
+        RUN[j][e] = r; RECV_MAX = Math.max(RECV_MAX, r.length);
+        boolean ok = true; for (int x : r) if (recL[x] == 0) ok = false; RUNOK[j][e] = ok;
+        if (LANDMIN && inSubset[j] && recL[j] > 0 && !ok) runNoStiff++; } }
+    if (LANDMIN) System.out.println("landing receivers: "+runShort+" landings (subsection x direction) with fewer than the minimum ahead; "
+        +runNoStiff+" with a receiver lacking stiffness (not scored)");
     // build
     ConcurrentHashMap<String, Boolean> dummy = null;
     LongSet seen = new LongSet(1<<24);
@@ -228,22 +269,26 @@ public class Build {
   }
 
   // the stress test's score for one model: >= THR passes (RULE 0: the pooled dCFF median; RULE 1: the larger of the two medians)
-  static double score(int j, int[] src, int ns, double[] T, double[] S, double[] pool) {
-    if (RULE == 0) return pooledMedian(j, src, ns, T, S, pool);
-    int L = recL[j]; accumulate(j, src, ns, T, S);
+  // over receivers run (their patches pooled as one receiver's)
+  static double score(int[] run, int[] src, int ns, double[] T, double[] S, double[] pool) {
+    if (RULE == 0) return pooledMedian(run, src, ns, T, S, pool);
+    int L = accumulate(run, src, ns, T, S);
     for (int l=0;l<L;l++) pool[l] = T[l];                 // shear
     double sh = median(pool, L);
     for (int l=0;l<L;l++) pool[l] = -S[l];                // unclamping (sigma + in compression)
     double un = median(pool, L);
     return Math.max(sh, un); }
-  // the sums over the sources of each receiver patch's (tau, sigma)
-  static void accumulate(int j, int[] src, int ns, double[] T, double[] S) {
-    int L = recL[j]; Arrays.fill(T,0,L,0); Arrays.fill(S,0,L,0);
-    for (int q=0;q<ns;q++) { int p = srcPos[j][src[q]]; if (p < 0) continue; float[] v = recDat[j][p];
-      for (int l=0;l<L;l++) { T[l]+=v[l]; S[l]+=v[L+l]; } } }
-  // pooled median over patches x friction of the dCFF on j from the given sources
-  static double pooledMedian(int j, int[] src, int ns, double[] T, double[] S, double[] pool) {
-    int L = recL[j]; accumulate(j, src, ns, T, S);
+  // the sums over the sources of each receiver patch's (tau, sigma), receivers' patches one after another; returns the patch count
+  static int accumulate(int[] run, int[] src, int ns, double[] T, double[] S) {
+    int o = 0;
+    for (int j : run) { int L = recL[j]; Arrays.fill(T,o,o+L,0); Arrays.fill(S,o,o+L,0);
+      for (int q=0;q<ns;q++) { int p = srcPos[j][src[q]]; if (p < 0) continue; float[] v = recDat[j][p];
+        for (int l=0;l<L;l++) { T[o+l]+=v[l]; S[o+l]+=v[L+l]; } }
+      o += L; }
+    return o; }
+  // pooled median over patches x friction of the dCFF on the receivers from the given sources
+  static double pooledMedian(int[] run, int[] src, int ns, double[] T, double[] S, double[] pool) {
+    int L = accumulate(run, src, ns, T, S);
     int N = L*NMU;
     for (int l=0;l<L;l++) for (int m=0;m<NMU;m++) pool[l*NMU+m] = T[l] - 0.01*m*S[l];
     return WT == null ? median(pool, N) : wmedian(pool, N, L);
@@ -275,12 +320,12 @@ public class Build {
       if (k <= j) hi = j; else if (k >= i) lo = i; else return a[k]; } return a[k]; }
 
   static class Walker {
-    int[] path = new int[4096], pdir = new int[4096]; int len; long cumM; boolean[] visitedParent = new boolean[200000]; int[] srcBuf = new int[4096];   // cumM: the rupture's jump distance so far, metres
-    double[] T = new double[400], S = new double[400], pool = new double[400*101];
+    int[] path = new int[4096], pdir = new int[4096]; int len; long cumM; double lp; boolean[] visitedParent = new boolean[200000]; int[] srcBuf = new int[4096];   // cumM: the rupture's jump distance so far, metres
+    double[] T = new double[400*RECV_MAX], S = new double[400*RECV_MAX], pool = new double[400*RECV_MAX*101];
     LongSet seen; DataOutputStream out; AtomicLong nUnique;
-    ArrayDeque<Map<Integer, List<int[]>>> plans = new ArrayDeque<>();   // 'bestpair': per cluster, departure -> its jumps
+    ArrayDeque<Map<Integer, List<double[]>>> plans = new ArrayDeque<>();   // 'bestpair': per cluster, departure -> its jumps
     Walker(LongSet seen, DataOutputStream out, AtomicLong nUnique) { this.seen = seen; this.out = out; this.nUnique = nUnique; }
-    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; path[len++] = s0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
+    void start(int s0, int d0) { len = 0; cumM = 0; lp = 0; pdir[0] = d0; path[len++] = s0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
     void emit() {
       nEmit.incrementAndGet();
       int[] srt = Arrays.copyOf(path, len); Arrays.sort(srt);
@@ -292,28 +337,59 @@ public class Build {
     void explore(int s, int d, int clen) {   // clen: subsections on the current fault so far
       if (CONNECTION.equals("bestpair") && clen == 1) { plans.push(plan(s, d)); try { explore2(s, d, clen); } finally { plans.pop(); } return; }
       explore2(s, d, clen); }
+    // JUMP_LIMIT 'stress': log10 P of a switch to j from path[0..plen), its stress-test score v = min(model 1, model 2) given
+    double jumpLp(int j, int e, int plen, double v) {
+      int[] r = RUN[j][e];
+      double c = (RULE == 0 || PSCORE_TEST) ? v : Math.min(pooledMedian(r, path, plen, T, S, pool), pooledMedian(r, path, plen-1, T, S, pool));
+      double A = 0; for (int q=0;q<plen;q++) A += AREA[path[q]];
+      double M = Math.log10(A) + 4.2, D = Math.pow(10, 1.5*M + 9.05) / (3e10 * A * 1e6), k = D * c / SDROP;
+      return k >= 1 ? 0 : (k > 0 ? Math.log10(k) : Double.NEGATIVE_INFINITY); }
+    boolean anyWithin(int[] cl, int j, int e, double lpj) {   // an entry (j, e) at a junction, or the budget left for lpj
+      if (lp + lpj >= LMIN) return true; for (int r=0; r<cl.length; r+=3) if (cl[r]==j && cl[r+1]==e && cl[r+2]==1) return true; return false; }
+    // 'bestpair' and 'beststress': the score min(model 1, model 2) of a landing on j in each direction e (from path[0..plen)),
+    // ve[e]; NaN where it has no entry in cl or fails the receivers' stiffness. A direction failing the whole-rupture checks
+    // (globalOK) is not scored, but shares the score of the other direction when their receivers are the same (always so
+    // under 'subsection'). Then lpe[e] (JUMP_LIMIT 'stress'), and the landing's score: the highest of the directions that
+    // pass (>= THR, and with an entry at a junction or the budget left), or NaN if none does.
+    double scoreDirs(int[] cl, int j, int plen, double[] ve, double[] lpe) {
+      boolean[] okE = new boolean[2]; boolean[] has = new boolean[2];
+      for (int r=0; r<cl.length; r+=3) if (cl[r]==j) { int e = cl[r+1]; has[e] = true; if (!okE[e] && RUNOK[j][e] && globalOK(j, e, plen)) okE[e] = true; }
+      ve[0] = ve[1] = lpe[0] = lpe[1] = Double.NaN;
+      for (int e=0;e<2;e++) { if (!okE[e]) continue;
+        if (e == 1 && okE[0] && RUN[j][1] == RUN[j][0]) { ve[1] = ve[0]; continue; }
+        int[] r = RUN[j][e]; double m1 = score(r, path, plen, T, S, pool);
+        double m2 = m1 < THR ? 0 : (plen > 1 ? score(r, path, plen-1, T, S, pool) : -Double.MAX_VALUE);   // no model 2 after one subsection: fails
+        ve[e] = Math.min(m1, m2); }
+      for (int e=0;e<2;e++) if (has[e] && Double.isNaN(ve[e]) && RUN[j][e] == RUN[j][1-e]) ve[e] = ve[1-e];
+      double v = Double.NaN;
+      for (int e=0;e<2;e++) { if (!(ve[e] >= THR)) continue;
+        if (PLIMIT) { lpe[e] = jumpLp(j, e, plen, ve[e]); if (!anyWithin(cl, j, e, lpe[e])) continue; }
+        if (!(v >= ve[e])) v = ve[e]; }
+      return v; }
     // 'bestpair' (option 1): on entering a fault at s (direction d), for each neighbouring fault the departure point along this
     // fault and the landing with the highest min(model 1, model 2) pooled median over all departure points ahead, if >= THR
-    Map<Integer, List<int[]>> plan(int s0, int d) {
-      Map<Integer, double[]> best = new HashMap<>();     // landing fault -> {departure, landing, score}
+    Map<Integer, List<double[]>> plan(int s0, int d) {
+      Map<Integer, double[]> best = new HashMap<>();     // landing fault -> {departure, landing, score, score per direction (2), log10 P per direction (2)}
       int len0 = len, x = s0, cl = 1;
       while (true) {
         if (cl >= Math.min(MINPER, parentSize[x]) && len > 1) {
           Map<Integer, Double> sc = new HashMap<>(); int[] cand_ = cand[x][d];
           for (int q=0; q<cand_.length; q+=3) { int j = cand_[q]; if (visitedParent[parent[j]] || recL[j]==0 || sc.containsKey(j)) continue;
-            if (cumM + candM[x][d][q/3] > CUMJUMP_M) continue;   // beyond the rupture's remaining jump budget
-            boolean anyE = false; for (int r=0; r<cand_.length; r+=3) if (cand_[r]==j && globalOK(j, cand_[r+1], len)) anyE = true;
+            if (!PLIMIT && cumM + candM[x][d][q/3] > CUMJUMP_M) continue;   // beyond the rupture's remaining jump budget
+            boolean anyE = false; for (int r=0; r<cand_.length; r+=3) if (cand_[r]==j && RUNOK[j][cand_[r+1]] && globalOK(j, cand_[r+1], len)) anyE = true;
             if (!anyE) continue;
             nTests.incrementAndGet();
-            double m1 = score(j, path, len, T, S, pool), m2 = m1 < THR ? 0 : score(j, path, len-1, T, S, pool);
-            double v = Math.min(m1, m2); sc.put(j, v);
-            if (v >= THR) { double[] b = best.get(parent[j]); if (b == null || v > b[2]) best.put(parent[j], new double[]{x, j, v}); } } }
+            double[] ve = new double[2], lpe = new double[2]; double v = scoreDirs(cand_, j, len, ve, lpe); sc.put(j, v);
+            if (v >= THR) { double[] b = best.get(parent[j]); if (b == null || v > b[2]) best.put(parent[j], new double[]{x, j, v, ve[0], ve[1], lpe[0], lpe[1]}); } } }
         int nx = d==0 ? nextS[x] : prevS[x]; if (nx < 0 || !inSubset[nx]) break;
         pdir[len] = d; path[len++] = nx; x = nx; cl++; }
       len = len0;
-      Map<Integer, List<int[]>> pl = new HashMap<>();
+      Map<Integer, List<double[]>> pl = new HashMap<>();
       for (double[] b : best.values()) { int dep = (int)b[0], j = (int)b[1]; int[] cand_ = cand[dep][d];
-        for (int q=0; q<cand_.length; q+=3) if (cand_[q] == j) pl.computeIfAbsent(dep, k -> new ArrayList<>()).add(new int[]{j, cand_[q+1], candM[dep][d][q/3]}); }
+        for (int q=0; q<cand_.length; q+=3) if (cand_[q] == j) { int e = cand_[q+1]; if (!(b[3+e] >= THR)) continue;   // only the directions that pass
+          if (PLIMIT) { boolean jn = cand_[q+2] == 1; if (!jn && lp + b[5+e] < LMIN) continue;
+            pl.computeIfAbsent(dep, k -> new ArrayList<>()).add(new double[]{j, e, jn ? 0 : b[5+e]}); }
+          else pl.computeIfAbsent(dep, k -> new ArrayList<>()).add(new double[]{j, e, candM[dep][d][q/3]}); } }
       return pl; }
     // GLOBAL: the destination's propagation direction within MAXTURN of every subsection's so far (each in its own
     // direction of travel), and its Kagan angle within MAXKAGAN of every fault section's so far
@@ -335,34 +411,38 @@ public class Build {
       if (!clusterOK) return;                     // no switch before the cluster has its minimum
       int[] cl = cand[s][d];
       if (CONNECTION.equals("bestpair")) {          // jumps planned on entering this fault
-        List<int[]> js = plans.peek().get(s); if (js == null) return;
-        for (int[] je : js) { int j = je[0], e = je[1]; if (visitedParent[parent[j]] || !globalOK(j, e, len)) continue; nPass.incrementAndGet();
-          cumM += je[2]; pdir[len] = e; path[len++] = j; visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= je[2]; }
+        List<double[]> js = plans.peek().get(s); if (js == null) return;
+        for (double[] je : js) { int j = (int)je[0], e = (int)je[1]; if (visitedParent[parent[j]] || !globalOK(j, e, len)) continue; nPass.incrementAndGet();
+          if (PLIMIT) { double lp0 = lp; lp += je[2]; pdir[len] = e; path[len++] = j; visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; lp = lp0; continue; }
+          long dm = (long)je[2]; cumM += dm; pdir[len] = e; path[len++] = j; visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }
         return;
       }
       if (CONNECTION.equals("beststress")) {        // per landing fault: only the best-stressed passing subsection
-        Map<Integer, double[]> bestJ = new HashMap<>();   // parent -> {j, score}
+        Map<Integer, double[]> bestJ = new HashMap<>();   // parent -> {j, score, score per direction (2), log10 P per direction (2)}
         Map<Integer, Double> scoreJ = new HashMap<>();
         for (int q=0; q<cl.length; q+=3) { int j = cl[q]; if (visitedParent[parent[j]] || recL[j]==0 || scoreJ.containsKey(j)) continue;
-          if (cumM + candM[s][d][q/3] > CUMJUMP_M) continue;
-          boolean anyE = false; for (int r=0; r<cl.length; r+=3) if (cl[r]==j && globalOK(j, cl[r+1], len)) anyE = true;
+          if (!PLIMIT && cumM + candM[s][d][q/3] > CUMJUMP_M) continue;
+          boolean anyE = false; for (int r=0; r<cl.length; r+=3) if (cl[r]==j && RUNOK[j][cl[r+1]] && globalOK(j, cl[r+1], len)) anyE = true;
           if (!anyE) continue;
           nTests.incrementAndGet();
-          double m1 = score(j, path, len, T, S, pool), m2 = m1 < THR ? 0 : (len > 1 ? score(j, path, len-1, T, S, pool) : -Double.MAX_VALUE);   // no model 2 after one subsection: fails
-          double sc = Math.min(m1, m2); scoreJ.put(j, sc);
-          if (sc >= THR) { double[] b = bestJ.get(parent[j]); if (b == null || sc > b[1]) bestJ.put(parent[j], new double[]{j, sc}); } }
+          double[] ve = new double[2], lpe = new double[2]; double sc = scoreDirs(cl, j, len, ve, lpe); scoreJ.put(j, sc);
+          if (sc >= THR) { double[] b = bestJ.get(parent[j]); if (b == null || sc > b[1]) bestJ.put(parent[j], new double[]{j, sc, ve[0], ve[1], lpe[0], lpe[1]}); } }
         for (double[] b : bestJ.values()) { int j = (int)b[0]; nPass.incrementAndGet();
-          for (int q=0; q<cl.length; q+=3) if (cl[q] == j) { int e = cl[q+1], dm = candM[s][d][q/3]; if (!globalOK(j, e, len)) continue;
+          for (int q=0; q<cl.length; q+=3) if (cl[q] == j) { int e = cl[q+1], dm = candM[s][d][q/3]; if (!(b[2+e] >= THR) || !globalOK(j, e, len)) continue;
+            if (PLIMIT) { boolean jn = cl[q+2] == 1; if (!jn && lp + b[4+e] < LMIN) continue; double lp0 = lp; lp += jn ? 0 : b[4+e];
+              pdir[len] = e; path[len++] = j; visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; lp = lp0; continue; }
             cumM += dm; pdir[len] = e; path[len++] = j; visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; } }
         return;
       }
-      for (int q=0; q<cl.length; q+=3) { int j = cl[q], e = cl[q+1], dm = candM[s][d][q/3]; if (visitedParent[parent[j]] || recL[j]==0) continue;
-        if (cumM + dm > CUMJUMP_M) continue;
+      for (int q=0; q<cl.length; q+=3) { int j = cl[q], e = cl[q+1], dm = candM[s][d][q/3]; if (visitedParent[parent[j]] || !RUNOK[j][e]) continue;
+        if (!PLIMIT && cumM + dm > CUMJUMP_M) continue;
         if (!globalOK(j, e, len)) continue;
         nTests.incrementAndGet();
-        double m1 = score(j, path, len, T, S, pool); if (m1 < THR) continue;
-        double m2 = len > 1 ? score(j, path, len-1, T, S, pool) : -Double.MAX_VALUE; if (m2 < THR) continue;   // (fails at any THR)
+        int[] rv = RUN[j][e]; double m1 = score(rv, path, len, T, S, pool); if (m1 < THR) continue;
+        double m2 = len > 1 ? score(rv, path, len-1, T, S, pool) : -Double.MAX_VALUE; if (m2 < THR) continue;   // (fails at any THR)
+        double inc = 0; if (PLIMIT && cl[q+2] != 1) { inc = jumpLp(j, e, len, Math.min(m1, m2)); if (lp + inc < LMIN) continue; }
         nPass.incrementAndGet();
+        if (PLIMIT) { double lp0 = lp; lp += inc; pdir[len] = e; path[len++] = j; visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; lp = lp0; continue; }
         cumM += dm; pdir[len] = e; path[len++] = j; visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }
     }
   }

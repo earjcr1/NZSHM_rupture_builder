@@ -32,6 +32,7 @@ These are the rules as of 2026-12-08. The knob names are those of the notebook (
 - **The stress test at each switch** (`STRESS_TEST`). The source is 1 m of slip on every subsection of the rupture so far (model 1), and the same without the last subsection (model 2). The switch passes if the landing subsection's score is at least `DCFF_MIN_MPA` in **both** models. A switch right after a rupture's first subsection therefore fails, because model 2 has no source.
   - `'cff'` (the default): ΔCFF is computed on every 2 km patch of the landing subsection at every friction value from 0 to 1.0 (step 0.01). The score is the median over that pooled set (patches × friction). The median is weighted by friction: values up to `FRICTION_TAPER_FROM` (0.8) count fully, and above it their weight falls linearly to 0 at 1.0. An effective friction near 1.0 is implausible, but a hard cut at 0.8 would be arbitrary too.
   - `'shear_or_unclamping'` (2026-12-08): the score is the larger of two medians over the landing subsection's patches: the shear stress change in its rake, and its unclamping (the normal stress change, tension positive). Friction plays no part.
+  - **The receiver** (`LANDING_RECEIVER`). `'subsection'` (the default): the landing subsection alone. `'minimum'` (2026-12-08): the landing fault's first `MIN_PER_FAULT` subsections in the direction of travel (fewer where the fault ends), their patches pooled into one median, as if one receiver. Those are the subsections the rupture must break on that fault anyway. A landing's score then depends on which way the rupture continues: `'bestpair'` ranks a landing by its better passing direction and keeps only the directions that pass. On the 387k model (`TOTAL_JUMP_KM` 21, cff with a 0 MPa threshold, `MAX_KAGAN_DEG` 90), `'minimum'` closes the gap at Alpine subsection 40 (from 0.06× to 0.9× its neighbours' ruptures). It also nearly doubles the set (266k → 490k), mostly in long ruptures: it favours end-to-end crossings at junctions, which cost nothing toward `TOTAL_JUMP_KM`.
 - **One crossing per neighbouring fault, chosen by stress** (`CONNECTION = 'bestpair'`). On entering a fault, only one departure point and landing are kept for each neighbouring fault: those with the highest score, the lower of the two models' scores. Every departure point ahead whose jump fits the rupture's remaining jump budget is considered. Where faults connect therefore emerges from the stress, rupture by rupture. Alternatives for comparison: `'closest'`, `'beststress'` and `'all'`.
 
 ### Stiffness
@@ -77,6 +78,11 @@ Requirements:
 - **Code.**
   - Java sources in `scripts/java/` (compiled to `scripts/classes/`), run against the NZSHM22 OpenSHA jar.
   - Python helpers in `scripts/` (`exact_geometry.py`, `kagan_pairs.py`, `plot_examples.py`).
+  - Set aside (2026-12-08), not in the notebook: `Build.java` can replace the total jump distance with a floor on the
+    product of stress-based jump probabilities, P = min(1, slip so far × stress kick / 3 MPa) per jump, a junction P = 1
+    (Build's arguments 20-24: `stress`, P_MIN, the stress drop, a section-areas file from `scripts/section_areas.py`, and
+    `coulomb` or `stress_test` for the score). Without those arguments Build applies the total jump distance as before.
+    The differential and mutation tests cover it.
 - **Checks** in `scripts/checks/`; `CHECKS.md` says what each does and when to run it:
   - the checkup, after every build;
   - the differential tests against an independent reference builder in plain Python;

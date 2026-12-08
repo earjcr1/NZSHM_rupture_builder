@@ -18,12 +18,12 @@ SRC = os.path.join(HERE, '..', 'java', 'Build.java')
 
 # (name, text in Build.java, replacement): each text must occur exactly once
 MUTANTS = [
-    ('Coulomb: model 2 keeps the last subsection (bestpair plan)',
-     'm2 = m1 < THR ? 0 : score(j, path, len-1, T, S, pool);',
-     'm2 = m1 < THR ? 0 : score(j, path, len, T, S, pool);'),
+    ('Coulomb: model 2 keeps the last subsection (bestpair plan, beststress)',
+     'm2 = m1 < THR ? 0 : (plen > 1 ? score(r, path, plen-1, T, S, pool)',
+     'm2 = m1 < THR ? 0 : (plen > 1 ? score(r, path, plen, T, S, pool)'),
     ('Coulomb: model 2 drops the first subsection, not the last',
-     'double m1 = score(j, path, len, T, S, pool); if (m1 < THR) continue;',
-     'double m1 = score(j, path, len, T, S, pool); if (m1 < THR) continue; if (len > 1) { int t0 = path[0]; path[0] = path[len-1]; path[len-1] = t0; }'),
+     'double m1 = score(rv, path, len, T, S, pool); if (m1 < THR) continue;',
+     'double m1 = score(rv, path, len, T, S, pool); if (m1 < THR) continue; if (len > 1) { int t0 = path[0]; path[0] = path[len-1]; path[len-1] = t0; }'),
     ('Coulomb: friction step 0.0125, not 0.01',
      'pool[l*NMU+m] = T[l] - 0.01*m*S[l]',
      'pool[l*NMU+m] = T[l] - 0.0125*m*S[l]'),
@@ -46,8 +46,8 @@ MUTANTS = [
      'if (cl >= Math.min(MINPER, parentSize[x]) && len > 1) {',
      'if (cl > Math.min(MINPER, parentSize[x]) && len > 1) {'),
     ('bestpair keeps the worst pair',
-     'if (b == null || v > b[2]) best.put(parent[j], new double[]{x, j, v});',
-     'if (b == null || v < b[2]) best.put(parent[j], new double[]{x, j, v});'),
+     'if (b == null || v > b[2]) best.put(parent[j], new double[]{x, j, v,',
+     'if (b == null || v < b[2]) best.put(parent[j], new double[]{x, j, v,'),
     ('Global direction check ignores the subsection\'s own direction',
      'if (sp*sj*(U[p][0]*U[j][0]+U[p][1]*U[j][1]+U[p][2]*U[j][2]) <= cl) return false;',
      'if (sj*(U[p][0]*U[j][0]+U[p][1]*U[j][1]+U[p][2]*U[j][2]) <= cl) return false;'),
@@ -67,7 +67,7 @@ MUTANTS = [
      'best.merge(key, cl[q+3], Math::min);',
      'best.merge(key, cl[q+3], Math::max);'),
     ('Cumulative jump: the bestpair plan ignores the remaining budget',
-     '            if (cumM + candM[x][d][q/3] > CUMJUMP_M) continue;   // beyond the rupture\'s remaining jump budget\n',
+     '            if (!PLIMIT && cumM + candM[x][d][q/3] > CUMJUMP_M) continue;   // beyond the rupture\'s remaining jump budget\n',
      ''),
     ('Total jump: a junction jump counted at its distance, not 0',
      'm2.add(cl[q+2] == 1 ? 0 : cl[q+3]);',
@@ -94,11 +94,42 @@ MUTANTS = [
      'return Math.max(sh, un); }',
      'return un; }'),
     ('No model 2 after one subsection counted as 0 (passes at THR 0)',
-     'double m2 = len > 1 ? score(j, path, len-1, T, S, pool) : -Double.MAX_VALUE; if (m2 < THR) continue;',
-     'double m2 = len > 1 ? score(j, path, len-1, T, S, pool) : 0; if (m2 < THR) continue;'),
+     'double m2 = len > 1 ? score(rv, path, len-1, T, S, pool) : -Double.MAX_VALUE; if (m2 < THR) continue;',
+     'double m2 = len > 1 ? score(rv, path, len-1, T, S, pool) : 0; if (m2 < THR) continue;'),
     ('Cumulative jump: the running total not restored after a bestpair branch',
-     'explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= je[2]; }',
-     'explore(j, e, 1); visitedParent[parent[j]] = false; len--; }'),
+     'long dm = (long)je[2]; cumM += dm; pdir[len] = e; path[len++] = j; visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }',
+     'long dm = (long)je[2]; cumM += dm; pdir[len] = e; path[len++] = j; visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; }'),
+    # JUMP_LIMIT 'stress' (2026-12-08)
+    ('Stress limit: a junction jump not free (bestpair plan)',
+     'new double[]{j, e, jn ? 0 : b[5+e]}', 'new double[]{j, e, b[5+e]}'),
+    ('Stress limit: a junction jump not free (beststress)', 'lp += jn ? 0 : b[4+e];', 'lp += b[4+e];'),
+    ('Stress limit: a junction jump not free (all, closest)', 'if (PLIMIT && cl[q+2] != 1) {', 'if (PLIMIT) {'),
+    ('Stress limit: P score swapped (stress test <-> Coulomb)', '(RULE == 0 || PSCORE_TEST) ? v :', '(RULE == 0 || !PSCORE_TEST) ? v :'),
+    ('Stress limit: no slip scaling', 'k = D * c / SDROP;', 'k = c / SDROP;'),
+    ('Stress limit: area without the last subsection', 'for (int q=0;q<plen;q++) A += AREA[path[q]];', 'for (int q=0;q<plen-1;q++) A += AREA[path[q]];'),
+    ('Stress limit: P not capped at 1', 'return k >= 1 ? 0 :', 'return k >= 1 ? Math.log10(k) :'),
+    # (not a mutant: dropping the plan's per-entry budget check, 'if (!jn && lp + b[3] < LMIN) continue;', changes nothing
+    # on this fault model. It matters only where a landing has both a junction entry and a non-junction one from the same
+    # departure: one place in the whole 387k model, Jordan -> Hope: Conway, where the non-junction landing turns back off
+    # the fault's end subsection and adds no rupture. Checked 2026-12-08; the check stays in Build as a guard.)
+    ('Stress limit: the running product not restored after a bestpair branch', 'double lp0 = lp; lp += je[2];', 'double lp0 = lp + je[2]; lp += je[2];'),
+    ('Stress limit: the running product not restored after a branch (all, closest)', 'double lp0 = lp; lp += inc;', 'double lp0 = lp + inc; lp += inc;'),
+    # LANDING_RECEIVER 'minimum' (2026-12-08)
+    ('Landing receivers: the run goes against the direction of travel',
+     'x = e==0 ? nextS[x] : prevS[x]; if (x < 0 || !inSubset[x]) break; }', 'x = e==0 ? prevS[x] : nextS[x]; if (x < 0 || !inSubset[x]) break; }'),
+    ('Landing receivers: one more than the minimum', 'int k = Math.min(MINPER, parentSize[j]);', 'int k = Math.min(MINPER+1, parentSize[j]);'),
+    ('Landing receivers: every receiver summed onto the first\'s patches',
+     'for (int l=0;l<L;l++) { T[o+l]+=v[l]; S[o+l]+=v[L+l]; } }', 'for (int l=0;l<L;l++) { T[l]+=v[l]; S[l]+=v[L+l]; } }'),
+    ('Landing receivers: one score per landing (direction 0\'s for both)',
+     'if (e == 1 && okE[0] && RUN[j][1] == RUN[j][0]) { ve[1] = ve[0]; continue; }', 'if (e == 1 && okE[0]) { ve[1] = ve[0]; continue; }'),
+    ('Landing receivers: a landing ranked by its lower passing direction', 'if (!(v >= ve[e])) v = ve[e]; }', 'if (!(v <= ve[e])) v = ve[e]; }'),
+    ('Landing receivers: the bestpair plan keeps a failing direction',
+     'int e = cand_[q+1]; if (!(b[3+e] >= THR)) continue;', 'int e = cand_[q+1];'),
+    ('Landing receivers: beststress keeps a failing direction',
+     'if (!(b[2+e] >= THR) || !globalOK(j, e, len)) continue;', 'if (!globalOK(j, e, len)) continue;'),
+    ('Landing receivers: all and closest score the landing subsection alone', 'int[] rv = RUN[j][e];', 'int[] rv = new int[]{j};'),
+    ('Landing receivers: the stress limit\'s Coulomb P score on the landing subsection alone',
+     'int[] r = RUN[j][e];\n      double c =', 'int[] r = new int[]{j};\n      double c ='),
 ]
 
 # the cases each mutant faces (a subset of differential.CASES chosen to reach every rule)
@@ -106,7 +137,19 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'cumjump 5, thr 0.01', 'cumjump 5, closest, thr 0.01', 'cumjump 0.01, thr 0.01',
                                          'taper 0.8, thr 0.01', 'taper 0.8, closest, thr 0',
                                          'shear-or-unclamping, thr 0', 'shear-or-unclamping, thr 0.03',
-                                         'shear-or-unclamping, thr 0.05, closest', 'closest, thr 0, minper 1')]
+                                         'shear-or-unclamping, thr 0.05, closest', 'closest, thr 0, minper 1',
+                                         'stress pmin 0.01', 'stress pmin 0.001, sdrop 1, thr 0.01',
+                                         'stress pmin 0.3, sdrop 0.05, thr 0.01 (P often capped at 1)',
+                                         'stress pmin 0.01, closest, thr 0.01', 'stress pmin 0.01, beststress, thr 0.01',
+                                         'stress pmin 0.01, all', 'stress pmin 0.01, shear-or-unclamping, thr 0.03, P coulomb',
+                                         'stress pmin 0.01, shear-or-unclamping, thr 0.03, P stress_test',
+                                         'minimum', 'minimum, thr 0.01', 'minimum, minper 3, thr 0.01', 'minimum, closest, thr 0.01',
+                                         'minimum, beststress, thr 0.01', 'minimum, shear-or-unclamping, thr 0.03',
+                                         'minimum, stress pmin 0.01, thr 0.01', 'minimum, stress pmin 0.01, beststress, thr 0.01',
+                                         'minimum, stress pmin 0.01, shear-or-unclamping, thr 0.03, P coulomb',
+                                         'kaikoura minimum (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0)', 'kaikoura minimum, thr 0.01',
+                                         'kaikoura minimum, beststress, thr 0.01', 'kaikoura minimum, shear-or-unclamping, thr 0.03',
+                                         'kaikoura minimum, shear-or-unclamping, thr 0')]
 
 
 def compile_mutant(src_text, jar, outdir):

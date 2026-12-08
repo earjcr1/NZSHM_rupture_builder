@@ -11,15 +11,19 @@ RUN_DIR: a built run (its settings name the caches and the fault sections). Part
   determinism   determinism.py RUN_DIR: rebuilt at 1, 2 and 7 threads; same set and counters as the run (not with --quick)
   audit         audit.py RUN_DIR: approximations (far sources) and consistency (--quick: consistency
                 and margins only)
+Build is compiled afresh from java/Build.java into a temporary folder for the differential and determinism parts (scripts/
+classes is only as fresh as the notebook's last compile; a stale copy there once made the works test this morning's Build).
 Writes RUN_DIR/the_works_report.txt: one line per part (passed / FAILED, time), then each part's last lines.
 """
 import argparse
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 from common import run_settings
+from differential import JAR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
@@ -36,12 +40,20 @@ def main():
     if not st['caches_known']:
         sys.exit('this run predates labeled caches; build a new run first')
     skip = set(x for x in a.skip.split(',') if x)
+    tmpcls = tempfile.TemporaryDirectory()
+    cls = tmpcls.name
+    r = subprocess.run(['javac', '-nowarn', '-d', cls, '-cp', JAR, '-sourcepath', '', '-implicit:none',
+                        os.path.join(HERE, '..', 'java', 'Build.java')], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit('Build.java does not compile:\n' + r.stderr)
+    print(f'Build compiled afresh from java/Build.java', flush=True)
     parts = [
         ('geometry', [PY, 'test_geometry.py', st['fault_sections'], st['work']]),
-        ('differential', [PY, 'differential.py', st['work'], '--stiff', st['stiff']] + (['--quick'] if a.quick else [])),
+        ('differential', [PY, 'differential.py', st['work'], '--stiff', st['stiff'], '--classes', cls] +
+         (['--quick'] if a.quick else [])),
         ('mutation', None if a.quick else [PY, 'mutation.py', st['work'], '--stiff', st['stiff']]),
         ('checkup', [PY, 'checkup.py', run]),
-        ('determinism', None if a.quick else [PY, 'determinism.py', run]),
+        ('determinism', None if a.quick else [PY, 'determinism.py', run, '--classes', cls]),
         ('audit', [PY, 'audit.py', run] + (['--skip-far'] if a.quick else [])),
     ]
     summary, tails = [], []

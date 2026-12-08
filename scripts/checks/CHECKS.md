@@ -8,7 +8,7 @@ run folder. Run them from this folder (`scripts/checks/`) with the notebook's Py
 | When | Run | Time |
 |---|---|---|
 | After every build | `checkup.py RUN_DIR` (the notebook's last step) | ~1 min |
-| After changing `Build.java`, `Stiff.java`, the geometry code or a rule | `the_works.py RUN_DIR` on a fresh run | ~35 min |
+| After changing `Build.java`, `Stiff.java`, the geometry code or a rule | `the_works.py RUN_DIR` on a fresh run | ~60-90 min |
 | Quick look after a small change | `the_works.py RUN_DIR --quick` | ~3 min |
 | After changing an approximation (`SOURCE_RADIUS_KM`, the friction grid) or the stiffness cache | `audit.py RUN_DIR` | ~10 min |
 
@@ -19,13 +19,13 @@ the checks read the same ones.
 
 **`checkup.py RUN_DIR`: did this run follow the rules?** Read-only and independent of `Build.java`: the rules are
 re-derived from the caches in `common.py` and `reference_build.py`.
-1. The run: `settings.json` against the build log's own statement of its rules (including the total jump limit and the
+1. The run: `settings.json` against the build log's own statement of its rules (including the jump limit and the
    taper); the build finished; the rupture count matches.
 2. Every rupture's shape: one-way contiguous runs along each fault, no fault twice, `MIN_PER_FAULT`, no duplicates.
 3. On a sample of 2,000 ruptures, every rule at every switch: a candidate landing, the checks against the rupture so far,
    the stress test in both models (the pooled dCFF median with the taper, or under `STRESS_TEST = 'shear_or_unclamping'`
-   the larger of the median shear and the median unclamping), bestpair's choice, the total jump distance. And prefix
-   closure.
+   the larger of the median shear and the median unclamping), bestpair's choice, the jump limit (the total jump
+   distance, or under `JUMP_LIMIT = 'stress'` the product of the jump probabilities against `P_MIN`). And prefix closure.
 4. Margins: how close the stress scores come to the threshold, in MPa; the odds that Build's 64-bit dedupe dropped a
    rupture.
 5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
@@ -33,14 +33,17 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9).
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
-Python builder (`reference_build.py`) is run beside Build on two small regions (Wellington, lower North Island) over 45
+Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 82
 settings, each knob and fixed rule moved in turn. Each case must give the same ruptures and the same internal counts
 (starts, emitted, jump tests, passed). `--quick`: Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 27 ways (an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, ...), one at a time,
-and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach.
-When you add a rule to Build, add a mutant for it here and a differential case that catches it.
+purpose in 45 ways (an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, a junction jump
+not free under the product rule, the landing's receivers run the wrong way, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach.
+When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
+at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
+South -> Central are the only landings in the 387k set with both directions open and different receivers under
+LANDING_RECEIVER 'minimum'; without them four landing mutants survived.
 
 **`test_geometry.py FAULT_SECTIONS GEOMETRY_CACHE`: is the geometry right?** The exact-distance primitives against brute
 force; OpenSHA's edges and grid distances against the exact surfaces; Geom.java's distance pre-filter is safe; every
@@ -60,7 +63,9 @@ the rules, the audit asks whether the rules hold up.
   guards; the run's settings; the caches cover what the run needs; how sharply `MAPPING_TOL_KM` separates the edge gaps.
 - D. Margins: how many decisions lie close enough to the threshold for A to flip them.
 
-**`the_works.py RUN_DIR [--quick]`: all of the above,** with one summary in `RUN_DIR/the_works_report.txt`.
+**`the_works.py RUN_DIR [--quick]`: all of the above,** with one summary in `RUN_DIR/the_works_report.txt`. It compiles
+`Build.java` afresh into a temporary folder for the differential and determinism parts (`scripts/classes` is only as
+fresh as the notebook's last compile; on 2026-12-08 a stale copy there made the works test the morning's Build).
 
 ## Reading the reports
 
