@@ -1,6 +1,6 @@
-# Stress-and-turns: multifault rupture sets from stress and turns
+# Stress-and-turns multifault rupture set generator
 
-This workflow builds a rupture set (every multifault rupture an earthquake rate model may use) from an OpenSHA fault model's subsections, in one pass. A rupture may continue from one fault to another where the stress change from the rupture so far favours slip on the next fault, and where its path does not turn too sharply. Hence the name: **stress** decides where ruptures connect, rupture by rupture, and **turns** bound their geometry. The set is then thinned: near-duplicate ruptures, whose magnitudes are within 0.1 of each other, are cut to one each, keeping the one with the shortest total jump. The output is an NZSHM22-style rupture-set folder, which the Gibbs sampler of rupture rates (`NZSHM_IFM_Gibbs`) reads as its `DATA_DIR`.
+This workflow builds a rupture set (every multifault rupture an earthquake rate model may use) from an OpenSHA fault model's subsections, in one pass. A rupture may continue from one fault to another where the stress change from the rupture so far favours slip on the next fault, and where its path does not turn too sharply. The set is then thinned: near-duplicate ruptures, whose magnitudes are within 0.1 of each other, are cut to one each, keeping the one with the shortest total jump. The output is an NZSHM22-style rupture-set folder, which the Gibbs sampler of rupture rates (`NZSHM_IFM_Gibbs`) reads as its `DATA_DIR`.
 
 ## Predecessors, and why this method
 
