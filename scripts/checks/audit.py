@@ -11,7 +11,7 @@ A. Far sources. Stiff leaves out sources farther than SOURCE_RADIUS_KM from the 
    LANDING_RECEIVER 'minimum' a switch's receivers are the landing fault's first MIN_PER_FAULT subsections, as Build's.
 (B, the cap's friction grid, was dropped with the patch-pair cap on 2026-12-08: Stiff stores raw tau and sigma sums.)
 C. Consistency: Stiff's constants (patch size, Lame constants, no cap) as caches.py and README.md state them; Build's
-   friction grid and its guards; the run's settings (DIST_KM = TOTAL_JUMP_KM, NEAR_KM,
+   friction grid and its guards; the run's settings (DIST_KM = TOTAL_JUMP_KM, or at least it with selectall; NEAR_KM,
    FRICTION_MAX, the taper); the caches cover what the run needs (stiffness receivers, Kagan pairs); and how sharply
    MAPPING_TOL_KM separates the edge gaps the junction test reads.
 D. Margins: how many of the run's switch decisions lie close enough to the threshold for A to flip them.
@@ -33,7 +33,7 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
-from common import Work, friction_weights, receiver_sums, run_settings, shear_unclamp_medians
+from common import Work, cff01_score, friction_weights, receiver_sums, run_settings, shear_unclamp_medians
 from checkup import read_flat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -69,6 +69,9 @@ def score(stiff, j, prefix, nmu, wt, st=None):
     the larger of the median shear and the median unclamping (each passes at >= thr_of(st))."""
     if st is not None and st['rule'] == 'shear_or_unclamping':
         return tuple(max(shear_unclamp_medians(stiff, j, x)) for x in (prefix, prefix[:-1]))
+    if st is not None and st['rule'] in ('cff_01', 'cff_01_C'):   # scored on both models together: the one score twice
+        v = cff01_score(stiff, j, prefix, nmu, st.get('area') if st['rule'] == 'cff_01_C' else None)
+        return v, v
     m1 = wmedian(pool(stiff, j, prefix, nmu), wt)
     m2 = wmedian(pool(stiff, j, prefix[:-1], nmu), wt)
     return m1, m2
@@ -232,7 +235,10 @@ def part_consistency(a, st, say, flags, notes, out):
     k = st['raw']['knobs']
     fr = st['raw']['fixed_rules']
     gc = json.load(open(os.path.join(st['work'], 'cache.json')))
-    checks = [('DIST_KM = TOTAL_JUMP_KM', k.get('DIST_KM') == k.get('TOTAL_JUMP_KM')),
+    # (with selectall, 2026-12-10, DIST_KM is a fixed reach, at least TOTAL_JUMP_KM: bestpair chooses among every candidate
+    # within it; without, candidates beyond the total are never used, and DIST_KM = TOTAL_JUMP_KM)
+    checks = [('DIST_KM >= TOTAL_JUMP_KM (selectall)', k.get('DIST_KM') >= k.get('TOTAL_JUMP_KM')) if fr.get('SELECTALL') else
+              ('DIST_KM = TOTAL_JUMP_KM', k.get('DIST_KM') == k.get('TOTAL_JUMP_KM')),
               (f'NEAR_KM ({gc["near_km"]:g}) >= DIST_KM', gc['near_km'] >= k['DIST_KM']),
               (f'FRICTION_MAX ({fr["FRICTION_MAX"]}) <= {(int(nm_b.group(1)) - 1) / 100:g}', fr['FRICTION_MAX'] <= (int(nm_b.group(1)) - 1) / 100),
               ('FRICTION_TAPER_FROM below FRICTION_MAX', not fr.get('FRICTION_TAPER_FROM') or fr['FRICTION_TAPER_FROM'] < fr['FRICTION_MAX'])]
@@ -330,6 +336,10 @@ def main():
     ap.add_argument('--far-csv', default=None, help='reuse part A from an earlier audit (its audit_far_sources.csv)')
     a = ap.parse_args()
     st = run_settings(a.run)
+    if st['rule'] == 'cff_01_C':   # its slip from the section areas (common.slip_of)
+        with open(st['areas']) as f:
+            f.readline()
+            st['area'] = [float(l.split(',')[1]) for l in f if l.strip()]
     a.jar = a.jar or st['raw']['run_settings'].get('JAR')
     if not st['caches_known']:
         sys.exit('this run predates labeled caches: its caches may have changed since')

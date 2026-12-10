@@ -1,4 +1,4 @@
-"""Determinism and reproducibility (2026-12-07): rebuild a run with the code and caches as they are now, at several thread
+"""RETIRED 2026-12-10 (not in the_works.py; see CHECKS.md). Determinism and reproducibility (2026-12-07): rebuild a run with the code and caches as they are now, at several thread
 counts, and compare each rebuild with the run's own ruptures.bin and with the others.
 
     python determinism.py RUN_DIR [--threads 1,2,7] [--classes DIR] [--jar JAR]

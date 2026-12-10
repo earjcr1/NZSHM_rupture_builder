@@ -21,6 +21,14 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
 5. The exported rupture set, rupture_set/ (2026-12-08; what the Gibbs sampler reads): the files an NZSHM22 rupture set
    has; indices.csv the same ruptures as ruptures.bin, in order of travel; the build's fault sections; average slips as
    the Gibbs workflow checks them.
+6. The thinning (2026-12-10; runs with ruptures_all.bin and thinning.npz, scripts/thinning.py): parts 1-3 then check the
+   build's own set, ruptures_all.bin, and part 2 the thinned ruptures.bin too; here: every rupture kept or pruned, once;
+   ruptures.bin the kept rows of ruptures_all.bin; every stand-in kept, in the same or a lower cell of total jump; on a
+   sample of pruned ruptures, the area-weighted J to the stand-in recomputed (above 10^-0.1, magnitudes within 0.1); on
+   a sample of kept ruptures, no other kept rupture a neighbour (brute force over the kept set); the total jumps
+   thinning.py computed against the reference's at the sampled ruptures of part 3.
+Selectall and the length rule (2026-12-10): the reference builds with them as settings.json records them; prefix
+closure then leaves out prefixes the length rule withholds.
 """
 import argparse
 import math
@@ -32,6 +40,7 @@ import time
 from collections import Counter
 
 import numpy as np
+import numba as nb
 
 from common import build_counts, run_settings
 from reference_build import Reference
@@ -40,35 +49,143 @@ BIG_SET = 5_000_000           # flag: more ruptures than this
 BIG_FAULTS = 20               # flag: ruptures with more faults than this
 
 
+def read_raw(path):
+    """A .bin's values (native int16): per rupture its length, then its subsections in order of travel."""
+    buf = np.fromfile(path, dtype=np.int16)
+    buf.byteswap(inplace=True)
+    return buf
+
+
+@nb.njit(cache=True)
+def offsets(buf):
+    """Where each rupture's length value sits in buf."""
+    n = 0
+    k = 0
+    while k < len(buf):
+        n += 1
+        k += 1 + buf[k]
+    off = np.empty(n, np.int64)
+    k = 0
+    for i in range(n):
+        off[i] = k
+        k += 1 + buf[k]
+    return off
+
+
 def read_flat(path):
     """ruptures.bin as one flat array of subsections, each rupture's start offset and length."""
-    raw = np.fromfile(path, dtype='>i2').astype(np.int32)
-    starts, lens = [], []
-    o, n = 0, len(raw)
-    # lengths chain through the file: walk them in blocks of python ints (fast enough: one step per rupture)
-    L = raw.tolist()
-    while o < n:
-        k = L[o]
-        starts.append(o + 1)
-        lens.append(k)
-        o += 1 + k
-    starts, lens = np.array(starts, np.int64), np.array(lens, np.int64)
-    keep = np.ones(n, bool)
-    keep[starts - 1] = False
-    return raw[keep], starts - np.arange(1, len(starts) + 1), lens
+    raw = read_raw(path)
+    off = offsets(raw)
+    lens = raw[off].astype(np.int64)
+    keep = np.ones(len(raw), bool)
+    keep[off] = False
+    return raw[keep].astype(np.int32), off - np.arange(len(off)), lens
 
 
-def keys_of(flat, rid, nsub, seed=12345):
-    """Order-free 128-bit key per rupture: the wrapping sum of two random 64-bit codes per subsection."""
-    rng = np.random.default_rng(seed)
-    c1 = rng.integers(0, 2 ** 63, nsub, dtype=np.uint64) * np.uint64(2) + np.uint64(1)
-    c2 = rng.integers(0, 2 ** 63, nsub, dtype=np.uint64) * np.uint64(2) + np.uint64(1)
-    n = int(rid[-1]) + 1
-    k1, k2 = np.zeros(n, np.uint64), np.zeros(n, np.uint64)
-    with np.errstate(over='ignore'):
-        np.add.at(k1, rid, c1[flat])
-        np.add.at(k2, rid, c2[flat])
-    return k1, k2, c1, c2
+def rupture(buf, off, i):
+    """Rupture i of a .bin's values, as a tuple of subsections in order of travel."""
+    k = int(off[i])
+    return tuple(int(x) for x in buf[k + 1:k + 1 + int(buf[k])])
+
+
+SHAPE = ('a run along a fault not contiguous', 'a run along a fault reversing direction',
+         'a fault with fewer than MIN_PER_FAULT subsections', 'a fault visited twice', 'fewer than 2 subsections',
+         'a fault outside the subset')
+
+
+@nb.njit(cache=True)
+def shape_pass(buf, off, parent, nxt, prv, psize, ins, minper, c1, c2):
+    """Every rupture's shape, one pass (no per-subsection arrays: 20 million ruptures fit): per rupture a bit per
+    violation in SHAPE's order, its number of runs (faults), and its order-free 128-bit key (the wrapping sums of two
+    random 64-bit codes per subsection)."""
+    n = len(off)
+    bad = np.zeros(n, np.int8)
+    nruns = np.zeros(n, np.int32)
+    k1 = np.zeros(n, np.uint64)
+    k2 = np.zeros(n, np.uint64)
+    seen = np.full(int(parent.max()) + 1, -1, np.int64)     # the last rupture that visited each fault
+    for r in range(n):
+        k0 = off[r]
+        m = buf[k0]
+        b = 0
+        if m < 2:
+            b |= 16
+        a1 = np.uint64(0)
+        a2 = np.uint64(0)
+        prev = -1
+        first = -1
+        runlen = 0
+        dprev = -1
+        runs = 0
+        for q in range(m):
+            s = np.int64(buf[k0 + 1 + q])
+            if not ins[s]:
+                b |= 32
+            a1 += c1[s]
+            a2 += c2[s]
+            if q == 0 or parent[s] != parent[prev]:
+                if q > 0 and runlen < min(minper, psize[first]):
+                    b |= 4
+                runs += 1
+                if seen[parent[s]] == r:
+                    b |= 8
+                seen[parent[s]] = r
+                first = s
+                runlen = 1
+                dprev = -1
+            else:
+                fwd = nxt[prev] == s
+                bwd = prv[prev] == s
+                if not fwd and not bwd:
+                    b |= 1
+                d = 0 if fwd else 1
+                if dprev >= 0 and d != dprev:
+                    b |= 2
+                dprev = d
+                runlen += 1
+            prev = s
+        if m > 0 and runlen < min(minper, psize[first]):
+            b |= 4
+        bad[r] = b
+        nruns[r] = runs
+        k1[r] = a1
+        k2[r] = a2
+    return bad, nruns, k1, k2
+
+
+@nb.njit(cache=True)
+def rows_equal(a, off_a, b, off_b, rows):
+    """Rupture k of b is rupture rows[k] of a, for every k; returns the number that differ."""
+    nd = 0
+    for k in range(len(off_b)):
+        x = off_a[rows[k]]
+        y = off_b[k]
+        m = b[y]
+        if a[x] != m:
+            nd += 1
+            continue
+        for q in range(1, m + 1):
+            if a[x + q] != b[y + q]:
+                nd += 1
+                break
+    return nd
+
+
+def shape_report(name, buf, off, W, minper, c1, c2, say, flags):
+    """Part 2 for one .bin: the violations, faults per rupture, duplicates; returns (runs per rupture, sorted keys)."""
+    bad, nruns, k1, k2 = shape_pass(buf, off, W.parent.astype(np.int64), W.next.astype(np.int64), W.prev.astype(np.int64),
+                                    W.psize.astype(np.int64), W.ins.astype(np.bool_), minper, c1, c2)
+    viol = {SHAPE[i]: int(((bad >> i) & 1).sum()) for i in range(len(SHAPE))}
+    order = np.lexsort((k2, k1))
+    ks = np.stack([k1[order], k2[order]], 1)
+    viol['duplicate rupture'] = int(np.all(ks[1:] == ks[:-1], axis=1).sum())
+    viol = {k: v for k, v in viol.items() if v}
+    nf = dict(zip(*[x.tolist() for x in np.unique(nruns, return_counts=True)]))
+    say(f'  {name}: {len(off):,} ruptures; faults per rupture: ' + ', '.join(f'{k}: {v:,}' for k, v in sorted(nf.items())))
+    if viol:
+        flags.append(f'shape ({name}): ' + '; '.join(f'{v:,} ruptures with {k}' for k, v in viol.items()))
+    say(f'  violations: {viol if viol else "none"}')
+    return nruns, nf, ks
 
 
 def runs_of(r, par):
@@ -86,9 +203,10 @@ def run_direction(x, W):
     return (0 if x[1] == W.next[x[0]] else 1) if len(x) >= 2 else None
 
 
-def check_switches(ref, r, thr, plans=None):
+def check_switches(ref, r, thr, plans=None, info=None):
     """Check every fault switch of rupture r (subsections in order of travel) against the rules.
-    Returns (violation or None, switch index, [Coulomb scores at the switches checked])."""
+    Returns (violation or None, switch index, [Coulomb scores at the switches checked]). info (a dict): 'cum', the total
+    jump after each switch checked (metres; under JUMP_LIMIT 'stress' the sum of log10 P)."""
     W, par = ref.W, ref.W.parent
     rs = runs_of(r, par)
     # a one-subsection run's direction is the one its switch was validated under (tried both ways)
@@ -118,8 +236,8 @@ def check_switches(ref, r, thr, plans=None):
         # directions left are those that pass
         sce = {}
         for e in sorted({e for _, e in okw}):
-            m1, m2 = ref.coulomb(prefix, j, e)
-            sce[e] = None if m1 is None or m2 is None else min(m1, m2)
+            v = ref.pair_score(ref.run_of(j, e), prefix)     # min(model 1, model 2), or the cff_01 score
+            sce[e] = None if v is None or v == -math.inf else v
         known = [v for v in sce.values() if v is not None]
         scores.append(max(known) if known else None)
         okw = [(d, e) for d, e in okw if sce[e] is not None and sce[e] >= thr]
@@ -151,9 +269,23 @@ def check_switches(ref, r, thr, plans=None):
             if cum < ref.lmin:
                 return 'product of jump probabilities below P_MIN', k, scores
             continue
+        if ref.lengths is not None and ref.lenrule == 'prune' and not junc:   # while in debt, only junction jumps
+            lp = 0.0
+            for x in prefix:
+                lp += ref.lengths[x]
+            if cum > lp * 1000:
+                return 'length rule (prune): a jump while the jumps so far exceed the on-fault length', k, scores
         cum += 0 if junc else ref.jumpm[(s, j)]      # a junction jump counts 0 toward the total
+        if info is not None:
+            info.setdefault('cum', []).append(cum)
         if ref.capm is not None and cum > ref.capm:
             return 'total jump distance over the limit', k, scores
+    if ref.lengths is not None and not ref.plimit:   # recorded: its total jump within its on-fault length
+        lp = 0.0
+        for x in r:
+            lp += ref.lengths[x]
+        if cum > lp * 1000:
+            return 'length rule: recorded while its total jump exceeds its on-fault length', len(rs) - 1, scores
     return None, None, scores
 
 
@@ -208,6 +340,103 @@ def check_export(run, st, flat, lens, say, flags):
                        if not miss and not bad else 'see the flags'))
 
 
+J_EDGE = 10 ** -0.1      # thinning.py's neighbour edge: area-weighted J above it (magnitudes within 0.1)
+
+
+def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_pruned=20000, n_kept=200):
+    """6. The thinning: bookkeeping; J to the stand-in recomputed on a sample of pruned ruptures; no two kept ruptures
+    neighbours, by brute force on a sample of kept ones; thinning.py's total jumps against the reference's."""
+    say('6. THE THINNING (thinning.npz, scripts/thinning.py)')
+    t = np.load(os.path.join(run, 'thinning.npz'))
+    sc = np.load(os.path.join(run, 'scalars_all.npz'))
+    kept, pr, si = (t[k].astype(np.int64) for k in ('kept', 'pruned', 'stand_in'))
+    J = t['J'].astype(float)
+    cell = int(t['cell_m'])
+    n = len(off)
+    bad = []
+    if len(kept) + len(pr) != n or not np.array_equal(np.sort(np.concatenate([kept, pr])), np.arange(n)):
+        bad.append('kept and pruned are not every rupture of ruptures_all.bin, once each')
+    if np.any(np.diff(kept) <= 0):
+        bad.append('kept is not in ascending order')
+    if len(toff) != len(kept):
+        bad.append(f'ruptures.bin has {len(toff):,} ruptures, thinning.npz keeps {len(kept):,}')
+    else:
+        nd = rows_equal(buf, off, tbuf, toff, kept)
+        if nd:
+            bad.append(f'{nd:,} rows of ruptures.bin are not the kept rows of ruptures_all.bin')
+    alive = np.zeros(n, bool)
+    alive[kept] = True
+    if not alive[si].all():
+        bad.append(f'{int((~alive[si]).sum()):,} stand-ins not kept')
+    R = sc['R_m'].astype(np.int64)
+    Msc = sc['M']   # read once (2026-12-10: sc['M'] in the loop below re-read the array from the .npz each time: ~15 min)
+    if len(R) != n:
+        bad.append(f'scalars_all.npz has {len(R):,} rows for {n:,} ruptures')
+    elif np.any(R[si] // cell > R[pr] // cell):
+        bad.append(f'{int((R[si] // cell > R[pr] // cell).sum()):,} stand-ins in a higher cell of total jump than the rupture they stand in for')
+    if cell != int(round(math.sqrt(2) * st['tol'] * 1000)):
+        bad.append(f'cells of {cell} m, not sqrt(2) x MAPPING_TOL_KM')
+    # thinning.py's total jumps against the reference's (part 3's sample)
+    if len(R) == n and cums:
+        q = np.array(sorted(cums))
+        mis = int(np.sum(R[q] != np.array([cums[x] for x in q])))
+        say(f'  total jumps: thinning.py against the reference at {len(q):,} sampled ruptures: {mis} differ')
+        if mis:
+            bad.append(f'{mis} of {len(q):,} sampled ruptures: thinning.py\'s total jump is not the reference\'s')
+    # the stand-ins' J, recomputed from the subsection areas (section_areas.py)
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+    from section_areas import section_areas
+    area = np.array(section_areas(st['fault_sections']))
+    rng = np.random.default_rng(seed)
+    jerr = dmax = merr = 0.0
+    low = 0
+    smp = rng.choice(len(pr), min(n_pruned, len(pr)), replace=False) if len(pr) else []
+    for i in smp:
+        x, y = set(rupture(buf, off, pr[i])), set(rupture(buf, off, si[i]))
+        ax, ay, sh = (float(area[sorted(v)].sum()) for v in (x, y, x & y))
+        Jx = sh / (ax + ay - sh)
+        jerr = max(jerr, abs(Jx - J[i]))
+        low += not Jx > J_EDGE * (1 - 1e-9)
+        dmax = max(dmax, abs(math.log10(ax) - math.log10(ay)))
+        merr = max(merr, abs(math.log10(ax) + 4.2 - Msc[pr[i]]))
+    say(f'  {len(smp):,} pruned ruptures: J to the stand-in recomputed, largest difference {jerr:.1e}; {low} at or below '
+        f'{J_EDGE:.4f}; largest magnitude difference {dmax:.3f}; M against log10(area) + 4.2: {merr:.1e}')
+    if jerr > 1e-6 or low or dmax >= 0.1 + 1e-9 or merr > 1e-9:
+        bad.append(f'stand-ins: J recomputed differs by {jerr:.1e}, {low} at or below the edge, magnitudes {dmax:.3f} apart, M off by {merr:.1e}')
+    # no two kept ruptures neighbours: brute force over the kept set for a sample of kept ruptures
+    lens = tbuf[toff].astype(np.int64)
+    keep = np.ones(len(tbuf), bool)
+    keep[toff] = False
+    flat = tbuf[keep].astype(np.int64)
+    rid = np.repeat(np.arange(len(toff)), lens)
+    o = np.argsort(flat, kind='stable')
+    ptr = np.searchsorted(flat[o], np.arange(len(area) + 1))
+    Ak = np.bincount(rid, weights=area[flat], minlength=len(toff))
+    st0 = np.concatenate([[0], np.cumsum(lens)[:-1]])
+    jmax = 0.0
+    nbad = 0
+    ks = rng.choice(len(toff), min(n_kept, len(toff)), replace=False)
+    for k in ks:
+        subs = flat[st0[k]:st0[k] + lens[k]]
+        ent = np.concatenate([o[ptr[x]:ptr[x + 1]] for x in subs])
+        cand, inv = np.unique(rid[ent], return_inverse=True)
+        I = np.bincount(inv, weights=area[flat[ent]])
+        Jk = I / (Ak[k] + Ak[cand] - I)
+        Jk[cand == k] = 0
+        jmax = max(jmax, float(Jk.max()) if len(Jk) else 0.0)
+        nbad += int(np.sum(Jk > J_EDGE * (1 + 1e-9)))
+    say(f'  {len(ks):,} kept ruptures against every kept rupture: the most similar other kept rupture J {jmax:.4f} '
+        f'(edge {J_EDGE:.4f}); {nbad} neighbours')
+    if nbad:
+        bad.append(f'{nbad} pairs of kept ruptures are neighbours (J above {J_EDGE:.4f})')
+    fam = np.bincount(si, minlength=n)[kept] + 1
+    say(f'  kept {len(kept):,} of {n:,}; cells of {cell} m; stand-in J median {np.median(J) if len(J) else 1:.3f}; '
+        f'family size median {np.median(fam):.0f}, max {fam.max():,}')
+    flags += [f'thinning: {b}' for b in bad]
+    if not bad:
+        say('  the thinning: consistent')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('run')
@@ -241,12 +470,19 @@ def main():
             flags.append(f'the build used P_MIN {mp.group(1)}, settings.json says {st["pmin"]}')
         if not os.path.isfile(st['areas']):
             flags.append(f'JUMP_LIMIT stress: the run folder has no section_areas.csv')
+    if st['rule'] == 'cff_01_C' and not os.path.isfile(st['areas']):
+        flags.append('STRESS_TEST cff_01_C: the run folder has no section_areas.csv')
     elif 'jump limit: product' in log:
         flags.append('the build used JUMP_LIMIT stress, which settings.json does not record')
     if st['taper']:
         expect.append(f'weighted median: full weight up to {float(st["taper"])},')
     if st['rule'] == 'shear_or_unclamping':
         expect.append(f'stress test: median shear change or median unclamping >= {float(st["thr"])} MPa')
+    elif st['rule'] in ('cff_01', 'cff_01_C'):
+        expect.append(f'stress test: {st["rule"]}: at some friction 0..{float(st["mumax"])} (step 0.01), the same in both models, '
+                      f'the median dCFF over the landing subsection\'s patches >= {float(st["thr"])} MPa')
+        if st['rule'] == 'cff_01_C':
+            expect.append('each model\'s sources slipping by its average slip D = 0.07462403795227798 sqrt(A km2) m')
     elif 'stress test:' in log:   # builds before 2026-12-08 do not state the test (always the pooled dCFF)
         expect.append(f'stress test: pooled median dCFF >= {float(st["thr"])} MPa')
     if st['landing'] == 'minimum':
@@ -255,6 +491,21 @@ def main():
         flags.append('the build pooled the landing fault\'s first subsections (LANDING_RECEIVER minimum), which settings.json does not record')
     if st['rule'] != 'shear_or_unclamping' and 'stress test: median shear' in log:
         flags.append('the build used the shear-or-unclamping test, which settings.json does not record')
+    if st['rule'] != 'cff_01' and 'stress test: cff_01:' in log:
+        flags.append('the build used the cff_01 test, which settings.json does not record')
+    if st['rule'] != 'cff_01_C' and 'stress test: cff_01_C:' in log:
+        flags.append('the build used the cff_01_C test, which settings.json does not record')
+    if st['selectall']:
+        expect.append('selectall: bestpair and beststress choose each fault\'s landing among all candidates')
+    elif 'selectall:' in log:
+        flags.append('the build used selectall, which settings.json does not record')
+    if st['lengths']:
+        expect.append('length rule: recorded only while the total jump distance <= the on-fault length')
+        expect.append('checked on recording only' if st['lenrule'] == 'record' else 'no jump on but at a junction')
+        if not os.path.isfile(st['lengths']):
+            flags.append('the length rule: the run folder has no section_lengths.csv')
+    elif 'length rule:' in log:
+        flags.append('the build used the length rule, which settings.json does not record')
     miss = [e for e in expect if e not in log]
     if not st['taper'] and 'weighted median' in log:
         flags.append('the build used a friction taper that settings.json does not record')
@@ -267,15 +518,21 @@ def main():
         flags.append(f'build stopped early: {cnt["starts"]} of {cnt["starts_total"]} starts (MAX_MINUTES or MAX_RUPTURES)')
     say(f'  build: {cnt.get("unique", 0):,} ruptures ({cnt.get("emitted", 0):,} emitted), {cnt.get("tests", 0):,} jump tests, '
         f'{cnt.get("passed", 0):,} passed, {cnt.get("seconds", 0)} s')
-    flat, starts, lens = read_flat(os.path.join(a.run, 'ruptures.bin'))
-    n = len(lens)
+    thinned = os.path.isfile(os.path.join(a.run, 'thinning.npz'))     # the build's set is then ruptures_all.bin
+    built_bin = os.path.join(a.run, 'ruptures_all.bin' if thinned else 'ruptures.bin')
+    buf = read_raw(built_bin)
+    off = offsets(buf)
+    n = len(off)
     if cnt and n != cnt['unique']:
-        flags.append(f'ruptures.bin has {n:,} ruptures, the log says {cnt["unique"]:,}')
+        flags.append(f'{os.path.basename(built_bin)} has {n:,} ruptures, the log says {cnt["unique"]:,}')
+    if cnt.get('withheld') is not None:
+        say(f'  the length rule withheld {cnt["withheld"]:,} ruptures')
 
     ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
                     cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], jump_limit=st['jump_limit'], pmin=st['pmin'],
-                    sdrop=st['sdrop'], areas=st['areas'], pscore=st['pscore'], landing=st['landing'])
+                    sdrop=st['sdrop'], areas=st['areas'], pscore=st['pscore'], landing=st['landing'],
+                    selectall=st['selectall'], lengths=st['lengths'], lenrule=st['lenrule'])
     # the caches read here against those the build read: its own counts of what it loaded
     say(f'  caches: {os.path.basename(st["work"])}, {os.path.basename(st["stiff"])}' if st['caches_known'] else
         '  caches: not recorded (a run from before labeled caches): checked against WORK_DIR as it is now')
@@ -290,54 +547,23 @@ def main():
                          'rule checks below use the caches now, and may flag ruptures that were legal then')
         say(f'  geometry the build read: {built}; the caches now: {seen_c}')
 
-    # ---- 2. shape (vectorised) ----
+    # ---- 2. shape (every rupture, one pass) ----
     W = ref.W
     par = W.parent
-    rid = np.repeat(np.arange(n), lens)
-    first = np.zeros(len(flat), bool)
-    first[starts] = True
-    p = par[flat]
-    same = ~first[1:] & (p[1:] == p[:-1])                      # consecutive elements on one fault
-    fwd = W.next[flat[:-1]] == flat[1:]
-    bwd = W.prev[flat[:-1]] == flat[1:]
-    bad = Counter()
-    bad['a run along a fault not contiguous'] = len(np.unique(rid[1:][same & ~fwd & ~bwd]))
-    # one-way: within a run, consecutive steps go the same way
-    step_dir = np.where(fwd, 0, 1)
-    turn = same[1:] & same[:-1] & (step_dir[1:] != step_dir[:-1])
-    bad['a run along a fault reversing direction'] = len(np.unique(rid[2:][turn]))
-    run_start = first.copy()
-    run_start[1:] |= ~same
-    run_id = np.cumsum(run_start) - 1
-    run_len = np.bincount(run_id)
-    run_first = flat[run_start]
-    run_rid = rid[run_start]
-    short = run_len < np.minimum(st['minper'], W.psize[run_first])
-    bad['a fault with fewer than MIN_PER_FAULT subsections'] = len(np.unique(run_rid[short]))
-    runs_per = np.bincount(run_rid, minlength=n)
-    pairs = np.unique(run_rid.astype(np.int64) * (int(par.max()) + 1) + par[run_first])
-    distinct = np.bincount(pairs // (int(par.max()) + 1), minlength=n)
-    bad['a fault visited twice'] = int(np.sum(distinct != runs_per))
-    bad['fewer than 2 subsections'] = int(np.sum(lens < 2))
-    bad['a fault outside the subset'] = len(np.unique(rid[~W.ins[flat]]))
-    k1, k2, c1, c2 = keys_of(flat, rid, W.n)
-    key = np.stack([k1, k2], 1)
-    order = np.lexsort((k2, k1))
-    ks = key[order]
-    dup = np.all(ks[1:] == ks[:-1], axis=1)
-    bad['duplicate rupture'] = int(dup.sum())
-    bad = Counter({k: v for k, v in bad.items() if v})
-    nf = Counter(np.bincount(runs_per).nonzero()[0].tolist())
-    nf = {f: int(c) for f, c in zip(*np.unique(runs_per, return_counts=True))}
+    rng0 = np.random.default_rng(12345)
+    c1 = rng0.integers(0, 2 ** 63, W.n, dtype=np.uint64) * np.uint64(2) + np.uint64(1)
+    c2 = rng0.integers(0, 2 ** 63, W.n, dtype=np.uint64) * np.uint64(2) + np.uint64(1)
     say('2. SHAPE (every rupture)')
-    say('  faults per rupture: ' + ', '.join(f'{k}: {v:,}' for k, v in sorted(nf.items())))
-    if bad:
-        flags.append('shape: ' + '; '.join(f'{v:,} ruptures with {k}' for k, v in bad.items()))
-    say(f'  violations: {dict(bad) if bad else "none"}')
+    runs_per, nf, ks = shape_report(os.path.basename(built_bin), buf, off, W, st['minper'], c1, c2, say, flags)
+    if thinned:
+        tbuf = read_raw(os.path.join(a.run, 'ruptures.bin'))
+        toff = offsets(tbuf)
+        _, nf, _ = shape_report('ruptures.bin (thinned)', tbuf, toff, W, st['minper'], c1, c2, say, flags)
 
     # ---- 3. the rules at every switch, and prefix closure ----
     rng = random.Random(a.seed)
     multi = np.nonzero(runs_per > 1)[0].tolist()
+    cums = {}                                  # sampled rupture -> its total jump (m), for part 6
     pick = multi if len(multi) <= a.sample else sorted(rng.sample(multi, a.sample))
     viol, examples, scores, plans, nj = Counter(), {}, [], {}, 0
     sk1, sk2 = ks[:, 0], ks[:, 1]
@@ -351,29 +577,49 @@ def main():
                 return True
             i += 1
         return False
-    missing_prefix = 0
+    missing_prefix = withheld_prefix = 0
     for q in pick:
-        r = tuple(int(x) for x in flat[starts[q]:starts[q] + lens[q]])
-        v, k, sc = check_switches(ref, r, ref.thr, plans)
+        r = rupture(buf, off, q)
+        info = {}
+        v, k, sc = check_switches(ref, r, ref.thr, plans, info)
+        cj = info.get('cum', [])
+        if v is None and not ref.plimit:
+            cums[q] = cj[-1] if cj else 0
         nj += len(runs_of(r, par)) - 1
         scores += sc
         if v:
             viol[v] += 1
             examples.setdefault(v, (r, k))
         # prefix closure: every prefix whose last fault has min(MINPER, its size) subsections, length >= 2
+        # (the length rule: a prefix whose jumps so far exceed its on-fault length is not recorded; checked only as far as
+        # the switches were checked)
         rs = runs_of(r, par)
         pos = 0
-        for x in rs:
+        for t, x in enumerate(rs):
+            if ref.lengths is not None and not ref.plimit and t > len(cj):
+                break
             need = min(st['minper'], int(W.psize[x[0]]))
             for m in range(need, len(x) + 1):
                 L = pos + m
-                if 2 <= L < len(r) and not in_set(np.array(r[:L])):
+                if not 2 <= L < len(r):
+                    continue
+                if ref.lengths is not None and not ref.plimit:
+                    lp = 0.0
+                    for y in r[:L]:
+                        lp += ref.lengths[y]
+                    if (cj[t - 1] if t else 0) > lp * 1000:
+                        withheld_prefix += 1
+                        continue
+                if not in_set(np.array(r[:L])):
                     missing_prefix += 1
                     examples.setdefault('prefix missing', (r, L))
             pos += len(x)
     if missing_prefix:
         viol['a prefix that Build should have recorded is not in the set'] = missing_prefix
-    say(f'3. THE RULES AT EVERY SWITCH, AND PREFIX CLOSURE ({len(pick):,} of {len(multi):,} multi-fault ruptures, {nj:,} switches)')
+    say(f'3. THE RULES AT EVERY SWITCH, AND PREFIX CLOSURE ({len(pick):,} of {len(multi):,} multi-fault ruptures of '
+        f'{os.path.basename(built_bin)}, {nj:,} switches)')
+    if ref.lengths is not None:
+        say(f'  prefixes the length rule withholds (not looked for): {withheld_prefix:,}')
     say(f'  violations: {dict(viol) if viol else "none"}')
     if viol:
         flags.append('rules: ' + '; '.join(f'{v:,} x {k}' for k, v in viol.items()))
@@ -385,7 +631,7 @@ def main():
     s = np.array([x for x in scores if x is not None])
     if len(s):
         thr = ref.thr
-        say(f'  {"Coulomb" if ref.rule == "cff" else "shear-or-unclamping"} scores at the switches (min of the two models): min {s.min():.4f}, 10% {np.percentile(s, 10):.4f}, '
+        say(f'  {dict(cff="Coulomb", shear_or_unclamping="shear-or-unclamping").get(ref.rule, "cff_01_C" if ref.c01c else "cff_01")} scores at the switches (min of the two models): min {s.min():.4f}, 10% {np.percentile(s, 10):.4f}, '
             f'median {np.median(s):.4f} MPa')
         # absolute margins (a relative one means nothing at a threshold of 0): the share of passing switches whose score
         # a small change in the stresses (sources left out beyond SOURCE_RADIUS_KM) could flip
@@ -395,10 +641,15 @@ def main():
     say(f'  Build\'s 64-bit dedupe hash: expected collisions (each would drop a rupture silently) {pc:.1e}')
     if pc > 1e-3:
         flags.append(f'dedupe hash collision odds {pc:.1e}: a rupture may have been dropped (128-bit keys would fix it)')
-    big = sum(v for k, v in nf.items() if k > BIG_FAULTS)
-    if n > BIG_SET or big:
-        flags.append(f'large set: {n:,} ruptures, {big:,} with more than {BIG_FAULTS} faults')
+    big = sum(v for k, v in nf.items() if k > BIG_FAULTS)          # of the set used (the thinned one, after thinning)
+    n_used = sum(nf.values())
+    if n_used > BIG_SET or big:
+        flags.append(f'large set: {n_used:,} ruptures, {big:,} with more than {BIG_FAULTS} faults')
 
+    if thinned:
+        check_thinning(a.run, st, buf, off, tbuf, toff, cums, say, flags, a.seed)
+        del buf
+    flat, starts, lens = read_flat(os.path.join(a.run, 'ruptures.bin'))
     check_export(a.run, st, flat, lens, say, flags)
     say(f'  checkup took {time.time() - t0:.0f} s')
 

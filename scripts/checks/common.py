@@ -208,6 +208,49 @@ def shear_unclamp_medians(stiff, j, sources):
     return float(np.median(T)), float(np.median(-S))
 
 
+KSLIP = 0.07462403795227798   # STRESS_TEST 'cff_01_C': slip D = KSLIP sqrt(A km2) m (Build.java's KSLIP, the same double)
+
+
+def slip_of(area, sources):
+    """STRESS_TEST 'cff_01_C' (2026-12-11): the average slip (m) of a rupture made of the sources, from the export's
+    scaling: M = log10 A + 4.2 (A in km2, summed in path order as Build sums it), M0 = 10^(1.5 M + 9.05) N m, mu 3e10 Pa,
+    D = M0 / (mu A) = 10^15.35 / 3e16 x sqrt(A)."""
+    A = 0.0
+    for x in sources:
+        A += area[x]
+    return KSLIP * math.sqrt(A)
+
+
+def mu_medians(stiff, j, sources, nmu, slip=None):
+    """Per friction 0.01 m (m = 0..nmu-1), the median over receiver j's patches (or receivers j's, pooled) of dCFF =
+    tau - mu sigma from 1 m of slip on each source (slip: from that slip instead, tau and sigma times it); None if a
+    receiver has no stiffness."""
+    r = receiver_sums(stiff, j, sources)
+    if r is None:
+        return None
+    T, S = r
+    if slip is not None:
+        T, S = T * slip, S * slip
+    mu = 0.01 * np.arange(nmu)                   # (2026-12-10: one median call over patches x friction, the same values)
+    return np.median(T[:, None] - mu[None, :] * S[:, None], axis=0).tolist()
+
+
+def cff01_score(stiff, j, path, nmu, area=None):
+    """STRESS_TEST 'cff_01' (2026-12-10): the highest over the frictions of min(model 1, model 2), each the median dCFF
+    over the patches at that friction (model 1 from every subsection of path, model 2 without the last; one friction for
+    both); -inf without a model 2; None if no stiffness. area (the section areas, km2): 'cff_01_C', each model's sources
+    slipping by that model's average slip (slip_of) instead of 1 m."""
+    m1 = mu_medians(stiff, j, path, nmu, None if area is None else slip_of(area, path))
+    if m1 is None:
+        return None
+    if len(path) <= 1:
+        return -math.inf
+    m2 = mu_medians(stiff, j, path[:-1], nmu, None if area is None else slip_of(area, path[:-1]))
+    if m2 is None:
+        return None
+    return max(min(a, b) for a, b in zip(m1, m2))
+
+
 def sums(d, sources):
     """Each receiver patch's tau and sigma summed over the sources (d: a receiver's {source: (values, L)})."""
     L = next(iter(d.values()))[1]
@@ -276,12 +319,15 @@ def run_settings(run_dir):
     stress = jl == 'stress'
     return dict(dist=k.get('DIST_KM', tj), cumjump=None if stress else tj, jump_limit=jl,
                 pmin=k.get('P_MIN') if stress else None, sdrop=float(f.get('STRESS_DROP_MPA', 3.0)),
-                pscore=k.get('P_SCORE', 'coulomb'), landing=k.get('LANDING_RECEIVER', 'subsection'), areas=os.path.join(run_dir, 'section_areas.csv') if stress else None,
+                pscore=k.get('P_SCORE', 'coulomb'), landing=k.get('LANDING_RECEIVER', 'subsection'), areas=os.path.join(run_dir, 'section_areas.csv') if stress or k.get('STRESS_TEST') == 'cff_01_C' else None,
                 taper=f.get('FRICTION_TAPER_FROM'), thr=k['DCFF_MIN_MPA'],
                 rule=k.get('STRESS_TEST', 'cff'), turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],
-                work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'], raw=s)
+                work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],
+                # selectall and the length rule (2026-12-10: fixed rules of the notebook, recorded in settings.json)
+                selectall=bool(f.get('SELECTALL', False)), lenrule=f.get('LENGTH_RULE') or 'prune',
+                lengths=os.path.join(run_dir, 'section_lengths.csv') if f.get('LENGTH_RULE') else None, raw=s)
 
 
 def build_counts(log_path):
@@ -290,5 +336,10 @@ def build_counts(log_path):
         m = re.search(r'starts done (\d+)/(\d+); emitted (\d+), unique (\d+); jump tests (\d+), passed (\d+); (\d+) s', l)
         if m:
             g = [int(x) for x in m.groups()]
-            return dict(starts=g[0], starts_total=g[1], emitted=g[2], unique=g[3], tests=g[4], passed=g[5], seconds=g[6])
+            out = dict(starts=g[0], starts_total=g[1], emitted=g[2], unique=g[3], tests=g[4], passed=g[5], seconds=g[6])
+            for l2 in open(log_path):   # the length rule's count (2026-12-08), when the build used it
+                mw = re.search(r'length rule: (\d+) ruptures withheld', l2)
+                if mw:
+                    out['withheld'] = int(mw.group(1))
+            return out
     return None

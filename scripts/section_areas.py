@@ -12,8 +12,8 @@ import sys
 R_EARTH_KM = 6371.0
 
 
-def section_areas(fault_sections):
-    """Areas (km2) in the order of the file's features (the subsection ids)."""
+def section_areas(fault_sections, lengths=False):
+    """Areas (km2) in the order of the file's features (the subsection ids); with lengths, the trace lengths (km) instead."""
     out = []
     for f in json.load(open(fault_sections))['features']:
         p = f['properties']
@@ -26,8 +26,17 @@ def section_areas(fault_sections):
             L += R_EARTH_KM * 2 * math.asin(math.sqrt(math.sin((la2 - la1) / 2) ** 2
                                                        + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2))
         ddw = (p['LowDepth'] - p['UpDepth']) / math.sin(math.radians(p['DipDeg']))
-        out.append(L * ddw * (1 - (p.get('AseismicSlipFactor') or 0.0)))
+        out.append(L if lengths else L * ddw * (1 - (p.get('AseismicSlipFactor') or 0.0)))
     return out
+
+
+def write_lengths(fault_sections, path):
+    """Each subsection's great-circle trace length (km), as OpenSHA measures it: Build's on-fault length (LENGTH_RULE)."""
+    with open(path, 'w') as f:
+        f.write('id,length_km\n')
+        for i, a in enumerate(section_areas(fault_sections, lengths=True)):
+            f.write(f'{i},{a!r}\n')
+    return path
 
 
 def write_areas(fault_sections, path):
