@@ -329,7 +329,9 @@ def run_settings(run_dir):
                 # selectall (2026-12-10) and the width rule (2026-12-11): fixed rules of the notebook, recorded in
                 # settings.json; the length rule (2026-12-08 to 2026-12-11, retired): recorded only to refuse its runs
                 selectall=bool(f.get('SELECTALL', False)), length_rule=f.get('LENGTH_RULE'),
-                widths=os.path.join(run_dir, 'section_widths.csv') if f.get('WIDTH_RULE') else None, raw=s)
+                widths=os.path.join(run_dir, 'section_widths.csv') if (k.get('WIDTH_RULE') or f.get('WIDTH_RULE')) else None,
+                # (WIDTH_RULE: 'departure' the first day, = 'total'; a knob since 2026-12-11: 'total' or 'single')
+                width_mode=k.get('WIDTH_RULE') or f.get('WIDTH_RULE') or 'total', raw=s)
 
 
 def build_counts(log_path):
@@ -339,5 +341,9 @@ def build_counts(log_path):
         if m:
             g = [int(x) for x in m.groups()]
             out = dict(starts=g[0], starts_total=g[1], emitted=g[2], unique=g[3], tests=g[4], passed=g[5], seconds=g[6])
+            for l2 in open(log_path):   # the width rule 'total' (2026-12-11): ruptures removed after the walk (unique: before)
+                mw = re.search(r'width rule \(total\): (\d+) of \d+ ruptures removed', l2)
+                if mw:
+                    out['width_removed'] = int(mw.group(1))
             return out
     return None

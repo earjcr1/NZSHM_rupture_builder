@@ -275,8 +275,10 @@ def check_switches(ref, r, thr, plans=None, info=None):
             info.setdefault('cum', []).append(cum)
         if ref.capm is not None and cum > ref.capm:
             return 'total jump distance over the limit', k, scores
-        if ref.width_m is not None and dmj > 0 and cum > ref.width_m[s]:   # the width rule: s, the departure subsection
-            return 'width rule: total jump past the departure subsection\'s down-dip width', k, scores
+        if ref.width_m is not None and ref.width_single and dmj > ref.width_m[s]:   # the width rule 'single': s, the departure subsection
+            return 'width rule (single): a jump longer than the departure subsection\'s down-dip width', k, scores
+    if ref.width_m is not None and not ref.width_single and not ref.plimit and cum > ref.meanwidth_m(r):   # 'total': the complete rupture
+        return 'width rule (total): total jump past the rupture\'s mean down-dip width', len(rs) - 1, scores
     return None, None, scores
 
 
@@ -494,10 +496,14 @@ def main():
     elif 'selectall:' in log:
         flags.append('the build used selectall, which settings.json does not record')
     if st['widths']:
-        expect.append("width rule: a jump may not take the total jump distance past the departure subsection's down-dip width")
+        if st['width_mode'] not in ('total', 'single'):
+            sys.exit(f'{a.run}: built with the first width rule ({st["width_mode"]}, 2026-12-11, retired the same day); check it with the '
+                     'code of its commit')
+        expect.append("width rule (single): a jump may be no longer than the departure subsection's down-dip width" if st['width_mode'] == 'single'
+                      else "width rule (total): a rupture is removed when its total jump distance exceeds its length-weighted mean down-dip width")
         if not os.path.isfile(st['widths']):
             flags.append('the width rule: the run folder has no section_widths.csv')
-    elif 'width rule:' in log:
+    elif 'width rule' in log:
         flags.append('the build used the width rule, which settings.json does not record')
     if 'length rule:' in log:
         flags.append('the build used the length rule (retired 2026-12-11), which settings.json does not record')
@@ -518,14 +524,16 @@ def main():
     buf = read_raw(built_bin)
     off = offsets(buf)
     n = len(off)
-    if cnt and n != cnt['unique']:
-        flags.append(f'{os.path.basename(built_bin)} has {n:,} ruptures, the log says {cnt["unique"]:,}')
+    if cnt and n != cnt['unique'] - cnt.get('width_removed', 0):
+        flags.append(f'{os.path.basename(built_bin)} has {n:,} ruptures, the log says {cnt["unique"]:,} less {cnt.get("width_removed", 0):,} removed by the width rule')
+    if cnt.get('width_removed') is not None:
+        say(f'  the width rule (total) removed {cnt["width_removed"]:,} of {cnt["unique"]:,} ruptures')
 
     ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
                     cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], jump_limit=st['jump_limit'], pmin=st['pmin'],
                     sdrop=st['sdrop'], areas=st['areas'], pscore=st['pscore'], landing=st['landing'],
-                    selectall=st['selectall'], widths=st['widths'])
+                    selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'])
     # the caches read here against those the build read: its own counts of what it loaded
     say(f'  caches: {os.path.basename(st["work"])}, {os.path.basename(st["stiff"])}' if st['caches_known'] else
         '  caches: not recorded (a run from before labeled caches): checked against WORK_DIR as it is now')
@@ -570,7 +578,7 @@ def main():
                 return True
             i += 1
         return False
-    missing_prefix = 0
+    missing_prefix = width_prefix = 0
     for q in pick:
         r = rupture(buf, off, q)
         info = {}
@@ -583,14 +591,22 @@ def main():
         if v:
             viol[v] += 1
             examples.setdefault(v, (r, k))
-        # prefix closure: every prefix whose last fault has min(MINPER, its size) subsections, length >= 2
+        # prefix closure: every prefix whose last fault has min(MINPER, its size) subsections, length >= 2 (the width rule
+        # 'total': only a prefix whose total jump along this path is within its own mean width must be there: one past it
+        # may still pass by a path with a smaller total jump, or not, so it is not looked for)
         rs = runs_of(r, par)
         pos = 0
-        for x in rs:
+        wtotal = ref.width_m is not None and not ref.width_single and not ref.plimit
+        for t, x in enumerate(rs):
+            if wtotal and t > len(cj):
+                break                                   # (the total along the path is known only as far as the switches were checked)
             need = min(st['minper'], int(W.psize[x[0]]))
             for m in range(need, len(x) + 1):
                 L = pos + m
                 if not 2 <= L < len(r):
+                    continue
+                if wtotal and (cj[t - 1] if t else 0) > ref.meanwidth_m(r[:L]):
+                    width_prefix += 1
                     continue
                 if not in_set(np.array(r[:L])):
                     missing_prefix += 1
@@ -600,6 +616,8 @@ def main():
         viol['a prefix that Build should have recorded is not in the set'] = missing_prefix
     say(f'3. THE RULES AT EVERY SWITCH, AND PREFIX CLOSURE ({len(pick):,} of {len(multi):,} multi-fault ruptures of '
         f'{os.path.basename(built_bin)}, {nj:,} switches)')
+    if width_prefix:
+        say(f'  prefixes past their own mean width along this path (the width rule, total; not looked for): {width_prefix:,}')
     say(f'  violations: {dict(viol) if viol else "none"}')
     if viol:
         flags.append('rules: ' + '; '.join(f'{v:,} x {k}' for k, v in viol.items()))

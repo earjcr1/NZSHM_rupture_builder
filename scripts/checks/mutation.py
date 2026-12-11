@@ -239,8 +239,14 @@ MUTANTS = [
     # the width rule (2026-12-11); (not a mutant: the plan's width taken at the fault's entry subsection, not the departure:
     # every subsection of a fault has the same width on this fault model)
     ('Width rule: widths read as hundreds of metres (km x 100)', 'WIDM[i] *= 1000;', 'WIDM[i] *= 100;'),
-    ('Width rule: a junction jump (0 km) checked too', '(WIDM != null && dm > 0 && cumM + dm > WIDM[s])', '(WIDM != null && cumM + dm > WIDM[s])'),
-    ('Width rule: the total before the jump checked, not after', '(WIDM != null && dm > 0 && cumM + dm > WIDM[s])', '(WIDM != null && dm > 0 && cumM > WIDM[s])'),
+    ('Width rule single: the total checked instead of the jump', '(WIDSINGLE && dm > WIDM[s])', '(WIDSINGLE && cumM + dm > WIDM[s])'),
+    ('Width rule total: the filter off', 'if (WIDM != null && !WIDSINGLE && cm > meanWidthM(buf, L)) { nWDrop++; continue; }', ''),
+    ('Width rule total: an unweighted mean width', 'lw += LENW[x] * WIDM[x]; l += LENW[x];', 'lw += WIDM[x]; l += 1;'),
+    ('Width rule total: the largest width instead of the mean', 'lw += LENW[x] * WIDM[x]; l += LENW[x];', 'lw = Math.max(lw, WIDM[x]); l = 1;'),
+    ('Width rule total: the walk capped 1 km short of the widest subsection', 'long cap = (long)Math.floor(mx);', 'long cap = (long)Math.floor(mx) - 1000;'),
+    ('Width rule total: checked during the walk too (the departure width)', 'return cumM + dm > CUMJUMP_M || (WIDSINGLE && dm > WIDM[s]);',
+     'return cumM + dm > CUMJUMP_M || (WIDM != null && (WIDSINGLE ? dm : cumM + dm) > WIDM[s]);'),
+    ('Width rule single: read as total', 'if (a[27].equals("single")) WIDSINGLE = true;', 'if (a[27].equals("single")) WIDSINGLE = false;'),
     ('Width rule: bestpair\'s chosen crossing not checked (selectall)', 'long dm = (long)je[2]; if (over(s, dm)) continue;', 'long dm = (long)je[2]; if (cumM + dm > CUMJUMP_M) continue;'),
     ('Width rule: the bestpair plan ignores it (no selectall)', 'if (!PLIMIT && !SELECTALL && over(x, candM[x][d][q/3])) continue;', 'if (!PLIMIT && !SELECTALL && cumM + candM[x][d][q/3] > CUMJUMP_M) continue;'),
     ('Width rule: beststress ignores it on scoring (no selectall)', 'if (!PLIMIT && !SELECTALL && over(s, candM[s][d][q/3])) continue;', 'if (!PLIMIT && !SELECTALL && cumM + candM[s][d][q/3] > CUMJUMP_M) continue;'),
@@ -279,7 +285,10 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'widths, selectall, dist 30, beststress, thr 0.01',
                                          'widths, selectall, cumjump 12, dist 30, thr 0.01',
                                          'lower NI widths, cff_01, selectall (dist 50, kagan 90, thr 0)',
-                                         'kaikoura notebook 2026-12-11 (cff_01, selectall, widths, dist 100, kagan 90, thr 0)')]
+                                         'kaikoura notebook 2026-12-11 (cff_01, selectall, widths, dist 100, kagan 90, thr 0)',
+                                         'widths single, cumjump 30, dist 30, thr 0.01', 'widths single, selectall, cumjump 30, dist 30, thr 0.01',
+                                         'widths single, closest, cumjump 30, dist 30, thr 0.01', 'widths single, beststress, cumjump 30, dist 30, thr 0.01',
+                                         'widths single, selectall, beststress, cumjump 30, dist 30, thr 0.01')]
 
 
 def compile_mutant(src_text, jar, outdir):

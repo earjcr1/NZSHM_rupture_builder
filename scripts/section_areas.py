@@ -32,11 +32,12 @@ def section_areas(fault_sections, widths=False, lengths=False):
 
 
 def write_widths(fault_sections, path):
-    """Each subsection's down-dip width (km), (LowDepth - UpDepth) / sin(dip): Build's width rule (WIDTH_RULE)."""
+    """Each subsection's down-dip width (km), (LowDepth - UpDepth) / sin(dip), and trace length (km): Build's width rule
+    (WIDTH_RULE; 'total' weights the widths by the lengths)."""
     with open(path, 'w') as f:
-        f.write('id,width_km\n')
-        for i, w in enumerate(section_areas(fault_sections, widths=True)):
-            f.write(f'{i},{w!r}\n')
+        f.write('id,width_km,length_km\n')
+        for i, (w, l) in enumerate(zip(section_areas(fault_sections, widths=True), section_areas(fault_sections, lengths=True))):
+            f.write(f'{i},{w!r},{l!r}\n')
     return path
 
 

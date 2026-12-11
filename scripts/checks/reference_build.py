@@ -38,7 +38,7 @@ class Reference:
     def __init__(self, work, subset, dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0,
                  glob=True, noindirect=True, tol=0.15, mumax=1.0, stiff=None, stiff_dir=None, cumjump=None, taper=None,
                  rule='cff', jump_limit='distance', pmin=None, sdrop=3.0, areas=None, pscore='coulomb', landing='subsection',
-                 selectall=False, widths=None):
+                 selectall=False, widths=None, width_mode='total'):
         W = self.W = Work(work, subset, stiff_dir)
         if rule not in ('cff', 'shear_or_unclamping', 'cff_01', 'cff_01_C'):
             raise ValueError(f'rule {rule!r}: cff, shear_or_unclamping, cff_01 or cff_01_C')
@@ -80,22 +80,32 @@ class Reference:
         # landing among all candidates, the jump budget then applied to the one chosen (a larger budget keeps every
         # rupture of a smaller one: nested sets); off, landings beyond the budget left are not candidates
         self.selectall = bool(selectall)
-        # the width rule (Build's arg 26, 2026-12-11): widths, each subsection's down-dip width (km; a list, or a csv of
-        # id,width_km); a jump that adds distance may not take the total jump (m) past 1000 x the departure subsection's
-        # width. Checked where the jump budget is. Not with the stress jump limit.
-        if isinstance(widths, str):
+        # the width rule (Build's args 26-27, 2026-12-11): widths, a csv of id,width_km,length_km (section_areas.write_widths).
+        # width_mode 'total': after the walk, a rupture is removed when its smallest total jump (m) exceeds 1000 x its
+        # length-weighted mean width (meanwidth_m); the walk's budget is capped at the widest subsection of the subset.
+        # 'single': a jump may be no longer than the departure subsection's width, checked where the jump budget is.
+        # Not with the stress jump limit.
+        self.width_m = self.width_len = None
+        if widths is not None:
             with open(widths) as f:
                 f.readline()
-                widths = [float(l.split(',')[1]) for l in f if l.strip()]
-        self.width_m = None if widths is None else [w * 1000 for w in widths]
+                rows = [l.split(',') for l in f if l.strip()]
+            self.width_m = [float(t[1]) * 1000 for t in rows]
+            self.width_len = [float(t[2]) for t in rows]
         if self.width_m is not None and self.plimit:
             raise ValueError('the width rule works with the distance jump limit only')
+        if width_mode not in ('total', 'single'):
+            raise ValueError(f'width_mode {width_mode!r}: total or single')
+        self.width_single = width_mode == 'single'
         # strictly above the threshold passes (2026-12-11), as Build does it: one double above thr, so >= self.thr is > thr
         self.thr_in = thr
         self.thr, self.turn, self.connection, self.minper = math.nextafter(thr, math.inf), turn, connection, minper
         self.kagan, self.glob, self.noindirect = kagan, glob, noindirect
         # the most a rupture may jump in total, metres (the sum of its jumps' near.csv distances); None: no limit
         self.capm = int(round(cumjump * 1000)) if cumjump else None
+        if self.width_m is not None and not self.width_single:   # past the widest subsection no rupture can pass
+            cap = math.floor(max(self.width_m[i] for i in range(W.n) if W.ins[i]))
+            self.capm = cap if self.capm is None else min(self.capm, cap)
         self.nmu = int(round(mumax * 100)) + 1
         self.wt = friction_weights(self.nmu, taper)   # friction taper weights (None: plain median)
         self.stiff = stiff if stiff is not None else W.stiffness()
@@ -304,7 +314,19 @@ class Reference:
                 continue
             for d0 in (0, 1):
                 self.explore([s0], [d0], {W.parent[s0]}, s0, d0, 1, None, 0.0 if self.plimit else 0)
+        if self.width_m is not None and not self.width_single:   # the width rule 'total', on each complete rupture
+            keep = [p for p in self.out if self.best[tuple(sorted(p))][0] <= self.meanwidth_m(p)]
+            self.counts['width_removed'] = len(self.out) - len(keep)
+            self.out = keep
         return self
+
+    def meanwidth_m(self, sub):
+        """The length-weighted mean down-dip width (m) of a set of subsections, summed in increasing id order, as Build does."""
+        lw = l = 0.0
+        for x in sorted(int(v) for v in sub):
+            lw += self.width_len[x] * self.width_m[x]
+            l += self.width_len[x]
+        return lw / l
 
     def fits(self, cum, dm, s):
         """The jump budget and the width rule: may a jump of dm metres from subsection s be taken?"""
@@ -312,7 +334,7 @@ class Reference:
             return True
         if self.capm is not None and cum + dm > self.capm:
             return False
-        return self.width_m is None or dm == 0 or cum + dm <= self.width_m[s]
+        return self.width_m is None or not self.width_single or dm <= self.width_m[s]
 
     def plan(self, path, dirs, visited, s0, d, cum=0):
         """'bestpair': on entering a fault at s0, for each neighbouring fault the departure point ahead and landing with
@@ -456,12 +478,13 @@ def main():
     ap.add_argument('--landing', default='subsection', help="the landing's receivers: subsection (default) or minimum")
     ap.add_argument('--selectall', type=int, default=0, help="1: Build's -Dselectall=true")
     ap.add_argument('--widths', default=None, help='the width rule: a csv of id,width_km (section_areas.write_widths)')
+    ap.add_argument('--width-mode', default='total', help='the width rule: total (default) or single')
     a = ap.parse_args()
     t0 = time.time()
     R = Reference(a.work, a.subset, a.dist, a.thr, a.turn, a.connection, a.minper, a.kagan, bool(a.glob),
                   bool(a.noindirect), a.tol, a.mumax, stiff_dir=a.stiff, cumjump=a.cumjump, taper=a.taper,
                   rule=a.rule, jump_limit=a.jump_limit, pmin=a.pmin, sdrop=a.sdrop, areas=a.areas, pscore=a.pscore,
-                  landing=a.landing, selectall=a.selectall, widths=a.widths).run()
+                  landing=a.landing, selectall=a.selectall, widths=a.widths, width_mode=a.width_mode).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

@@ -26,7 +26,7 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', jump_limit='distance', pmin=None, sdrop=3.0,
-               pscore='coulomb', landing='subsection', selectall=0, widths=0)
+               pscore='coulomb', landing='subsection', selectall=0, widths=0, width_mode='total')
 # (name, subset, changes from DEFAULT)
 CASES = [
     ('default', 'wellington', {}),
@@ -157,6 +157,13 @@ CASES = [
     ('lower NI widths, cff_01, selectall (dist 50, kagan 90, thr 0)', 'lowerNI', dict(widths=1, rule='cff_01', selectall=1, dist=50.0, kagan=90.0, thr=0.0)),
     ('kaikoura widths, closest (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(widths=1, connection='closest', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
     ('kaikoura widths, beststress (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(widths=1, connection='beststress', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
+    # the width rule 'single' (2026-12-11): each jump no longer than the departure subsection's width; the total by cumjump
+    ('widths single, cumjump 30, dist 30, thr 0.01', 'wellington', dict(widths=1, width_mode='single', cumjump=30.0, dist=30.0, thr=0.01)),
+    ('widths single, closest, cumjump 30, dist 30, thr 0.01', 'wellington', dict(widths=1, width_mode='single', connection='closest', cumjump=30.0, dist=30.0, thr=0.01)),
+    ('widths single, beststress, cumjump 30, dist 30, thr 0.01', 'wellington', dict(widths=1, width_mode='single', connection='beststress', cumjump=30.0, dist=30.0, thr=0.01)),
+    ('widths single, selectall, cumjump 30, dist 30, thr 0.01', 'wellington', dict(widths=1, width_mode='single', selectall=1, cumjump=30.0, dist=30.0, thr=0.01)),
+    ('widths single, selectall, beststress, cumjump 30, dist 30, thr 0.01', 'wellington', dict(widths=1, width_mode='single', selectall=1, connection='beststress', cumjump=30.0, dist=30.0, thr=0.01)),
+    ('lower NI widths single, cff_01, selectall (cumjump 30, dist 50, kagan 90, thr 0)', 'lowerNI', dict(widths=1, width_mode='single', rule='cff_01', selectall=1, cumjump=30.0, dist=50.0, kagan=90.0, thr=0.0)),
     ('kaikoura notebook 2026-12-11 (cff_01, selectall, widths, dist 100, kagan 90, thr 0)', 'kaikoura', dict(widths=1, rule='cff_01', selectall=1, dist=100.0, kagan=90.0, thr=0.0)),
     ('lower NI selectall (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
     ('lower NI selectall, cumjump 8 (dist 21, shear-or-unclamping, thr 0)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=8.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
@@ -198,7 +205,7 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
             args += ['distance', '0', '0', areas_file(work, tmp) if c01c else 'none', 'coulomb']   # (placeholders under 'distance')
         args += [cfg['landing']]
     if cfg['widths']:
-        args += [widths_file(work, tmp)]
+        args += [widths_file(work, tmp), cfg['width_mode']]
     try:   # timeout (the mutation tests): a broken Build can loop forever inside a stress test, where its own deadline is not checked
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -208,6 +215,8 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     import re
     m = re.search(r'emitted (\d+), unique (\d+); jump tests (\d+), passed (\d+)', r.stdout)
     counts = dict(emitted=int(m.group(1)), unique=int(m.group(2)), tests=int(m.group(3)), passed=int(m.group(4)))
+    mw = re.search(r'width rule \(total\): (\d+) of \d+ ruptures removed', r.stdout)   # (unique: before the removal)
+    counts['width_removed'] = int(mw.group(1)) if mw else 0
     return (read_ruptures(out), counts), r.stdout
 
 
@@ -215,13 +224,14 @@ def compare(java, ref):
     (jr, jc) = java
     a = {tuple(sorted(x)) for x in jr}
     b = {tuple(sorted(x)) for x in ref.out}
-    rc = dict(ref.counts, unique=len(ref.out))
+    rc = dict(ref.counts, width_removed=ref.counts.get('width_removed', 0))
+    rc['unique'] = len(ref.out) + rc['width_removed']   # (Build's unique: before the width rule's removal)
     problems = []
     if len(jr) != len(a):
         problems.append(f'Build wrote {len(jr) - len(a)} duplicate ruptures')
     if a != b:
         problems.append(f'ruptures differ: {len(a - b)} only in Build, {len(b - a)} only in the reference')
-    for k in ('emitted', 'unique', 'tests', 'passed'):
+    for k in ('emitted', 'unique', 'tests', 'passed', 'width_removed'):
         if jc[k] != rc[k]:
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
     # the stored path (2026-12-09): each set is stored by a path with its smallest total jump, as the reference walks them
@@ -246,7 +256,7 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         cumjump=cfg['cumjump'], taper=cfg['taper'], rule=cfg['rule'], jump_limit=cfg['jump_limit'], pmin=cfg['pmin'],
         sdrop=cfg['sdrop'], areas=areas_file(work, tmp) if cfg['jump_limit'] == 'stress' or cfg['rule'] == 'cff_01_C' else None,
         pscore=cfg['pscore'], landing=cfg['landing'], selectall=cfg['selectall'],
-        widths=widths_file(work, tmp) if cfg['widths'] else None).run()
+        widths=widths_file(work, tmp) if cfg['widths'] else None, width_mode=cfg['width_mode']).run()
 
 
 def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None, ref_cache=None, stop_on_fail=False,

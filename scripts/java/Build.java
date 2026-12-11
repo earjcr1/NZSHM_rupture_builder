@@ -55,10 +55,14 @@
 // (fewer where the fault, or the subset, ends first), their patches pooled into one median, as if one receiver. A landing's
 // score then depends on its continuation direction: 'bestpair' and 'beststress' rank a landing by the higher of its
 // directions' scores (those that pass) and keep only the directions that pass; a jump test still counts once per landing.
-// WIDTH_RULE (2026-12-11, the user's request; arg 26: a widths file, id,width_km, or 'none'): a jump that adds distance
-// (not at a junction) may not take the rupture's total jump distance past the down-dip width of the subsection it departs
-// from, (LowDepth - UpDepth) / sin(dip) (section_areas.py). Checked where the jump budget is (under selectall, on the
-// crossing chosen), so the set stays prefix-closed. No free parameter; not with JUMP_LIMIT 'stress'.
+// WIDTH_RULE (2026-12-11, the user's request; arg 26: a widths file, id,width_km,length_km, or 'none'; arg 27: the mode).
+// Down-dip widths (LowDepth - UpDepth) / sin(dip) and trace lengths as section_areas.py computes them. Not with JUMP_LIMIT
+// 'stress'. 'total' (default; no free parameter): after the walk, in the best-path pass, a rupture (a set of subsections)
+// is removed when its smallest total jump distance exceeds its own length-weighted mean width, sum(L W) / sum(L) over its
+// subsections (in increasing id order). Not checked during the walk, so the set need not be prefix-closed; the walk's
+// budget is capped at the widest subsection of the subset, past which no rupture can pass (exact: the set is unchanged).
+// 'single': a jump that adds distance (not at a junction) may be no longer than the down-dip width of the subsection it
+// departs from, checked where the jump budget is (under selectall, on the crossing chosen); totalJumpKm bounds the total.
 // Stiffness (2026-12-08): every pair is stored as raw (sum tau, sum sigma) per receiver patch, with no patch-pair cap (see
 // Stiff.java); a cache with capped pairs (made before 2026-12-08) is refused.
 import java.io.*; import java.util.*; import java.util.concurrent.*; import java.util.concurrent.atomic.*;
@@ -92,7 +96,9 @@ public class Build {
   static final boolean CACHESUMS = !"false".equals(System.getProperty("cachesums"));
   static long[] WPRE;   // WPRE[k]: the friction weights of values 0..k-1 (1 each without a taper)   // experimental (2026-12-08): bestpair/beststress choose among every candidate, then the budget prunes
   static int[][][] RUN; static boolean[][] RUNOK; static int RECV_MAX = 1;   // RUN[j][e]: the receivers scored for a landing on j continuing in direction e (one shared array when just j); RUNOK: all have stiffness
-  static double[] WIDM;   // WIDTH_RULE: each subsection's down-dip width, metres; null: off
+  static double[] WIDM, LENW;   // WIDTH_RULE: each subsection's down-dip width, metres (null: off), and trace length, km
+  static long nWDrop = 0;       // WIDTH_RULE 'total': ruptures removed in the best-path pass
+  static boolean WIDSINGLE = false;   // WIDTH_RULE 'single': each jump within the width (default 'total': the total so far)
   static long CUMJUMP_M = Long.MAX_VALUE;   // the most a rupture may jump in total, metres (the sum of its jumps' near.csv distances); no limit by default
   static int[][][] candM;           // candM[s][d][q/3]: the jump distance (near.csv, metres) of cand[s][d]'s entry q; 0 at a junction
   static double[][] U;                 // unit forward (increasing index) travel vector of each subsection
@@ -114,7 +120,7 @@ public class Build {
   static double[] trail(int s, int d) { return d==0 ? Sx[s] : Ex[s]; }
 
   public static void main(String[] a) throws Exception {
-    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom] [cff|shear_or_unclamping|cff_01|cff_01_C] [distance|stress P_MIN SDROP areas.csv coulomb|stress_test] [subsection|minimum] [widths.csv|none]
+    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom] [cff|shear_or_unclamping|cff_01|cff_01_C] [distance|stress P_MIN SDROP areas.csv coulomb|stress_test] [subsection|minimum] [widths.csv|none] [total|single]
     // (with 'distance', args 21-24 are placeholders, e.g. 0 0 none coulomb, when arg 25 is given)
     // taperFrom: the friction from which each value's weight in the pooled median falls linearly to 0 at muMax (0 or absent: no taper)
     // distKm: the farthest single jump (candidate landings); totalJumpKm: the most a rupture may jump in total (0 or absent: no limit)
@@ -134,11 +140,13 @@ public class Build {
     if (a.length > 25) { if (a[25].equals("minimum")) LANDMIN = true; else if (!a[25].equals("subsection"))
       throw new IllegalArgumentException("landing receiver must be subsection or minimum: "+a[25]); }
     if (a.length > 26 && !a[26].equals("none")) { if (PLIMIT) throw new IllegalArgumentException("the width rule works with the distance jump limit only");
-      WIDM = readColumn(a[26], "widths"); for (int i=0;i<WIDM.length;i++) WIDM[i] *= 1000; }
+      WIDM = readColumn(a[26], "widths", 1); for (int i=0;i<WIDM.length;i++) WIDM[i] *= 1000; LENW = readColumn(a[26], "widths", 2);
+      if (a.length > 27) { if (a[27].equals("single")) WIDSINGLE = true; else if (!a[27].equals("total")) throw new IllegalArgumentException("width rule must be total or single: "+a[27]); } }
     System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? "; no indirect paths (non-consecutive faults may not touch)" : "")+"; mapping tolerance "+TOL+" km (junctions, touching)"
         +(SELECTALL ? "; selectall: bestpair and beststress choose each fault's landing among all candidates, the jump budget then applied" : ""));
     System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km (a junction jump counts 0)" : "; no total jump limit"));
-    if (WIDM != null) System.out.println("width rule: a jump may not take the total jump distance past the departure subsection's down-dip width");
+    if (WIDM != null) System.out.println(WIDSINGLE ? "width rule (single): a jump may be no longer than the departure subsection's down-dip width"
+        : "width rule (total): a rupture is removed when its total jump distance exceeds its length-weighted mean down-dip width");
     NMU = (int)Math.round(Double.parseDouble(a[6])*100) + 1;
     if (NMU > NM || NMU < 2) throw new IllegalArgumentException("muMax must be in 0.01..1.0 (the friction grid: 0..1.0, step 0.01): "+a[6]);
     if (a.length > 18 && Double.parseDouble(a[18]) > 0 && Math.round(Double.parseDouble(a[18])*100) >= NMU-1)
@@ -182,6 +190,10 @@ public class Build {
     if (!subsetFile.equals("all")) { Arrays.fill(inSubset, false); Set<Integer> ps = new HashSet<>();
       for (String l : java.nio.file.Files.readAllLines(new File(subsetFile).toPath())) if (!l.isBlank()) ps.add(Integer.parseInt(l.trim()));
       for (int i=0;i<n;i++) inSubset[i] = ps.contains(parent[i]); }
+    if (WIDM != null && !WIDSINGLE) {   // no rupture with a total jump past the widest subsection can pass: the walk's budget, capped there
+      double mx = 0; for (int i=0;i<n;i++) if (inSubset[i]) mx = Math.max(mx, WIDM[i]);
+      long cap = (long)Math.floor(mx); if (cap < CUMJUMP_M) CUMJUMP_M = cap;
+      System.out.println("width rule (total): the walk's total jump distance capped at "+(cap/1000.0)+" km (the widest subsection)"); }
     // candidate switches
     List<List<int[]>> nb = new ArrayList<>(); for (int i=0;i<n;i++) nb.add(new ArrayList<>());
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/near.csv"))) { br.readLine(); String l;
@@ -286,12 +298,15 @@ public class Build {
         short[] buf = new short[4096];
         while (true) { long key; try { key = in.readLong(); } catch (EOFException e) { break; }
           long cm = in.readLong(); int L = in.readShort(); for (int q=0;q<L;q++) buf[q] = in.readShort(); nPaths++;
-          if (seen.take(key, cm)) { nKept++; fin.writeShort(L); for (int q=0;q<L;q++) fin.writeShort(buf[q]); } } }
+          if (seen.take(key, cm)) { if (WIDM != null && !WIDSINGLE && cm > meanWidthM(buf, L)) { nWDrop++; continue; }   // WIDTH_RULE 'total'
+            nKept++; fin.writeShort(L); for (int q=0;q<L;q++) fin.writeShort(buf[q]); } } }
       if (!tmp.delete()) System.err.println("could not delete "+tmp);
-      if (nKept != nUnique.get()) throw new IllegalStateException("best-path pass kept "+nKept+" of "+nUnique.get()+" ruptures"); }
+      if (nKept + nWDrop != nUnique.get()) throw new IllegalStateException("best-path pass kept "+nKept+" and removed "+nWDrop+" of "+nUnique.get()+" ruptures"); }
     System.out.printf("starts done %d/%d; emitted %d, unique %d; jump tests %d, passed %d; %.0f s%n", Math.min(nextStart.get(),2*n), 2*n,
         nEmit.get(), nUnique.get(), nTests.get(), nPass.get(), (System.currentTimeMillis()-t0)/1000.0);
     System.out.println("best paths: "+nImproved.get()+" ruptures found again by a path with a smaller total jump"+(out != null ? " ("+nPaths+" paths written, "+nKept+" kept)" : ""));
+    if (WIDM != null && !WIDSINGLE) System.out.println(out != null ? "width rule (total): "+nWDrop+" of "+nUnique.get()+" ruptures removed (total jump past their mean down-dip width)"
+        : "width rule (total): not applied (no output file)");
   }
 
   static void setupKagan(String dir) throws IOException {
@@ -349,10 +364,13 @@ public class Build {
       o += L; }
     return o; }
   // the section areas file (section_areas.py: id,area_km2 rows in id order, a header first)
-  static double[] readAreas(String f) throws IOException { return readColumn(f, "section areas"); }
-  static double[] readColumn(String f, String what) throws IOException {   // a csv of id,value (one header line), ids 0, 1, ...
+  // WIDTH_RULE 'total': a rupture's length-weighted mean down-dip width, metres, summed in increasing subsection order
+  static double meanWidthM(short[] p, int L) { int[] s = new int[L]; for (int q=0;q<L;q++) s[q] = p[q]; Arrays.sort(s);
+    double lw = 0, l = 0; for (int x : s) { lw += LENW[x] * WIDM[x]; l += LENW[x]; } return lw / l; }
+  static double[] readAreas(String f) throws IOException { return readColumn(f, "section areas", 1); }
+  static double[] readColumn(String f, String what, int col) throws IOException {   // column col of a csv of id,... (one header line), ids 0, 1, ...
     List<String> al = java.nio.file.Files.readAllLines(new File(f).toPath()); List<Double> av = new ArrayList<>();
-    for (String l : al.subList(1, al.size())) if (!l.isBlank()) { String[] t = l.split(","); if (Integer.parseInt(t[0]) != av.size()) throw new IllegalStateException(what+" out of order at "+t[0]); av.add(Double.parseDouble(t[1])); }
+    for (String l : al.subList(1, al.size())) if (!l.isBlank()) { String[] t = l.split(","); if (Integer.parseInt(t[0]) != av.size()) throw new IllegalStateException(what+" out of order at "+t[0]); av.add(Double.parseDouble(t[col])); }
     return av.stream().mapToDouble(Double::doubleValue).toArray(); }
   // pooled median over patches x friction of the dCFF on the receivers from the given sources
   static double pooledMedian(int[] run, int[] src, int ns, double[] T, double[] S, double[] pool) {
@@ -631,7 +649,7 @@ public class Build {
     ArrayDeque<Map<Integer, List<double[]>>> plans = new ArrayDeque<>();   // 'bestpair': per cluster, departure -> its jumps
     Walker(LongMin seen, DataOutputStream out, AtomicLong nUnique) { this.seen = seen; this.out = out; this.nUnique = nUnique; }
     // the jump budget and the width rule: true where a jump of dm metres from subsection s may not be taken
-    boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M || (WIDM != null && dm > 0 && cumM + dm > WIDM[s]); }
+    boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M || (WIDSINGLE && dm > WIDM[s]); }
     void start(int s0, int d0) { len = 0; cumM = 0; lp = 0; pdir[0] = d0; push(s0); visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
     void emit() {
       nEmit.incrementAndGet();
