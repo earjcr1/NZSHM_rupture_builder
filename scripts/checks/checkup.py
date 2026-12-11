@@ -12,7 +12,7 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    no duplicates (order-free 128-bit keys).
 3. The rules at every switch, on SAMPLE multi-fault ruptures (all if fewer): the landing a candidate (within DIST_KM,
    Kagan, jump path, pivot and turn tests or a junction; the closest pair under 'closest'); the checks against the whole
-   rupture so far (direction, Kagan, no indirect paths); the Coulomb test (both models at least DCFF_MIN_MPA); under
+   rupture so far (direction, Kagan, no indirect paths); the Coulomb test (both models above DCFF_MIN_MPA); under
    'bestpair', the switch the best-scoring pair for its next fault, planned on entering the departing fault.
    And prefix closure: Build records a rupture at every step once its last fault has MIN_PER_FAULT subsections, so
    every such prefix of a rupture must be in the set too.
@@ -27,8 +27,8 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    sample of pruned ruptures, the area-weighted J to the stand-in recomputed (above 10^-0.1, magnitudes within 0.1); on
    a sample of kept ruptures, no other kept rupture a neighbour (brute force over the kept set); the total jumps
    thinning.py computed against the reference's at the sampled ruptures of part 3.
-Selectall and the length rule (2026-12-10): the reference builds with them as settings.json records them; prefix
-closure then leaves out prefixes the length rule withholds.
+Selectall (2026-12-10) and the width rule (2026-12-11): the reference builds with them as settings.json records them. A run with the length rule (2026-12-08
+to 2026-12-11, retired) is refused: check it with the code of its own commit.
 """
 import argparse
 import math
@@ -242,7 +242,7 @@ def check_switches(ref, r, thr, plans=None, info=None):
         scores.append(max(known) if known else None)
         okw = [(d, e) for d, e in okw if sce[e] is not None and sce[e] >= thr]
         if not okw:
-            return 'Coulomb score below the threshold', k, scores
+            return 'Coulomb score not above the threshold', k, scores
         if ref.connection == 'bestpair':
             entry = pos - len(dep_run)
             pref0 = list(r[:entry + 1])
@@ -269,23 +269,14 @@ def check_switches(ref, r, thr, plans=None, info=None):
             if cum < ref.lmin:
                 return 'product of jump probabilities below P_MIN', k, scores
             continue
-        if ref.lengths is not None and ref.lenrule == 'prune' and not junc:   # while in debt, only junction jumps
-            lp = 0.0
-            for x in prefix:
-                lp += ref.lengths[x]
-            if cum > lp * 1000:
-                return 'length rule (prune): a jump while the jumps so far exceed the on-fault length', k, scores
-        cum += 0 if junc else ref.jumpm[(s, j)]      # a junction jump counts 0 toward the total
+        dmj = 0 if junc else ref.jumpm[(s, j)]       # a junction jump counts 0 toward the total
+        cum += dmj
         if info is not None:
             info.setdefault('cum', []).append(cum)
         if ref.capm is not None and cum > ref.capm:
             return 'total jump distance over the limit', k, scores
-    if ref.lengths is not None and not ref.plimit:   # recorded: its total jump within its on-fault length
-        lp = 0.0
-        for x in r:
-            lp += ref.lengths[x]
-        if cum > lp * 1000:
-            return 'length rule: recorded while its total jump exceeds its on-fault length', len(rs) - 1, scores
+        if ref.width_m is not None and dmj > 0 and cum > ref.width_m[s]:   # the width rule: s, the departure subsection
+            return 'width rule: total jump past the departure subsection\'s down-dip width', k, scores
     return None, None, scores
 
 
@@ -445,6 +436,9 @@ def main():
     a = ap.parse_args()
     t0 = time.time()
     st = run_settings(a.run)
+    if st['length_rule']:
+        sys.exit(f'{a.run}: built with the length rule ({st["length_rule"]}), retired 2026-12-11; check it with the code '
+                 'of its commit (settings.json records it)')
     flags, lines = [], []
     say = lines.append
 
@@ -477,14 +471,14 @@ def main():
     if st['taper']:
         expect.append(f'weighted median: full weight up to {float(st["taper"])},')
     if st['rule'] == 'shear_or_unclamping':
-        expect.append(f'stress test: median shear change or median unclamping >= {float(st["thr"])} MPa')
+        expect.append(f'stress test: median shear change or median unclamping > {float(st["thr"])} MPa')
     elif st['rule'] in ('cff_01', 'cff_01_C'):
         expect.append(f'stress test: {st["rule"]}: at some friction 0..{float(st["mumax"])} (step 0.01), the same in both models, '
-                      f'the median dCFF over the landing subsection\'s patches >= {float(st["thr"])} MPa')
+                      f'the median dCFF over the landing subsection\'s patches > {float(st["thr"])} MPa')
         if st['rule'] == 'cff_01_C':
             expect.append('each model\'s sources slipping by its average slip D = 0.07462403795227798 sqrt(A km2) m')
     elif 'stress test:' in log:   # builds before 2026-12-08 do not state the test (always the pooled dCFF)
-        expect.append(f'stress test: pooled median dCFF >= {float(st["thr"])} MPa')
+        expect.append(f'stress test: pooled median dCFF > {float(st["thr"])} MPa')
     if st['landing'] == 'minimum':
         expect.append(f'landing receivers: the first {st["minper"]} subsections of the landing fault')
     elif 'landing receivers:' in log:
@@ -499,13 +493,14 @@ def main():
         expect.append('selectall: bestpair and beststress choose each fault\'s landing among all candidates')
     elif 'selectall:' in log:
         flags.append('the build used selectall, which settings.json does not record')
-    if st['lengths']:
-        expect.append('length rule: recorded only while the total jump distance <= the on-fault length')
-        expect.append('checked on recording only' if st['lenrule'] == 'record' else 'no jump on but at a junction')
-        if not os.path.isfile(st['lengths']):
-            flags.append('the length rule: the run folder has no section_lengths.csv')
-    elif 'length rule:' in log:
-        flags.append('the build used the length rule, which settings.json does not record')
+    if st['widths']:
+        expect.append("width rule: a jump may not take the total jump distance past the departure subsection's down-dip width")
+        if not os.path.isfile(st['widths']):
+            flags.append('the width rule: the run folder has no section_widths.csv')
+    elif 'width rule:' in log:
+        flags.append('the build used the width rule, which settings.json does not record')
+    if 'length rule:' in log:
+        flags.append('the build used the length rule (retired 2026-12-11), which settings.json does not record')
     miss = [e for e in expect if e not in log]
     if not st['taper'] and 'weighted median' in log:
         flags.append('the build used a friction taper that settings.json does not record')
@@ -525,14 +520,12 @@ def main():
     n = len(off)
     if cnt and n != cnt['unique']:
         flags.append(f'{os.path.basename(built_bin)} has {n:,} ruptures, the log says {cnt["unique"]:,}')
-    if cnt.get('withheld') is not None:
-        say(f'  the length rule withheld {cnt["withheld"]:,} ruptures')
 
     ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
                     cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], jump_limit=st['jump_limit'], pmin=st['pmin'],
                     sdrop=st['sdrop'], areas=st['areas'], pscore=st['pscore'], landing=st['landing'],
-                    selectall=st['selectall'], lengths=st['lengths'], lenrule=st['lenrule'])
+                    selectall=st['selectall'], widths=st['widths'])
     # the caches read here against those the build read: its own counts of what it loaded
     say(f'  caches: {os.path.basename(st["work"])}, {os.path.basename(st["stiff"])}' if st['caches_known'] else
         '  caches: not recorded (a run from before labeled caches): checked against WORK_DIR as it is now')
@@ -577,7 +570,7 @@ def main():
                 return True
             i += 1
         return False
-    missing_prefix = withheld_prefix = 0
+    missing_prefix = 0
     for q in pick:
         r = rupture(buf, off, q)
         info = {}
@@ -591,25 +584,14 @@ def main():
             viol[v] += 1
             examples.setdefault(v, (r, k))
         # prefix closure: every prefix whose last fault has min(MINPER, its size) subsections, length >= 2
-        # (the length rule: a prefix whose jumps so far exceed its on-fault length is not recorded; checked only as far as
-        # the switches were checked)
         rs = runs_of(r, par)
         pos = 0
-        for t, x in enumerate(rs):
-            if ref.lengths is not None and not ref.plimit and t > len(cj):
-                break
+        for x in rs:
             need = min(st['minper'], int(W.psize[x[0]]))
             for m in range(need, len(x) + 1):
                 L = pos + m
                 if not 2 <= L < len(r):
                     continue
-                if ref.lengths is not None and not ref.plimit:
-                    lp = 0.0
-                    for y in r[:L]:
-                        lp += ref.lengths[y]
-                    if (cj[t - 1] if t else 0) > lp * 1000:
-                        withheld_prefix += 1
-                        continue
                 if not in_set(np.array(r[:L])):
                     missing_prefix += 1
                     examples.setdefault('prefix missing', (r, L))
@@ -618,8 +600,6 @@ def main():
         viol['a prefix that Build should have recorded is not in the set'] = missing_prefix
     say(f'3. THE RULES AT EVERY SWITCH, AND PREFIX CLOSURE ({len(pick):,} of {len(multi):,} multi-fault ruptures of '
         f'{os.path.basename(built_bin)}, {nj:,} switches)')
-    if ref.lengths is not None:
-        say(f'  prefixes the length rule withholds (not looked for): {withheld_prefix:,}')
     say(f'  violations: {dict(viol) if viol else "none"}')
     if viol:
         flags.append('rules: ' + '; '.join(f'{v:,} x {k}' for k, v in viol.items()))

@@ -26,7 +26,7 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', jump_limit='distance', pmin=None, sdrop=3.0,
-               pscore='coulomb', landing='subsection', selectall=0, lengths=0, lenrule='prune')
+               pscore='coulomb', landing='subsection', selectall=0, widths=0)
 # (name, subset, changes from DEFAULT)
 CASES = [
     ('default', 'wellington', {}),
@@ -129,7 +129,7 @@ CASES = [
     ('cff_01, minimum, thr 0', 'wellington', dict(rule='cff_01', landing='minimum', thr=0.0)),
     ('cff_01, stress pmin 0.01, P stress_test, thr 0.01', 'wellington', dict(rule='cff_01', jump_limit='stress', pmin=0.01, pscore='stress_test', thr=0.01)),
     ('lower NI cff_01 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(rule='cff_01', dist=21.0, cumjump=21.0, kagan=90.0, thr=0.0)),
-    ('kaikoura cff_01, selectall, lengths record (dist 100, cumjump 50, thr 0)', 'kaikoura', dict(rule='cff_01', selectall=1, lengths=1, lenrule='record', dist=100.0, cumjump=50.0, taper=0.8, kagan=90.0, thr=0.0)),
+    ('kaikoura cff_01, selectall (dist 100, cumjump 50, thr 0)', 'kaikoura', dict(rule='cff_01', selectall=1, dist=100.0, cumjump=50.0, taper=0.8, kagan=90.0, thr=0.0)),
     ('kaikoura cff_01, minimum (dist 21, cumjump 21, thr 0)', 'kaikoura', dict(rule='cff_01', landing='minimum', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.0)),
     # cff_01_C (2026-12-11): cff_01 with each model's sources slipping by its average slip (M = log10 A + 4.2); at thr 0 the
     # same passes as cff_01, but bestpair and beststress rank by the scaled score
@@ -139,19 +139,28 @@ CASES = [
     ('cff_01_C, beststress, thr 0.05', 'wellington', dict(rule='cff_01_C', connection='beststress', thr=0.05)),
     ('cff_01_C, minimum, thr 0.1', 'wellington', dict(rule='cff_01_C', landing='minimum', thr=0.1)),
     ('cff_01_C, minper 1, thr 0.1', 'wellington', dict(rule='cff_01_C', minper=1, thr=0.1)),
-    ('kaikoura cff_01_C, selectall, lengths record (dist 100, cumjump 50, thr 0.1)', 'kaikoura', dict(rule='cff_01_C', selectall=1, lengths=1, lenrule='record', dist=100.0, cumjump=50.0, kagan=90.0, thr=0.1)),
-    # selectall (-Dselectall=true) and the length rule (2026-12-10: the notebook's settings since then are selectall with
-    # the length rule 'record')
+    ('kaikoura cff_01_C, selectall (dist 100, cumjump 50, thr 0.1)', 'kaikoura', dict(rule='cff_01_C', selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0.1)),
+    # selectall (-Dselectall=true; 2026-12-10: a fixed rule of the notebook)
     ('selectall, cumjump 5, thr 0.01', 'wellington', dict(selectall=1, cumjump=5.0, thr=0.01)),
     ('selectall, cumjump 1.5, thr 0.01', 'wellington', dict(selectall=1, cumjump=1.5, thr=0.01)),
     ('selectall, cumjump 5, beststress, thr 0.01', 'wellington', dict(selectall=1, cumjump=5.0, connection='beststress', thr=0.01)),
-    # (the length rule withholds nothing in Wellington at these distances: its cases are in Kaikoura, below)
-    ('lower NI selectall, lengths record (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(selectall=1, lengths=1, lenrule='record', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
-    ('lower NI selectall, lengths record, cumjump 8 (dist 21, shear-or-unclamping, thr 0)', 'lowerNI', dict(selectall=1, lengths=1, lenrule='record', dist=21.0, cumjump=8.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
-    ('kaikoura notebook 2026-12-10 (selectall, lengths record, dist 100, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(selectall=1, lengths=1, lenrule='record', dist=100.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
-    ('kaikoura lengths prune (selectall, dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(selectall=1, lengths=1, lenrule='prune', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
-    ('kaikoura lengths prune, closest (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(lengths=1, connection='closest', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
-    ('kaikoura lengths prune, beststress (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(lengths=1, connection='beststress', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
+    # the width rule (2026-12-11): a jump may not take the total jump past the departure subsection's down-dip width
+    ('widths, dist 30, thr 0.01', 'wellington', dict(widths=1, dist=30.0, thr=0.01)),
+    ('widths, dist 30, closest, thr 0.01', 'wellington', dict(widths=1, dist=30.0, connection='closest', thr=0.01)),
+    ('widths, dist 30, beststress, thr 0.01', 'wellington', dict(widths=1, dist=30.0, connection='beststress', thr=0.01)),
+    ('widths, dist 30, all, thr 0.03', 'wellington', dict(widths=1, dist=30.0, connection='all', thr=0.03)),
+    ('widths, selectall, dist 30, thr 0.01', 'wellington', dict(widths=1, selectall=1, dist=30.0, thr=0.01)),
+    ('widths, selectall, dist 30, beststress, thr 0.01', 'wellington', dict(widths=1, selectall=1, dist=30.0, connection='beststress', thr=0.01)),
+    ('widths, selectall, cumjump 12, dist 30, thr 0.01', 'wellington', dict(widths=1, selectall=1, cumjump=12.0, dist=30.0, thr=0.01)),
+    ('widths, cff_01, selectall, dist 50, kagan 90, thr 0', 'wellington', dict(widths=1, rule='cff_01', selectall=1, dist=50.0, kagan=90.0, thr=0.0)),
+    ('widths, cff_01_C, selectall, dist 50, kagan 90, thr 0.1', 'wellington', dict(widths=1, rule='cff_01_C', selectall=1, dist=50.0, kagan=90.0, thr=0.1)),
+    ('lower NI widths, cff_01, selectall (dist 50, kagan 90, thr 0)', 'lowerNI', dict(widths=1, rule='cff_01', selectall=1, dist=50.0, kagan=90.0, thr=0.0)),
+    ('kaikoura widths, closest (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(widths=1, connection='closest', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
+    ('kaikoura widths, beststress (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(widths=1, connection='beststress', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
+    ('kaikoura notebook 2026-12-11 (cff_01, selectall, widths, dist 100, kagan 90, thr 0)', 'kaikoura', dict(widths=1, rule='cff_01', selectall=1, dist=100.0, kagan=90.0, thr=0.0)),
+    ('lower NI selectall (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
+    ('lower NI selectall, cumjump 8 (dist 21, shear-or-unclamping, thr 0)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=8.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
+    ('kaikoura notebook 2026-12-10 (selectall, dist 100, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(selectall=1, dist=100.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
 ]
 
 
@@ -165,13 +174,13 @@ def areas_file(work, tmp):
     return f
 
 
-def lengths_file(work, tmp):
-    """The subsections' trace lengths (section_areas.py) of the geometry cache's fault sections, written once into tmp."""
-    f = os.path.join(tmp, 'section_lengths.csv')
+def widths_file(work, tmp):
+    """The subsections' down-dip widths (section_areas.py) of the geometry cache's fault sections, written once into tmp."""
+    f = os.path.join(tmp, 'section_widths.csv')
     if not os.path.exists(f):
         sys.path.insert(0, os.path.join(HERE, '..'))
-        from section_areas import write_lengths
-        write_lengths(json.load(open(os.path.join(work, 'cache.json')))['fault_sections'], f)
+        from section_areas import write_widths
+        write_widths(json.load(open(os.path.join(work, 'cache.json')))['fault_sections'], f)
     return f
 
 
@@ -184,12 +193,12 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     if cfg['jump_limit'] == 'stress':
         args += ['stress', f'{cfg["pmin"]}', f'{cfg["sdrop"]}', areas_file(work, tmp), cfg['pscore']]
     c01c = cfg['rule'] == 'cff_01_C'   # (its section areas: arg 23, also under 'distance')
-    if cfg['landing'] != 'subsection' or cfg['lengths'] or c01c:
+    if cfg['landing'] != 'subsection' or c01c or cfg['widths']:
         if cfg['jump_limit'] != 'stress':
             args += ['distance', '0', '0', areas_file(work, tmp) if c01c else 'none', 'coulomb']   # (placeholders under 'distance')
         args += [cfg['landing']]
-    if cfg['lengths']:
-        args += [lengths_file(work, tmp), cfg['lenrule']]
+    if cfg['widths']:
+        args += [widths_file(work, tmp)]
     try:   # timeout (the mutation tests): a broken Build can loop forever inside a stress test, where its own deadline is not checked
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -199,8 +208,6 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     import re
     m = re.search(r'emitted (\d+), unique (\d+); jump tests (\d+), passed (\d+)', r.stdout)
     counts = dict(emitted=int(m.group(1)), unique=int(m.group(2)), tests=int(m.group(3)), passed=int(m.group(4)))
-    mw = re.search(r'length rule: (\d+) ruptures withheld', r.stdout)
-    counts['withheld'] = int(mw.group(1)) if mw else 0
     return (read_ruptures(out), counts), r.stdout
 
 
@@ -214,7 +221,7 @@ def compare(java, ref):
         problems.append(f'Build wrote {len(jr) - len(a)} duplicate ruptures')
     if a != b:
         problems.append(f'ruptures differ: {len(a - b)} only in Build, {len(b - a)} only in the reference')
-    for k in ('emitted', 'unique', 'tests', 'passed', 'withheld'):
+    for k in ('emitted', 'unique', 'tests', 'passed'):
         if jc[k] != rc[k]:
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
     # the stored path (2026-12-09): each set is stored by a path with its smallest total jump, as the reference walks them
@@ -239,7 +246,7 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         cumjump=cfg['cumjump'], taper=cfg['taper'], rule=cfg['rule'], jump_limit=cfg['jump_limit'], pmin=cfg['pmin'],
         sdrop=cfg['sdrop'], areas=areas_file(work, tmp) if cfg['jump_limit'] == 'stress' or cfg['rule'] == 'cff_01_C' else None,
         pscore=cfg['pscore'], landing=cfg['landing'], selectall=cfg['selectall'],
-        lengths=lengths_file(work, tmp) if cfg['lengths'] else None, lenrule=cfg['lenrule']).run()
+        widths=widths_file(work, tmp) if cfg['widths'] else None).run()
 
 
 def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None, ref_cache=None, stop_on_fail=False,

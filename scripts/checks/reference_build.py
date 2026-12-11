@@ -38,7 +38,7 @@ class Reference:
     def __init__(self, work, subset, dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0,
                  glob=True, noindirect=True, tol=0.15, mumax=1.0, stiff=None, stiff_dir=None, cumjump=None, taper=None,
                  rule='cff', jump_limit='distance', pmin=None, sdrop=3.0, areas=None, pscore='coulomb', landing='subsection',
-                 selectall=False, lengths=None, lenrule='prune'):
+                 selectall=False, widths=None):
         W = self.W = Work(work, subset, stiff_dir)
         if rule not in ('cff', 'shear_or_unclamping', 'cff_01', 'cff_01_C'):
             raise ValueError(f'rule {rule!r}: cff, shear_or_unclamping, cff_01 or cff_01_C')
@@ -80,18 +80,19 @@ class Reference:
         # landing among all candidates, the jump budget then applied to the one chosen (a larger budget keeps every
         # rupture of a smaller one: nested sets); off, landings beyond the budget left are not candidates
         self.selectall = bool(selectall)
-        # the length rule (Build's args 26-27, 2026-12-08): lengths, each subsection's trace length (km; a list, or a
-        # csv of id,length_km); a rupture is recorded only while its total jump (m) <= 1000 x the summed trace lengths
-        # of its path. lenrule 'prune': while over, it may jump on only at a junction (0 m); 'record': the walk is unchanged
-        if isinstance(lengths, str):
-            with open(lengths) as f:
+        # the width rule (Build's arg 26, 2026-12-11): widths, each subsection's down-dip width (km; a list, or a csv of
+        # id,width_km); a jump that adds distance may not take the total jump (m) past 1000 x the departure subsection's
+        # width. Checked where the jump budget is. Not with the stress jump limit.
+        if isinstance(widths, str):
+            with open(widths) as f:
                 f.readline()
-                lengths = [float(l.split(',')[1]) for l in f if l.strip()]
-        self.lengths = None if lengths is None else list(lengths)
-        if lenrule not in ('prune', 'record'):
-            raise ValueError(f'lenrule {lenrule!r}: prune or record')
-        self.lenrule = lenrule
-        self.thr, self.turn, self.connection, self.minper = thr, turn, connection, minper
+                widths = [float(l.split(',')[1]) for l in f if l.strip()]
+        self.width_m = None if widths is None else [w * 1000 for w in widths]
+        if self.width_m is not None and self.plimit:
+            raise ValueError('the width rule works with the distance jump limit only')
+        # strictly above the threshold passes (2026-12-11), as Build does it: one double above thr, so >= self.thr is > thr
+        self.thr_in = thr
+        self.thr, self.turn, self.connection, self.minper = math.nextafter(thr, math.inf), turn, connection, minper
         self.kagan, self.glob, self.noindirect = kagan, glob, noindirect
         # the most a rupture may jump in total, metres (the sum of its jumps' near.csv distances); None: no limit
         self.capm = int(round(cumjump * 1000)) if cumjump else None
@@ -101,7 +102,7 @@ class Reference:
         self.touch = W.touching(tol)
         junction = self.junction = W.junctions(tol)
         kag = W.kagan_pairs() if kagan < 180 else {}
-        self.counts = dict(emitted=0, tests=0, passed=0, withheld=0)
+        self.counts = dict(emitted=0, tests=0, passed=0)
         # each subsection's unit direction (forward), for the checks against the whole rupture
         self.U = [(W.E[i] - W.S[i]) / math.sqrt(float((W.E[i] - W.S[i]) @ (W.E[i] - W.S[i]))) for i in range(W.n)]
         # Kagan angles between fault sections (each its first subsection's mechanism), stored as float32 as Build does
@@ -305,8 +306,13 @@ class Reference:
                 self.explore([s0], [d0], {W.parent[s0]}, s0, d0, 1, None, 0.0 if self.plimit else 0)
         return self
 
-    def fits(self, cum, dm):
-        return self.plimit or self.capm is None or cum + dm <= self.capm
+    def fits(self, cum, dm, s):
+        """The jump budget and the width rule: may a jump of dm metres from subsection s be taken?"""
+        if self.plimit:
+            return True
+        if self.capm is not None and cum + dm > self.capm:
+            return False
+        return self.width_m is None or dm == 0 or cum + dm <= self.width_m[s]
 
     def plan(self, path, dirs, visited, s0, d, cum=0):
         """'bestpair': on entering a fault at s0, for each neighbouring fault the departure point ahead and landing with
@@ -321,7 +327,7 @@ class Reference:
                 for (j, e), dm in zip(self.cand[(x, d)], self.candm[(x, d)]):
                     if W.parent[j] in visited or not self.has_stiff(j) or j in scored:
                         continue
-                    if not self.selectall and not self.fits(cum, dm):
+                    if not self.selectall and not self.fits(cum, dm, x):
                         continue
                     if not any(self.run_ok(jj, ee) and self.whole_ok(p, ds, jj, ee) for jj, ee in self.cand[(x, d)] if jj == j):
                         continue
@@ -356,31 +362,20 @@ class Reference:
         if self.connection == 'bestpair' and clen == 1:
             plan = self.plan(path, dirs, visited, s, d, cum)
         ok = clen >= min(self.minper, W.psize[s])
-        debt = False                                   # the length rule: jumps so far over the path's trace length
-        if self.lengths is not None:
-            lp = 0.0
-            for x in path:                             # summed in order, as Build does
-                lp += self.lengths[x]
-            debt = (0 if self.plimit else cum) > lp * 1000
         if len(path) >= 2 and ok:
-            if debt:
-                self.counts['withheld'] += 1
-            else:
-                self.emit(path, cum)
+            self.emit(path, cum)
         nx = W.next[s] if d == 0 else W.prev[s]
         if nx >= 0 and W.ins[nx]:
             self.explore(path + [nx], dirs + [d], visited, nx, d, clen + 1, plan, cum)
         if not ok:
             return
-        if self.lenrule == 'record':
-            debt = False
         jumps = []
         if self.connection == 'bestpair':
             for j, e, dm in plan.get(s, []):
                 if W.parent[j] in visited or not self.whole_ok(path, dirs, j, e):
                     continue
                 self.counts['passed'] += 1
-                if not self.plimit and ((debt and dm > 0) or not self.fits(cum, dm)):   # (the plan's budget: under selectall, here)
+                if not self.plimit and not self.fits(cum, dm, s):   # (the plan's budget: under selectall, here)
                     continue
                 jumps.append((j, e, dm))
         elif self.connection == 'beststress':
@@ -388,7 +383,7 @@ class Reference:
             for (j, e), dm in zip(self.cand[(s, d)], self.candm[(s, d)]):
                 if W.parent[j] in visited or not self.has_stiff(j) or j in scored:
                     continue
-                if not self.selectall and not self.fits(cum, dm):
+                if not self.selectall and not self.fits(cum, dm, s):
                     continue
                 if not any(self.run_ok(jj, ee) and self.whole_ok(path, dirs, jj, ee) for jj, ee in self.cand[(s, d)] if jj == j):
                     continue
@@ -403,7 +398,7 @@ class Reference:
                 self.counts['passed'] += 1
                 for (jj, e), dm, jn in zip(self.cand[(s, d)], self.candm[(s, d)], self.candj[(s, d)]):
                     if jj == j and e in ve and ve[e] >= self.thr and self.whole_ok(path, dirs, j, e):
-                        if (debt and dm > 0) or not self.fits(cum, dm):
+                        if not self.fits(cum, dm, s):
                             continue
                         if self.plimit:
                             if not jn and cum + lpe[e] < self.lmin:
@@ -413,9 +408,9 @@ class Reference:
                             jumps.append((j, e, dm))
         else:                                          # 'closest' and 'all': every passing candidate
             for (j, e), dm, jn in zip(self.cand[(s, d)], self.candm[(s, d)], self.candj[(s, d)]):
-                if W.parent[j] in visited or not self.run_ok(j, e) or (debt and dm > 0):
+                if W.parent[j] in visited or not self.run_ok(j, e):
                     continue
-                if not self.fits(cum, dm):
+                if not self.fits(cum, dm, s):
                     continue
                 if not self.whole_ok(path, dirs, j, e):
                     continue
@@ -460,14 +455,13 @@ def main():
     ap.add_argument('--pscore', default='coulomb')
     ap.add_argument('--landing', default='subsection', help="the landing's receivers: subsection (default) or minimum")
     ap.add_argument('--selectall', type=int, default=0, help="1: Build's -Dselectall=true")
-    ap.add_argument('--lengths', default=None, help='the length rule: a csv of id,length_km (section_areas.write_lengths)')
-    ap.add_argument('--lenrule', default='prune', help='the length rule: prune (default) or record')
+    ap.add_argument('--widths', default=None, help='the width rule: a csv of id,width_km (section_areas.write_widths)')
     a = ap.parse_args()
     t0 = time.time()
     R = Reference(a.work, a.subset, a.dist, a.thr, a.turn, a.connection, a.minper, a.kagan, bool(a.glob),
                   bool(a.noindirect), a.tol, a.mumax, stiff_dir=a.stiff, cumjump=a.cumjump, taper=a.taper,
                   rule=a.rule, jump_limit=a.jump_limit, pmin=a.pmin, sdrop=a.sdrop, areas=a.areas, pscore=a.pscore,
-                  landing=a.landing, selectall=a.selectall, lengths=a.lengths, lenrule=a.lenrule).run()
+                  landing=a.landing, selectall=a.selectall, widths=a.widths).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

@@ -2,7 +2,9 @@
 each be caught by the differential tests (differential.py). A mutant that survives means the tests cannot see that
 kind of bug: add a case that would.
 
-    python mutation.py GEOMETRY_CACHE [--stiff STIFFNESS_CACHE] [--jar JAR]
+    python mutation.py GEOMETRY_CACHE [--stiff STIFFNESS_CACHE] [--jar JAR] [--only TEXT]
+
+--only: the mutants whose names contain TEXT (e.g. 'Width rule').
 """
 import argparse
 import os
@@ -107,7 +109,7 @@ MUTANTS = [
      'best.merge(key, cl[q+3], Math::min);',
      'best.merge(key, cl[q+3], Math::max);'),
     ('Cumulative jump: the bestpair plan ignores the remaining budget',
-     '            if (!PLIMIT && !SELECTALL && cumM + candM[x][d][q/3] > CUMJUMP_M) continue;   // beyond the rupture\'s remaining jump budget\n',
+     '            if (!PLIMIT && !SELECTALL && over(x, candM[x][d][q/3])) continue;   // beyond the rupture\'s remaining jump budget (or its width rule)\n',
      ''),
     ('Total jump: a junction jump counted at its distance, not 0',
      'm2.add(cl[q+2] == 1 ? 0 : cl[q+3]);',
@@ -136,8 +138,8 @@ MUTANTS = [
      'if (!(v1 >= THR)) return FAIL;\n      if (plen <= 1) return FAIL;',
      'if (!(v1 >= THR)) return FAIL;\n      if (plen <= 1) return 0 >= THR ? (needValue ? Math.min(v1, 0) : Double.MAX_VALUE) : FAIL;'),
     ('Cumulative jump: the running total not restored after a bestpair branch',
-     'cumM + dm > CUMJUMP_M) continue; cumM += dm; pdir[len] = e; push(j); visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }',
-     'cumM + dm > CUMJUMP_M) continue; cumM += dm; pdir[len] = e; push(j); visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; }'),
+     'if (over(s, dm)) continue; cumM += dm; pdir[len] = e; push(j); visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }',
+     'if (over(s, dm)) continue; cumM += dm; pdir[len] = e; push(j); visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; }'),
     # JUMP_LIMIT 'stress' (2026-12-08)
     ('Stress limit: a junction jump not free (bestpair plan)',
      'new double[]{j, e, jn ? 0 : b[5+e]}', 'new double[]{j, e, b[5+e]}'),
@@ -165,7 +167,7 @@ MUTANTS = [
     ('Landing receivers: the bestpair plan keeps a failing direction',
      'int e = cand_[q+1]; if (!(b[3+e] >= THR)) continue;', 'int e = cand_[q+1];'),
     ('Landing receivers: beststress keeps a failing direction',
-     'if (!(b[2+e] >= THR) || (debt && dm > 0)', 'if ((debt && dm > 0)'),
+     'if (!(b[2+e] >= THR) || (!PLIMIT', 'if (((!PLIMIT'),
     ('Landing receivers: all and closest score the landing subsection alone', 'double vv = test(RUN[j][e], len, PLIMIT);', 'double vv = test(new int[]{j}, len, PLIMIT);'),
     ('Landing receivers: the stress limit\'s Coulomb P score on the landing subsection alone',
      'int[] r = RUN[j][e];\n      double c =', 'int[] r = new int[]{j};\n      double c ='),
@@ -229,21 +231,21 @@ MUTANTS = [
     ('cff_01: the pass/fail path stops at the first friction where model 1 passes',
      "          if ((a > 0 || tieMedian(L1, T, S, m, THR, false) >= THR) && (b > 0 || tieMedian(L2, T2, S2, m, THR, false) >= THR)) return Double.MAX_VALUE;\n          continue; }",
      "          return (a > 0 || tieMedian(L1, T, S, m, THR, false) >= THR) && (b > 0 || tieMedian(L2, T2, S2, m, THR, false) >= THR) ? Double.MAX_VALUE : FAIL; }"),
-    # selectall and the length rule (2026-12-10)
+    # selectall (2026-12-10)
     ('selectall: the bestpair plan still skips landings beyond the budget left',
-     'if (!PLIMIT && !SELECTALL && cumM + candM[x][d][q/3] > CUMJUMP_M)', 'if (!PLIMIT && cumM + candM[x][d][q/3] > CUMJUMP_M)'),
+     'if (!PLIMIT && !SELECTALL && over(x, candM[x][d][q/3]))', 'if (!PLIMIT && over(x, candM[x][d][q/3]))'),
     ('selectall: bestpair\'s chosen landing taken beyond the budget',
-     'long dm = (long)je[2]; if ((debt && dm > 0) || cumM + dm > CUMJUMP_M) continue;', 'long dm = (long)je[2]; if (debt && dm > 0) continue;'),
-    ('Length rule: trace lengths taken as hundreds of metres (km x 100)',
-     'debt = cumM > Lp[len-1]*1000;', 'debt = cumM > Lp[len-1]*100;'),
-    ('Length rule: the on-fault length leaves out the current subsection',
-     'Lp[len-1] = (len > 1 ? Lp[len-2] : 0) + LEN[s];', 'Lp[len-1] = (len > 1 ? Lp[len-2] : 0) + (len > 1 ? LEN[s] : 0);'),
-    ('Length rule record: jumps pruned while in debt anyway',
-     'if (LENPRUNE == 0) debt = false;', ''),
-    ('Length rule prune: bestpair jumps on while in debt',
-     'long dm = (long)je[2]; if ((debt && dm > 0) || cumM + dm > CUMJUMP_M) continue;', 'long dm = (long)je[2]; if (cumM + dm > CUMJUMP_M) continue;'),
-    ('Length rule prune: closest and all jump on while in debt',
-     'if (visitedParent[parent[j]] || !RUNOK[j][e] || (debt && dm > 0)) continue;', 'if (visitedParent[parent[j]] || !RUNOK[j][e]) continue;'),
+     'long dm = (long)je[2]; if (over(s, dm)) continue;', 'long dm = (long)je[2];'),
+    # the width rule (2026-12-11); (not a mutant: the plan's width taken at the fault's entry subsection, not the departure:
+    # every subsection of a fault has the same width on this fault model)
+    ('Width rule: widths read as hundreds of metres (km x 100)', 'WIDM[i] *= 1000;', 'WIDM[i] *= 100;'),
+    ('Width rule: a junction jump (0 km) checked too', '(WIDM != null && dm > 0 && cumM + dm > WIDM[s])', '(WIDM != null && cumM + dm > WIDM[s])'),
+    ('Width rule: the total before the jump checked, not after', '(WIDM != null && dm > 0 && cumM + dm > WIDM[s])', '(WIDM != null && dm > 0 && cumM > WIDM[s])'),
+    ('Width rule: bestpair\'s chosen crossing not checked (selectall)', 'long dm = (long)je[2]; if (over(s, dm)) continue;', 'long dm = (long)je[2]; if (cumM + dm > CUMJUMP_M) continue;'),
+    ('Width rule: the bestpair plan ignores it (no selectall)', 'if (!PLIMIT && !SELECTALL && over(x, candM[x][d][q/3])) continue;', 'if (!PLIMIT && !SELECTALL && cumM + candM[x][d][q/3] > CUMJUMP_M) continue;'),
+    ('Width rule: beststress ignores it on scoring (no selectall)', 'if (!PLIMIT && !SELECTALL && over(s, candM[s][d][q/3])) continue;', 'if (!PLIMIT && !SELECTALL && cumM + candM[s][d][q/3] > CUMJUMP_M) continue;'),
+    ('Width rule: beststress ignores it on the jump', '(!PLIMIT && over(s, dm)) || !globalOK(j, e, len)', '(!PLIMIT && cumM + dm > CUMJUMP_M) || !globalOK(j, e, len)'),
+    ('Width rule: closest and all ignore it', '        if (!PLIMIT && over(s, dm)) continue;', '        if (!PLIMIT && cumM + dm > CUMJUMP_M) continue;'),
 ]
 
 # the cases each mutant faces (a subset of differential.CASES chosen to reach every rule)
@@ -267,14 +269,17 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'cff_01, thr 0', 'cff_01, thr 0.03', 'cff_01, closest, thr 0', 'cff_01, minper 1, thr 0', 'cff_01, closest, minper 1, thr 0',
                                          'lower NI cff_01 (dist 21, cumjump 21, kagan 90, thr 0)',
                                          'cff_01_C, thr 0', 'cff_01_C, thr 0.1', 'cff_01_C, thr 0.3, closest', 'cff_01_C, beststress, thr 0.05',
-                                         'kaikoura cff_01_C, selectall, lengths record (dist 100, cumjump 50, thr 0.1)',
-                                         'kaikoura cff_01, selectall, lengths record (dist 100, cumjump 50, thr 0)',
+                                         'kaikoura cff_01_C, selectall (dist 100, cumjump 50, thr 0.1)',
+                                         'kaikoura cff_01, selectall (dist 100, cumjump 50, thr 0)',
                                          'selectall, cumjump 5, thr 0.01', 'selectall, cumjump 1.5, thr 0.01',
                                          'selectall, cumjump 5, beststress, thr 0.01',
-                                         'kaikoura notebook 2026-12-10 (selectall, lengths record, dist 100, cumjump 50, shear-or-unclamping, thr 0)',
-                                         'kaikoura lengths prune (selectall, dist 50, cumjump 50, shear-or-unclamping, thr 0)',
-                                         'kaikoura lengths prune, closest (dist 50, cumjump 50, shear-or-unclamping, thr 0)',
-                                         'kaikoura lengths prune, beststress (dist 50, cumjump 50, shear-or-unclamping, thr 0)')]
+                                         'kaikoura notebook 2026-12-10 (selectall, dist 100, cumjump 50, shear-or-unclamping, thr 0)',
+                                         'widths, dist 30, thr 0.01', 'widths, dist 30, closest, thr 0.01',
+                                         'widths, dist 30, beststress, thr 0.01', 'widths, selectall, dist 30, thr 0.01',
+                                         'widths, selectall, dist 30, beststress, thr 0.01',
+                                         'widths, selectall, cumjump 12, dist 30, thr 0.01',
+                                         'lower NI widths, cff_01, selectall (dist 50, kagan 90, thr 0)',
+                                         'kaikoura notebook 2026-12-11 (cff_01, selectall, widths, dist 100, kagan 90, thr 0)')]
 
 
 def compile_mutant(src_text, jar, outdir):
@@ -287,7 +292,7 @@ def compile_mutant(src_text, jar, outdir):
     return r.returncode == 0, r.stderr
 
 
-def run(work, jar, log=print, stiff_dir=None, workers=4, threads=2):
+def run(work, jar, log=print, stiff_dir=None, workers=4, threads=2, mutants=None):
     """Each mutant against the cases until one fails (caught) or none does (survived). The reference's result for each case
     is computed once, before the mutants, and shared; mutants run `workers` at a time, each Build with `threads` threads;
     each mutant tries first the cases that have caught the most mutants so far (2026-12-09: ~3 h -> minutes)."""
@@ -324,9 +329,10 @@ def run(work, jar, log=print, stiff_dir=None, workers=4, threads=2):
         return (dict(mutant=name, status=status, caught_by=caught, cases_run=len(res)),
                 f'  {"OK  " if caught else "FAIL"}  {name}: {status}' + (f' (by {caught[0]}, case {len(res)} of {len(CASES)})' if caught else ''))
 
-    out = [None] * len(MUTANTS)
+    mutants = MUTANTS if mutants is None else mutants
+    out = [None] * len(mutants)
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = {ex.submit(one, m): k for k, m in enumerate(MUTANTS)}
+        futs = {ex.submit(one, m): k for k, m in enumerate(mutants)}
         for f in futs:
             r, line = f.result(); out[futs[f]] = r; log(line)
     log(f'  {time.time() - t0:.0f} s in all')
@@ -339,9 +345,11 @@ def main():
     ap.add_argument('--stiff', default=None, help='the stiffness cache folder (default: work)')
     ap.add_argument('--jar', default=D.JAR)
     ap.add_argument('--workers', type=int, default=4, help='mutants at a time')
+    ap.add_argument('--only', default=None, help='the mutants whose names contain this text')
     a = ap.parse_args()
-    print(f'mutation tests: {len(MUTANTS)} mutants x {len(CASES)} cases')
-    res = run(a.work, a.jar, log=lambda *x: print(*x, flush=True), stiff_dir=a.stiff, workers=a.workers)
+    ms = [m for m in MUTANTS if a.only is None or a.only in m[0]]
+    print(f'mutation tests: {len(ms)} mutants x {len(CASES)} cases')
+    res = run(a.work, a.jar, log=lambda *x: print(*x, flush=True), stiff_dir=a.stiff, workers=a.workers, mutants=ms)
     surv = [r for r in res if r['status'] != 'caught']
     print(f'{len(res) - len(surv)} of {len(res)} mutants caught' + (f'; {len(surv)} not' if surv else ''))
     sys.exit(1 if surv else 0)

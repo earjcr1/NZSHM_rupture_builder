@@ -317,17 +317,19 @@ def run_settings(run_dir):
     tj = k.get('TOTAL_JUMP_KM', k.get('CUM_JUMP_KM'))     # (CUM_JUMP_KM: its first name, 2026-12-07)
     jl = k.get('JUMP_LIMIT', 'distance')                 # (JUMP_LIMIT 'stress' since 2026-12-08: no total distance)
     stress = jl == 'stress'
+    rule = k.get('STRESS_TEST') or f.get('STRESS_TEST') or 'cff'   # a knob until 2026-12-11, then a fixed rule ('cff_01')
     return dict(dist=k.get('DIST_KM', tj), cumjump=None if stress else tj, jump_limit=jl,
                 pmin=k.get('P_MIN') if stress else None, sdrop=float(f.get('STRESS_DROP_MPA', 3.0)),
-                pscore=k.get('P_SCORE', 'coulomb'), landing=k.get('LANDING_RECEIVER', 'subsection'), areas=os.path.join(run_dir, 'section_areas.csv') if stress or k.get('STRESS_TEST') == 'cff_01_C' else None,
+                pscore=k.get('P_SCORE', 'coulomb'), landing=k.get('LANDING_RECEIVER', 'subsection'), areas=os.path.join(run_dir, 'section_areas.csv') if stress or rule == 'cff_01_C' else None,
                 taper=f.get('FRICTION_TAPER_FROM'), thr=k['DCFF_MIN_MPA'],
-                rule=k.get('STRESS_TEST', 'cff'), turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
+                rule=rule, turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],
-                # selectall and the length rule (2026-12-10: fixed rules of the notebook, recorded in settings.json)
-                selectall=bool(f.get('SELECTALL', False)), lenrule=f.get('LENGTH_RULE') or 'prune',
-                lengths=os.path.join(run_dir, 'section_lengths.csv') if f.get('LENGTH_RULE') else None, raw=s)
+                # selectall (2026-12-10) and the width rule (2026-12-11): fixed rules of the notebook, recorded in
+                # settings.json; the length rule (2026-12-08 to 2026-12-11, retired): recorded only to refuse its runs
+                selectall=bool(f.get('SELECTALL', False)), length_rule=f.get('LENGTH_RULE'),
+                widths=os.path.join(run_dir, 'section_widths.csv') if f.get('WIDTH_RULE') else None, raw=s)
 
 
 def build_counts(log_path):
@@ -337,9 +339,5 @@ def build_counts(log_path):
         if m:
             g = [int(x) for x in m.groups()]
             out = dict(starts=g[0], starts_total=g[1], emitted=g[2], unique=g[3], tests=g[4], passed=g[5], seconds=g[6])
-            for l2 in open(log_path):   # the length rule's count (2026-12-08), when the build used it
-                mw = re.search(r'length rule: (\d+) ruptures withheld', l2)
-                if mw:
-                    out['withheld'] = int(mw.group(1))
             return out
     return None

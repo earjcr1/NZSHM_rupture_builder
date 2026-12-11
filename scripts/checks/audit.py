@@ -66,7 +66,7 @@ def wmedian(p, wt):
 
 def score(stiff, j, prefix, nmu, wt, st=None):
     """(model 1, model 2) scores of the run's stress test: the pooled dCFF median, or (STRESS_TEST 'shear_or_unclamping')
-    the larger of the median shear and the median unclamping (each passes at >= thr_of(st))."""
+    the larger of the median shear and the median unclamping (each passes above DCFF_MIN_MPA: >= thr_of(st))."""
     if st is not None and st['rule'] == 'shear_or_unclamping':
         return tuple(max(shear_unclamp_medians(stiff, j, x)) for x in (prefix, prefix[:-1]))
     if st is not None and st['rule'] in ('cff_01', 'cff_01_C'):   # scored on both models together: the one score twice
@@ -93,8 +93,9 @@ def receivers(r, p, par, psize, st):
 
 
 def thr_of(st):
-    """The score a switch needs: DCFF_MIN_MPA, under either stress test."""
-    return st['thr']
+    """The score a switch needs, as compared with >=: one double above DCFF_MIN_MPA (2026-12-11: strictly above passes)."""
+    import math
+    return math.nextafter(st['thr'], math.inf)
 
 
 def switches(flat, starts, lens, par):
