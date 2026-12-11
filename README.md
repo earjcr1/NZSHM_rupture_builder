@@ -115,33 +115,37 @@ Requirements:
 
 ## Against published observations
 
-On the 21 km benchmark set (265,688 ruptures, `TOTAL_JUMP_KM` 21, `STRESS_TEST` cff (the pooled test, since retired), `DCFF_MIN_MPA` 0, `MAX_KAGAN_DEG` 90, no thinning), compared with the published numbers (2026-12-08); not yet redone for the 50 km thinned set. A rupture set lists what is possible, not how often it happens: these are not event frequencies until an inversion assigns rates.
+On the example run, `j50wn_c01_0_t135_k90_m2_e150_bestpair_1796976058` (2026-12-11): its thinned set, the 24,555 ruptures exported for the Gibbs sampler (18,198 multifault, 48,204 switches), and for contrast a random 200,000 of the build's 10,533,883 ruptures before thinning. A rupture set lists what is possible, not how often it happens: these are not event frequencies until an inversion assigns rates.
+
+Definitions. A switch is a step from one fault section to another. Its jump is the 3D distance between the two subsections' surfaces, 0 at a junction, as Build counts it; it is at a contact when within `MAPPING_TOL_KM` (150 m). Its turn is the horizontal angle between the departing and landing subsections' strike directions, each oriented the way the rupture travels. Mechanisms are from rake: strike-slip within 45° of 0° or 180°, reverse 45° to 135°, normal −135° to −45°.
 
 **Jumps.**
-- The set's median jump is 1.3 km, and 41% of switches are at contacts.
-- Of all switches, 29% are over 5 km and 11% over 10 km. Among strike-slip to strike-slip switches, 19% are over 6 km.
-- Biasi and Wesnousky (2016) found strike-slip ruptures crossing steps of at most ~5 km, with none crossing 6 km. Dip-slip ruptures crossed up to ~12 km.
-- The 21 km total matches Milner et al.'s (2022) cumulative jump filter (20.7 km). Single jumps may be longer than NZSHM22's 15 km.
+- Thinned set: 65% of switches are at contacts, and the median jump is 0. 28% of jumps are over 1 km, 14% over 2 km and 7% over 3 km. None is over 3.85 km, since no single jump can exceed the thinning's cut on the total, R_cut = 3.848 km. Among strike-slip to strike-slip switches, 4% are over 3 km and none over 5 km.
+- Before thinning: 41% at contacts, 36% over 5 km and 18% over 10 km; among strike-slip to strike-slip switches, 27% over 6 km. The median rupture's largest jump is 18 km.
+- Biasi and Wesnousky (2016) found strike-slip ruptures crossing steps of at most ~5 km, with none crossing 6 km. Dip-slip ruptures crossed up to ~12 km. The thinned set is within both.
+- The cut on the total, 3.8 km, is far below Milner et al.'s (2022) cumulative jump filter (20.7 km) and NZSHM22's 15 km single-jump limit.
 
 **Turns at switches.**
-- The set's median turn at a switch is 13°. Of all switches, 19.5% turn more than 28°, 4.2% more than 47°, and 0.3% more than 90°.
+- Thinned set: median 14°; 19% of switches turn more than 28°, 5.1% more than 47°, and 1.0% more than 90° (largest 134°). Before thinning: median 13°; 19%, 4.5% and 0.3%. The thinning, which keys on jump distance, leaves the turns much as they were.
 - Biasi and Wesnousky (2017): 95% of strike-slip ruptures' largest interior bends are below 28°, and dip-slip bends reach ~50°.
 - Rodriguez Padilla et al. (2024): the largest breached bends are 47° (single) and 42° (double).
-- So the 135° limit is a backstop. Between 28° and 90° the stress test decides, as Milner et al. (2022) argue it should when the faults' rakes differ. Kaikōura 2016 (77° between Hundalee and Jordan in this fault model) shows that such connections occur.
+- So the 135° limit is a backstop. Between 28° and 90° the stress test decides, as Milner et al. (2022) argue it should when the faults' rakes differ. Kaikōura 2016 had such connections (77° between Hundalee and Jordan in this fault model).
+- Kaikōura shows what the thinning gives up. In this fault model the closest Hundalee and Jordan subsections are 15.3 km apart. The build's set has 4,406 ruptures joining the two (the shortest total jump 15.34 km: Hundalee > Jordan, M7.4-7.5; with The Humps, 19.3 km), and the stress test passes the connection. The thinned set has none: a total jump of 15.3 km weighs e^(−15.3/3) = 0.006 and lies far past R_cut.
 
-**Curvature** (the sum of absolute bends divided by length).
-- Strike-slip multifault ruptures: median 0.68°/km, 95th percentile 1.58°/km, against Biasi and Wesnousky's (2017) 0.5 and 1.5°/km.
-- Ruptures with dip-slip faults: 1.1 and 2.2°/km, against their 1.6 and 5.6°/km.
+**Curvature** (Biasi and Wesnousky, 2017: the sum of absolute bends, here between consecutive subsections within faults and at switches, divided by the rupture's length).
+- Strike-slip multifault ruptures (thinned set): median 0.62°/km, 95th percentile 1.97°/km, against Biasi and Wesnousky's 0.5 and 1.5°/km.
+- Multifault ruptures with dip-slip faults: 0.95 and 2.2°/km, against their 1.6 and 5.6°/km.
+- Biasi and Wesnousky measured bends between the longest straight sections that fit a rupture; bends between 5-7 km subsections add small misalignments, so these values lean high.
 
 **Mechanisms and rake.**
-- 87% of switches connect like mechanisms. Biasi and Wesnousky (2017) found only 2 of 42 strike-slip ruptures continuing onto reverse faults; in this set, 30% of multifault ruptures with strike-slip faults also contain reverse ones (as Kaikōura and Darfield did).
-- Only 0.01% of ruptures exceed NZSHM22's cumulative rake change limit of 360°: the Kagan limit does that job.
+- 85% of switches connect like mechanisms (88% before thinning). Biasi and Wesnousky (2017) found only 2 of 42 strike-slip ruptures continuing onto reverse faults; in the thinned set, 31% of multifault ruptures with strike-slip faults also contain reverse ones (49% before thinning), as Kaikōura and Darfield did.
+- No thinned rupture exceeds NZSHM22's cumulative rake change limit of 360° (median 45° among multifault ruptures); before thinning, 2.6% do. The Kagan limit and the thinning do that job.
 
 **What a rate model should add.**
 - Simulated catalogues show little link between Coulomb compatibility and the rate at which ruptures pass through a jump, once jump distance is accounted for (Milner and Field, 2024).
 - NSHM23 therefore limits rates through jumps in the inversion, with F = e^(−d/3 km) (Shaw and Dieterich, 2007), rather than removing more ruptures from the set.
 - The thinning keeps as many ruptures as their summed e^(−R/3 km) weight, the shortest total jumps first (see Thinning).
-- Biasi and Wesnousky's (2021) passing probabilities (step × bend) for this set's switches have a median of 0.36, and 28% are below 0.05. A rate model using this set should consider a comparable penalty on jumps.
+- Biasi and Wesnousky's (2021) passing probabilities (their Table 2, step penalty × bend penalty, interpolated) for the thinned set's switches have a median of 0.58, and 5% are below 0.05 (before thinning: 0.26 and 37%). The remaining penalties come mostly from bends, since no jump is over 3.85 km. A rate model using this set should consider a comparable penalty at switches.
 
 ## References
 
