@@ -1,4 +1,4 @@
-# STP (stress, turns and probabilities) multifault rupture set generator
+# Earthquake rupture set generator for Aotearoa New Zealand
 
 This workflow builds a rupture set (every multifault rupture an earthquake rate model may use) from an OpenSHA fault model's subsections, in one pass. A rupture may continue from one fault to another where the stress change from the rupture so far favours slip on the next fault, and where its path does not turn too sharply. The set is then thinned by jump weight: each rupture weighs exp(−R / 3 km), R its total jump distance, and the ruptures of shortest total jump are kept, as many as the set's summed weight. The output is an NZSHM22-style rupture-set folder, which the Gibbs sampler of rupture rates (`NZSHM_IFM_Gibbs`) reads as its `DATA_DIR`.
 
@@ -8,7 +8,7 @@ A fault-system inversion, as in UCERF3 (Field et al., 2014; Page et al., 2014) a
 - **UCERF3** built its set with binary plausibility filters: jumps of at most 5 km, azimuth changes of at most 60° at a jump and 560° in total, a cumulative rake change of at most 180°, and a Coulomb filter at each jump. Faults connected only at their closest pair of subsections, fixed in advance.
 - **Milner et al. (2022)**, whose rules NZSHM22 adopted, replaced the azimuth rules with Coulomb measures (a favourability ratio, a relative Coulomb probability against alternative branches, and the fraction of positive interactions), allowed jumps of up to 15 km, and capped the cumulative jump distance (about 21 km). Connections between faults are chosen before ruptures are built, one per pair of faults.
 
-STP is a variant of the Milner et al. (2022) OpenSHA approach, differing in three main ways:
+The workflow here is a variant of the Milner et al. (2022) OpenSHA approach, differing in three main ways:
 - **No connection points fixed in advance.** At each switch, the crossing to each neighbouring fault is the one the stress favours most, given the rupture built so far. The same two faults may connect at different points in different ruptures.
 - **One stress test, on the whole rupture so far.** The landing subsection must be loaded by the entire rupture up to the switch, not only by its nearest subsection. A second, shorter model, without the last subsection, removes jumps that only work right at the tip. The test pools every patch of the landing subsection and every friction value from 0 to 1, so no single friction coefficient has to be chosen.
 - **Turns as geometry, mechanism as the Kagan angle.** Each switch is bounded by turn limits on the rupture's path and by the Kagan angle (the rotation between double couples) against every subsection so far. Azimuth sums are not used: they grow with mapping detail.
