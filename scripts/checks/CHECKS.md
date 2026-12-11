@@ -35,11 +35,11 @@ re-derived from the caches in `common.py` and `reference_build.py`.
 5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
    `indices.csv` the same ruptures as `ruptures.bin`, in order of travel; the build's own fault sections; average slips
    as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9).
-6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`): every rupture of `ruptures_all.bin` kept or
-   pruned, once; `ruptures.bin` the kept rows; every stand-in kept, in the same or a lower cell of total jump; on 20,000
-   pruned ruptures, the area-weighted J to the stand-in recomputed from `section_areas.py` (above 0.794, magnitudes
-   within 0.1); on 200 kept ruptures, no other kept rupture a neighbour (brute force over the kept set); thinning.py's
-   total jumps against the reference's at part 3's sampled ruptures.
+6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`, 2026-12-11): the rule recomputed from
+   `scalars_all.npz` in plain numpy (ΣP = Σ exp(−R / r0) by `math.fsum`, N = round(ΣP), R_cut the N-th smallest R, the
+   kept set every rupture with R ≤ R_cut); `ruptures.bin` the kept rows of `ruptures_all.bin`; thinning.py's total jumps
+   against the reference's at part 3's sampled ruptures; M against log10(area) + 4.2 on 20,000 ruptures. A run thinned
+   by the Jaccard thinning (retired 2026-12-11) is flagged.
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
 Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 126

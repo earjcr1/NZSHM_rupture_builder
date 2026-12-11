@@ -21,12 +21,12 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
 5. The exported rupture set, rupture_set/ (2026-12-08; what the Gibbs sampler reads): the files an NZSHM22 rupture set
    has; indices.csv the same ruptures as ruptures.bin, in order of travel; the build's fault sections; average slips as
    the Gibbs workflow checks them.
-6. The thinning (2026-12-10; runs with ruptures_all.bin and thinning.npz, scripts/thinning.py): parts 1-3 then check the
-   build's own set, ruptures_all.bin, and part 2 the thinned ruptures.bin too; here: every rupture kept or pruned, once;
-   ruptures.bin the kept rows of ruptures_all.bin; every stand-in kept, in the same or a lower cell of total jump; on a
-   sample of pruned ruptures, the area-weighted J to the stand-in recomputed (above 10^-0.1, magnitudes within 0.1); on
-   a sample of kept ruptures, no other kept rupture a neighbour (brute force over the kept set); the total jumps
-   thinning.py computed against the reference's at the sampled ruptures of part 3.
+6. The thinning (2026-12-11; runs with ruptures_all.bin and thinning.npz, scripts/thinning.py): parts 1-3 then check the
+   build's own set, ruptures_all.bin, and part 2 the thinned ruptures.bin too; here: the rule recomputed from
+   scalars_all.npz (sum of P = exp(-R / r0), N, R_cut the N-th smallest R, the kept set every rupture with R <= R_cut);
+   ruptures.bin the kept rows of ruptures_all.bin; the total jumps thinning.py computed against the reference's at the
+   sampled ruptures of part 3; M against log10(area) + 4.2 on 20,000 ruptures. A run thinned by the Jaccard thinning
+   (2026-12-10 to 2026-12-11, retired) is flagged: check it with the code of its own commit.
 Selectall (2026-12-10) and the width rule (2026-12-11): the reference builds with them as settings.json records them. A run with the length rule (2026-12-08
 to 2026-12-11, retired) is refused: check it with the code of its own commit.
 """
@@ -333,42 +333,51 @@ def check_export(run, st, flat, lens, say, flags):
                        if not miss and not bad else 'see the flags'))
 
 
-J_EDGE = 10 ** -0.1      # thinning.py's neighbour edge: area-weighted J above it (magnitudes within 0.1)
-
-
-def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_pruned=20000, n_kept=200):
-    """6. The thinning: bookkeeping; J to the stand-in recomputed on a sample of pruned ruptures; no two kept ruptures
-    neighbours, by brute force on a sample of kept ones; thinning.py's total jumps against the reference's."""
+def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=20000):
+    """6. The thinning: P = exp(-R / r0), N = round(sum of P), every rupture with R at most the N-th smallest R kept;
+    recomputed here from scalars_all.npz, plain numpy; ruptures.bin the kept rows; thinning.py's total jumps against the
+    reference's; M against log10(area) + 4.2 on a sample."""
     say('6. THE THINNING (thinning.npz, scripts/thinning.py)')
     t = np.load(os.path.join(run, 'thinning.npz'))
     sc = np.load(os.path.join(run, 'scalars_all.npz'))
-    kept, pr, si = (t[k].astype(np.int64) for k in ('kept', 'pruned', 'stand_in'))
-    J = t['J'].astype(float)
-    cell = int(t['cell_m'])
+    kept = t['kept'].astype(np.int64)
     n = len(off)
     bad = []
-    if len(kept) + len(pr) != n or not np.array_equal(np.sort(np.concatenate([kept, pr])), np.arange(n)):
-        bad.append('kept and pruned are not every rupture of ruptures_all.bin, once each')
-    if np.any(np.diff(kept) <= 0):
-        bad.append('kept is not in ascending order')
+    if 'R_cut_m' not in t.files:
+        flags.append('thinning: thinning.npz is from the Jaccard thinning (retired 2026-12-11): check it with the code of its own commit')
+        return
+    if np.any(np.diff(kept) <= 0) or (len(kept) and (kept[0] < 0 or kept[-1] >= n)):
+        bad.append('kept is not ascending rows of ruptures_all.bin, each once')
     if len(toff) != len(kept):
         bad.append(f'ruptures.bin has {len(toff):,} ruptures, thinning.npz keeps {len(kept):,}')
     else:
         nd = rows_equal(buf, off, tbuf, toff, kept)
         if nd:
             bad.append(f'{nd:,} rows of ruptures.bin are not the kept rows of ruptures_all.bin')
-    alive = np.zeros(n, bool)
-    alive[kept] = True
-    if not alive[si].all():
-        bad.append(f'{int((~alive[si]).sum()):,} stand-ins not kept')
     R = sc['R_m'].astype(np.int64)
-    Msc = sc['M']   # read once (2026-12-10: sc['M'] in the loop below re-read the array from the .npz each time: ~15 min)
+    Msc = sc['M']
     if len(R) != n:
         bad.append(f'scalars_all.npz has {len(R):,} rows for {n:,} ruptures')
-    elif np.any(R[si] // cell > R[pr] // cell):
-        bad.append(f'{int((R[si] // cell > R[pr] // cell).sum()):,} stand-ins in a higher cell of total jump than the rupture they stand in for')
-    if cell != int(round(math.sqrt(2) * st['tol'] * 1000)):
-        bad.append(f'cells of {cell} m, not sqrt(2) x MAPPING_TOL_KM')
+    else:
+        # the rule, recomputed: the sum of P (math.fsum over each R's count), N, the N-th smallest R, the kept set
+        r0 = float(t['r0_km'])
+        vals, cnt = np.unique(R, return_counts=True)
+        P_sum = math.fsum((cnt * np.exp(-vals / (r0 * 1000.0))).tolist())
+        N = int(round(P_sum))
+        R_cut = int(vals[np.searchsorted(np.cumsum(cnt), N)]) if N else -1
+        want = np.flatnonzero(R <= R_cut)
+        say(f'  P = exp(-R / {r0:g} km): sum {P_sum:,.3f}, N = {N:,}, R_cut {R_cut / 1000:.3f} km, '
+            f'{int((R == R_cut).sum()):,} at R_cut; kept {len(kept):,} of {n:,}')
+        if r0 != 3.0:
+            say(f'  (r0 {r0:g} km, not the default 3 km)')
+        if abs(P_sum - float(t['P_sum'])) > 1e-6 * max(1.0, P_sum) or N != int(t['N']) or R_cut != int(t['R_cut_m']):
+            bad.append(f'sum of P, N, R_cut recomputed {P_sum:.6f}, {N}, {R_cut}; thinning.npz {float(t["P_sum"]):.6f}, '
+                       f'{int(t["N"])}, {int(t["R_cut_m"])}')
+        if not np.array_equal(want, kept):
+            bad.append(f'the kept set is not every rupture with R <= R_cut: {len(np.setdiff1d(want, kept)):,} missing, '
+                       f'{len(np.setdiff1d(kept, want)):,} extra')
+        if N and not (int((R < R_cut).sum()) < N <= len(want)):
+            bad.append(f'R_cut is not the N-th smallest R')
     # thinning.py's total jumps against the reference's (part 3's sample)
     if len(R) == n and cums:
         q = np.array(sorted(cums))
@@ -376,55 +385,18 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_prun
         say(f'  total jumps: thinning.py against the reference at {len(q):,} sampled ruptures: {mis} differ')
         if mis:
             bad.append(f'{mis} of {len(q):,} sampled ruptures: thinning.py\'s total jump is not the reference\'s')
-    # the stand-ins' J, recomputed from the subsection areas (section_areas.py)
+    # M against the subsection areas (section_areas.py) on a sample
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
     from section_areas import section_areas
     area = np.array(section_areas(st['fault_sections']))
     rng = np.random.default_rng(seed)
-    jerr = dmax = merr = 0.0
-    low = 0
-    smp = rng.choice(len(pr), min(n_pruned, len(pr)), replace=False) if len(pr) else []
-    for i in smp:
-        x, y = set(rupture(buf, off, pr[i])), set(rupture(buf, off, si[i]))
-        ax, ay, sh = (float(area[sorted(v)].sum()) for v in (x, y, x & y))
-        Jx = sh / (ax + ay - sh)
-        jerr = max(jerr, abs(Jx - J[i]))
-        low += not Jx > J_EDGE * (1 - 1e-9)
-        dmax = max(dmax, abs(math.log10(ax) - math.log10(ay)))
-        merr = max(merr, abs(math.log10(ax) + 4.2 - Msc[pr[i]]))
-    say(f'  {len(smp):,} pruned ruptures: J to the stand-in recomputed, largest difference {jerr:.1e}; {low} at or below '
-        f'{J_EDGE:.4f}; largest magnitude difference {dmax:.3f}; M against log10(area) + 4.2: {merr:.1e}')
-    if jerr > 1e-6 or low or dmax >= 0.1 + 1e-9 or merr > 1e-9:
-        bad.append(f'stand-ins: J recomputed differs by {jerr:.1e}, {low} at or below the edge, magnitudes {dmax:.3f} apart, M off by {merr:.1e}')
-    # no two kept ruptures neighbours: brute force over the kept set for a sample of kept ruptures
-    lens = tbuf[toff].astype(np.int64)
-    keep = np.ones(len(tbuf), bool)
-    keep[toff] = False
-    flat = tbuf[keep].astype(np.int64)
-    rid = np.repeat(np.arange(len(toff)), lens)
-    o = np.argsort(flat, kind='stable')
-    ptr = np.searchsorted(flat[o], np.arange(len(area) + 1))
-    Ak = np.bincount(rid, weights=area[flat], minlength=len(toff))
-    st0 = np.concatenate([[0], np.cumsum(lens)[:-1]])
-    jmax = 0.0
-    nbad = 0
-    ks = rng.choice(len(toff), min(n_kept, len(toff)), replace=False)
-    for k in ks:
-        subs = flat[st0[k]:st0[k] + lens[k]]
-        ent = np.concatenate([o[ptr[x]:ptr[x + 1]] for x in subs])
-        cand, inv = np.unique(rid[ent], return_inverse=True)
-        I = np.bincount(inv, weights=area[flat[ent]])
-        Jk = I / (Ak[k] + Ak[cand] - I)
-        Jk[cand == k] = 0
-        jmax = max(jmax, float(Jk.max()) if len(Jk) else 0.0)
-        nbad += int(np.sum(Jk > J_EDGE * (1 + 1e-9)))
-    say(f'  {len(ks):,} kept ruptures against every kept rupture: the most similar other kept rupture J {jmax:.4f} '
-        f'(edge {J_EDGE:.4f}); {nbad} neighbours')
-    if nbad:
-        bad.append(f'{nbad} pairs of kept ruptures are neighbours (J above {J_EDGE:.4f})')
-    fam = np.bincount(si, minlength=n)[kept] + 1
-    say(f'  kept {len(kept):,} of {n:,}; cells of {cell} m; stand-in J median {np.median(J) if len(J) else 1:.3f}; '
-        f'family size median {np.median(fam):.0f}, max {fam.max():,}')
+    merr = 0.0
+    smp = rng.choice(n, min(n_mag, n), replace=False) if len(Msc) == n else []
+    for x in smp:
+        merr = max(merr, abs(math.log10(float(area[sorted(set(rupture(buf, off, x)))].sum())) + 4.2 - Msc[x]))
+    say(f'  {len(smp):,} ruptures: M against log10(area) + 4.2, largest difference {merr:.1e}')
+    if merr > 1e-9:
+        bad.append(f'M off by {merr:.1e}')
     flags += [f'thinning: {b}' for b in bad]
     if not bad:
         say('  the thinning: consistent')
