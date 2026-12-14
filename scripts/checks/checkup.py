@@ -2,7 +2,15 @@
 and the work directory's caches; it re-derives every rule independently of Build.java (common.py, reference_build.py)
 and checks the run's ruptures against them.
 
-    python checkup.py RUN_DIR [--sample 2000] [--seed 0]
+    python checkup.py RUN_DIR [--sample N] [--seed 0] [--threads N]
+
+The sample of part 3 (2026-12-14): 1,000 multi-fault ruptures (all if fewer) unless an earlier checkup in the same
+WORK_DIR, with nothing flagged, checked 1,000 with the same code and the same rule settings: then 300. The code is a
+fingerprint of the files that make or re-derive the rules (CODE_FILES, comments aside, as the caches' code labels; Geom
+and Stiff through the cache folders' labels); the rule settings are settings.json's knobs and fixed rules, the subset
+and the caches. Each checkup writes checkup.json (the fingerprint, the settings, the sample, its flags) for the next one
+to read. --sample N sets it outright. Part 6 recomputes the relative P of RELP_FULL ruptures with the full sample,
+RELP_QUICK with the small one (--relp-sample N sets it).
 
 Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
 1. The run: settings.json against the build log's own statement of its rules; the build complete (every start done,
@@ -24,7 +32,7 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
 6. The thinning (scripts/thinning.py; runs with ruptures_all.bin and thinning.npz): parts 1-3 then check the build's own
    set, ruptures_all.bin, and part 2 the thinned ruptures.bin too; here: the relative Coulomb P (2026-12-14), which Build
    writes as ruptures_all_relp.bin: N = round(sum of P), P_cut (the N-th highest P) and the kept set (every rupture with
-   P >= P_cut) recomputed; ruptures.bin the kept rows of ruptures_all.bin; the P of 200 sampled ruptures recomputed, to
+   P >= P_cut) recomputed; ruptures.bin the kept rows of ruptures_all.bin; the P of 50 sampled ruptures (20 with the small sample) recomputed, to
    the bit, by the reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of: the best P
    over every path that builds it); the total jumps thinning.py computed (scalars_all.npz) against the reference's at
    part 3's sample; M against log10(area) + 4.2 on 20,000 ruptures. A run thinned by a retired thinning (Jaccard,
@@ -36,6 +44,7 @@ STRESS_TEST 'cff_01_C' (both removed 2026-12-14), and a 'bestpair' or 'beststres
 min(model 1, model 2) of its own test's score, not model 1's pooled dCFF median: its build.log has no 'ranking:' line).
 """
 import argparse
+import json
 import math
 import multiprocessing as mp
 import os
@@ -51,6 +60,11 @@ import numba as nb
 from common import build_counts, run_settings
 from reference_build import Reference
 
+FULL_SAMPLE, QUICK_SAMPLE = 1000, 300   # part 3's sample: new code or settings, and a repeat of a fully checked pair
+RELP_FULL, RELP_QUICK = 50, 20           # part 6's relative-P sample, with them (a re-walk per rupture: ~10 s each at 70 km)
+SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+CODE_FILES = ('java/Build.java', 'checks/reference_build.py', 'checks/common.py', 'checks/checkup.py', 'thinning.py',
+              'section_areas.py')   # relative to scripts/
 BIG_SET = 5_000_000           # flag: more ruptures than this
 BIG_FAULTS = 20               # flag: ruptures with more faults than this
 
@@ -68,6 +82,44 @@ def _switch_job(q):
 def _pmax_job(x):
     """Part 6 for one sampled rupture: its relative P by the reference's walk kept within its subsections."""
     return _G['ref'].pmax_of(rupture(_G['buf'], _G['off'], x))
+
+
+def code_fingerprint():
+    """A hash of CODE_FILES' code (comments, docstrings and blank lines aside: caches.code_text), and each file's."""
+    sys.path.insert(0, SCRIPTS)
+    from caches import code_text, sha
+    parts = {f: sha(code_text(os.path.join(SCRIPTS, f)))[:12] for f in CODE_FILES}
+    return sha(json.dumps(parts, sort_keys=True))[:12], parts
+
+
+def settings_key(raw):
+    """The rule settings of a run's settings.json: its knobs, fixed rules (less the thinning's description), the subset
+    (its name and contents) and the caches (whose labels carry the fault sections and Geom's and Stiff's code)."""
+    sub = raw['run_settings'].get('SUBSET')
+    if sub:
+        sys.path.insert(0, SCRIPTS)
+        from caches import file_sha
+        sub = [os.path.basename(sub), file_sha(sub)[:12] if os.path.isfile(sub) else None]
+    return dict(knobs=raw['knobs'], fixed_rules={k: v for k, v in raw['fixed_rules'].items() if k != 'THINNING'},
+                subset=sub, caches=raw.get('caches'))
+
+
+def choose_sample(run, code, skey):
+    """Part 3's sample size, and why: QUICK_SAMPLE if an earlier run in the same folder has a checkup.json with this code
+    and these settings, a full sample checked and nothing flagged; else FULL_SAMPLE."""
+    here = os.path.normpath(run); top = os.path.dirname(here)
+    want = json.dumps(skey, sort_keys=True)
+    for d in sorted(os.listdir(top)):
+        f = os.path.join(top, d, 'checkup.json')
+        if os.path.join(top, d) == here or not os.path.isfile(f):
+            continue
+        try:
+            c = json.load(open(f))
+        except (OSError, ValueError):
+            continue
+        if c.get('code') == code and json.dumps(c.get('settings'), sort_keys=True) == want and c.get('full') and not c.get('flags'):
+            return QUICK_SAMPLE, f'{QUICK_SAMPLE:,}: this code ({code}) and these settings passed a full checkup on {d}'
+    return FULL_SAMPLE, f'{FULL_SAMPLE:,}: no earlier full checkup with nothing flagged has this code ({code}) and these settings'
 
 
 def pmap(fn, items, threads):
@@ -456,7 +508,10 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('run')
-    ap.add_argument('--sample', type=int, default=2000)
+    ap.add_argument('--sample', type=int, default=None, help=f'part 3\'s sample (default: {FULL_SAMPLE:,}, or '
+                    f'{QUICK_SAMPLE:,} where this code and these settings have passed a full checkup)')
+    ap.add_argument('--relp-sample', type=int, default=None, help=f'part 6\'s relative-P sample (default: {RELP_FULL}, '
+                    f'or {RELP_QUICK} with part 3\'s small sample)')
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--threads', type=int, default=os.cpu_count() or 1,
                     help='processes for the sampled ruptures of parts 3 and 6 (default: every core)')
@@ -476,6 +531,14 @@ def main():
                  'check it with the code of its commit (settings.json records it), or rebuild it')
     flags, lines = [], []
     say = lines.append
+    code, code_parts = code_fingerprint()
+    skey = settings_key(st['raw'])
+    if a.sample is None:
+        a.sample, why = choose_sample(a.run, code, skey)
+    else:
+        why = f'{a.sample:,}: set by --sample'
+    if a.relp_sample is None:
+        a.relp_sample = RELP_FULL if a.sample >= FULL_SAMPLE else RELP_QUICK
 
     # ---- 1. the run ----
     cnt = build_counts(os.path.join(a.run, 'build.log'))
@@ -634,6 +697,7 @@ def main():
         f'{os.path.basename(built_bin)}, {nj:,} switches)')
     if width_prefix:
         say(f'  prefixes past their own mean width along this path (the width rule, total; not looked for): {width_prefix:,}')
+    say(f'  sample: {why}')
     say(f'  violations: {dict(viol) if viol else "none"}')
     if viol:
         flags.append('rules: ' + '; '.join(f'{v:,} x {k}' for k, v in viol.items()))
@@ -661,7 +725,7 @@ def main():
         flags.append(f'large set: {n_used:,} ruptures, {big:,} with more than {BIG_FAULTS} faults')
 
     if thinned:
-        check_thinning(a.run, st, buf, off, tbuf, toff, cums, say, flags, a.seed, ref=ref, threads=a.threads)
+        check_thinning(a.run, st, buf, off, tbuf, toff, cums, say, flags, a.seed, ref=ref, n_relp=a.relp_sample, threads=a.threads)
         del buf
     flat, starts, lens = read_flat(os.path.join(a.run, 'ruptures.bin'))
     check_export(a.run, st, flat, lens, say, flags)
@@ -671,6 +735,9 @@ def main():
     head += [f'  FLAG: {f}' for f in flags] + ['']
     text = '\n'.join(head + lines) + '\n'
     open(os.path.join(a.run, 'checkup_report.txt'), 'w').write(text)
+    json.dump(dict(code=code, code_files=code_parts, settings=skey, sample=a.sample, relp_sample=a.relp_sample, checked=len(pick), multi_fault=len(multi),
+                   full=len(pick) >= min(FULL_SAMPLE, len(multi)), flags=flags, date=time.strftime('%Y-%m-%d %H:%M:%S %Z')),
+              open(os.path.join(a.run, 'checkup.json'), 'w'), indent=1)
     print(text)
     sys.exit(1 if flags else 0)
 

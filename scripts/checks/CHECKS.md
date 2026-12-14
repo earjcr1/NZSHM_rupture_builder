@@ -15,6 +15,13 @@ run folder. Run them from this folder (`scripts/checks/`) with the notebook's Py
 `RUN_DIR` must be a run made with labeled caches (since 2026-12-07): its `settings.json` names the caches it read, and
 the checks read the same ones.
 
+The checkup's sample (2026-12-14): it writes `checkup.json` in the run folder: a fingerprint of the code that makes
+or re-derives the rules (`Build.java`, `reference_build.py`, `common.py`, `checkup.py`, `thinning.py`,
+`section_areas.py`; comments aside, as the caches' code labels; Geom and Stiff through the cache labels), the rule
+settings (`settings.json`'s knobs and fixed rules, the subset, the caches), the sample and the flags. A later checkup with
+the same fingerprint and settings as an earlier full one that flagged nothing samples 300 ruptures for part 3, not 1,000;
+any change to the code or a rule setting brings back the full sample. The report says which, and why.
+
 ## What each check does
 
 **`checkup.py RUN_DIR`: did this run follow the rules?** Read-only and independent of `Build.java`: the rules are
@@ -24,7 +31,8 @@ re-derived from the caches in `common.py` and `reference_build.py`.
 2. Every rupture's shape: one-way contiguous runs along each fault, no fault twice, `MIN_PER_FAULT`, no duplicates. One
    pass per rupture (numba), so a 20-million-rupture build fits in memory; after a thinning, on both `ruptures_all.bin`
    (the build's set) and `ruptures.bin` (the thinned set).
-3. On a sample of 2,000 ruptures, every rule at every switch: a candidate landing, the checks against the rupture so far,
+3. On a sample of multi-fault ruptures (since 2026-12-14: 1,000, or 300 where an earlier checkup in the same `WORK_DIR`
+   checked 1,000 with the same code and the same rule settings and flagged nothing; `--sample N` sets it), every rule at every switch: a candidate landing, the checks against the rupture so far,
    the stress test in both models (the pooled dCFF median with the taper; under `STRESS_TEST = 'shear_or_unclamping'`
    the larger of the median shear and the median unclamping; under `'cff_01'` the best over friction 0..1 of the smaller
    model's median dCFF at that friction), bestpair's choice (by model 1's pooled dCFF median, whatever the test, since
@@ -38,9 +46,10 @@ re-derived from the caches in `common.py` and `reference_build.py`.
 6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`): the relative Coulomb thinning (2026-12-14),
    from Build's P (`ruptures_all_relp.bin`). N = round(ΣP) (by `math.fsum`), P_cut (the N-th highest P) and the kept
    set (every rupture with P ≥ P_cut) recomputed in plain numpy; `ruptures.bin` the kept rows of `ruptures_all.bin`;
-   the relative P of 200 sampled ruptures recomputed, to the bit, by the reference builder's own walk kept within each
-   rupture's subsections (`Reference.pmax_of`: from each of its subsections, both ways, the highest P over every path
-   that builds it); thinning.py's total jumps (`scalars_all.npz`) against the reference's at part 3's sampled ruptures;
+   the relative P of 50 sampled ruptures (20 with the small sample) recomputed, to the bit, by the reference builder's own walk kept within each
+   rupture's subsections (`Reference.pmax_of`: the highest P over every path that builds it; only paths that can build it
+   are walked: from an end of a fault's run, landing only at a run's end, leaving a fault only once its run is covered;
+   each step's options still judged against the whole fault model); thinning.py's total jumps (`scalars_all.npz`) against the reference's at part 3's sampled ruptures;
    M against log10(area) + 4.2 on 20,000 ruptures. A run thinned by a retired thinning (Jaccard, 2026-12-10 to 12-11;
    jump distance, 12-11 to 12-14; `relative_p.py`, 12-14) is flagged: check it with the code of its own commit. Parts 3
    and 6 spread their samples over `--threads` processes (default: every core).

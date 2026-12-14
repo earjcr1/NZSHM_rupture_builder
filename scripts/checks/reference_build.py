@@ -146,8 +146,21 @@ class Reference:
         self.best = {}   # set of subsections -> (its smallest total jump, metres, and the paths that have it); Build stores one of those
         self.pmax = {}   # set of subsections -> its relative Coulomb P ('bestpair'): the highest over the paths that build it
         self.only = None   # pmax_of: the walk kept within these subsections
+        self.only_run = None   # pmax_of: per fault, its subsections in them
 
     # ---- the rules at a switch ----
+    def elem_ok(self, p, dp, j, e, cur):
+        """whole_ok's checks of a landing on j (direction e) against one subsection p of the path (its direction dp), the
+        path's last fault cur: no indirect paths, direction and Kagan."""
+        par = self.W.parent
+        if self.noindirect and par[p] != cur and (par[p], par[j]) in self.touch:
+            return False
+        if not self.glob:
+            return True
+        if (1.0 if dp == 0 else -1.0) * (1.0 if e == 0 else -1.0) * float(self.U[p] @ self.U[j]) <= math.cos(math.radians(self.turn)):
+            return False
+        return self.KP is None or not self.KP[(par[p], par[j])] > self.kagan
+
     def whole_ok(self, path, dirs, j, e):
         """No indirect paths; direction and Kagan against every subsection so far."""
         par = self.W.parent
@@ -244,7 +257,7 @@ class Reference:
         m2 = self.score(r, path[:-1]) if len(path) > 1 else None
         return m1, m2
 
-    def score_dirs(self, x, d, j, path, dirs, hist=(), cum=0):
+    def score_dirs(self, x, d, j, path, dirs, hist=(), cum=0, wok=None):
         """'bestpair' and 'beststress': {e: score} for a landing on j from x (direction d) in each direction with an entry,
         scored where its receivers have stiffness and it passes the whole-rupture checks; a direction failing those shares
         the other's score when their receivers are the same (always so under 'subsection'). The score, where the stress test
@@ -253,7 +266,7 @@ class Reference:
         min(model 1, model 2) of the test's own score); None where it fails. Then the landing's score: the highest of the
         directions that pass, or None; and the directions that pass the whole-rupture checks (the detour rule's crossings)."""
         has = {e for jj, e in self.cand[(x, d)] if jj == j}
-        ok = {e for e in has if self.run_ok(j, e) and self.whole_ok(path, dirs, j, e)
+        ok = {e for e in has if self.run_ok(j, e) and (wok(j, e) if wok else self.whole_ok(path, dirs, j, e))
               and self.detour_ok(hist, cum, j, self.entry_m(x, d, j, e))}
         ve = {}
         for e in (0, 1):
@@ -315,18 +328,32 @@ class Reference:
     def pmax_of(self, subs):
         """The relative Coulomb P of the rupture made of the subsections subs ('bestpair'): the walk from each of them, in
         each direction, kept within subs (its plans and options still made against the whole fault model), and the highest
-        P over the paths that build exactly subs; None if none does."""
+        P over the paths that build exactly subs; None if none does.
+        Only paths that can build subs are walked (2026-12-14; exact: the steps' options and plans are still made against
+        the whole fault model): a path covers each fault's run in subs from one end to the other before it leaves, so it
+        starts at an end of a run, heading into it, lands on a fault only at an end of its run, heading into it
+        (entry_ok), and jumps off a fault only once it has covered the run."""
         key = tuple(sorted(int(x) for x in subs))
         saved = (self.seen, self.out, self.best, self.pmax, dict(self.counts))
         self.seen, self.out, self.best, self.pmax, self.only = set(), [], {}, {}, set(key)
+        self.only_run = {}
+        for x in key:
+            self.only_run.setdefault(self.W.parent[x], set()).add(x)
         try:
             for s0 in key:
                 for d0 in (0, 1):
-                    self.explore([s0], [d0], {self.W.parent[s0]}, s0, d0, 1, None, 0, (), 1.0)
+                    if self.entry_ok(s0, d0):
+                        self.explore([s0], [d0], {self.W.parent[s0]}, s0, d0, 1, None, 0, (), 1.0)
             return self.pmax.get(key)
         finally:
             self.seen, self.out, self.best, self.pmax, self.counts = saved
-            self.only = None
+            self.only = self.only_run = None
+
+    def entry_ok(self, j, e):
+        """pmax_of: may a path build its subsections entering j's fault at j in direction e? Only at an end of the
+        fault's run in them, heading into it (a one-subsection run: either way)."""
+        back = self.W.prev[j] if e == 0 else self.W.next[j]
+        return back < 0 or back not in self.only_run[self.W.parent[j]]
 
     def meanwidth_m(self, sub):
         """The length-weighted mean down-dip width (m) of a set of subsections, summed in increasing id order, as Build does."""
@@ -349,6 +376,21 @@ class Reference:
         best = {}
         p, ds = list(path), list(dirs)
         x, cl = s0, 1
+        cur, memo = W.parent[s0], {}
+
+        def wok(jj, ee):
+            """whole_ok(p, ds, jj, ee), carried forward (2026-12-14): p only grows here, along this fault, and the checks are
+            each subsection's own (elem_ok), so each subsection is checked once per landing, not again at every departure."""
+            m = memo.get((jj, ee))
+            if m is None:
+                m = memo[(jj, ee)] = [0, True]
+            if m[1]:
+                for i in range(m[0], len(p)):
+                    if not self.elem_ok(p[i], ds[i], jj, ee, cur):
+                        m[1] = False
+                        break
+                m[0] = len(p)
+            return m[1]
         while True:
             if cl >= min(self.minper, W.psize[x]) and len(p) > 1:
                 scored = set()
@@ -357,12 +399,12 @@ class Reference:
                         continue
                     if not self.selectall and not self.fits(cum, dm, x):
                         continue
-                    if not any(self.run_ok(jj, ee) and self.whole_ok(p, ds, jj, ee) and self.detour_ok(hist, cum, jj, mm)
+                    if not any(self.run_ok(jj, ee) and wok(jj, ee) and self.detour_ok(hist, cum, jj, mm)
                                for (jj, ee), mm in zip(self.cand[(x, d)], self.candm[(x, d)]) if jj == j):
                         continue
                     scored.add(j)
                     self.counts['tests'] += 1
-                    ve, v, okd = self.score_dirs(x, d, j, p, ds, hist, cum)
+                    ve, v, okd = self.score_dirs(x, d, j, p, ds, hist, cum, wok)
                     if v is not None:
                         b = best.get(W.parent[j])
                         if b is None or v > b[2]:
@@ -475,7 +517,7 @@ class Reference:
                 self.counts['passed'] += 1
                 jumps.append((j, e, dm))
         for j, e, dm in jumps:
-            if self.only is not None and j not in self.only:
+            if self.only is not None and (j not in self.only or clen < len(self.only_run[W.parent[s]]) or not self.entry_ok(j, e)):
                 continue
             pj = (pc * (jv[W.parent[j]] / mx) if scored else 0.0) if self.connection == 'bestpair' else 0.0
             self.explore(path + [j], dirs + [e], visited | {W.parent[j]}, j, e, 1, plan, cum + dm,
