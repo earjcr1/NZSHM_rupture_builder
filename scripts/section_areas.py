@@ -1,7 +1,8 @@
 """Each subsection's area (km2) from a fault-sections GeoJSON, as OpenSHA computes it and the export stores it (2026-12-08):
 great-circle trace length x down-dip width ((LowDepth - UpDepth) / sin(dip)) x (1 - AseismicSlipFactor). On the 387k
-fault model, rupture areas from these match the exported properties.csv to 1e-6. Build reads them under JUMP_LIMIT
-'stress' and 'cff_01_C' (a rupture's slip so far); and the down-dip widths alone for its width rule (write_widths).
+fault model, rupture areas from these match the exported properties.csv to 1e-6. thinning.py uses the areas and lengths;
+Build reads the down-dip widths alone, for its width rule (write_widths). (Build read the areas under JUMP_LIMIT 'stress'
+and 'cff_01_C', both removed 2026-12-14.)
 
     python section_areas.py FAULT_SECTIONS OUT.csv
 """

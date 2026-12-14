@@ -27,9 +27,9 @@ re-derived from the caches in `common.py` and `reference_build.py`.
 3. On a sample of 2,000 ruptures, every rule at every switch: a candidate landing, the checks against the rupture so far,
    the stress test in both models (the pooled dCFF median with the taper; under `STRESS_TEST = 'shear_or_unclamping'`
    the larger of the median shear and the median unclamping; under `'cff_01'` the best over friction 0..1 of the smaller
-   model's median dCFF at that friction; under `'cff_01_C'` the same with each model's stresses times its average slip), bestpair's choice, the jump limit (the total jump
-   distance, or under `JUMP_LIMIT = 'stress'` the product of the jump probabilities against `P_MIN`), the width rule (under `'single'`, each jump within the departure subsection's down-dip width; under `'total'`, the rupture's total jump within its own mean width).
-   And prefix closure (under the width rule `'total'`, only for prefixes within their own mean width). A run built with the length rule (retired 2026-12-11) is refused. After a thinning, the sample is of the build's set.
+   model's median dCFF at that friction), bestpair's choice (by model 1's pooled dCFF median, whatever the test, since
+   2026-12-14), the jump limit (the total jump distance), the width rule (under `'single'`, each jump within the departure subsection's down-dip width; under `'total'`, the rupture's total jump within its own mean width).
+   And prefix closure (under the width rule `'total'`, only for prefixes within their own mean width). A run built with the length rule (retired 2026-12-11), with `JUMP_LIMIT = 'stress'` or `'cff_01_C'` (removed 2026-12-14), or a bestpair or beststress run ranked the old way (before 2026-12-14: no `ranking:` line in its build.log) is refused: check it with the code of its own commit. After a thinning, the sample is of the build's set.
 4. Margins: how close the stress scores come to the threshold, in MPa; the odds that Build's 64-bit dedupe dropped a
    rupture.
 5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
@@ -39,17 +39,22 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    `scalars_all.npz` in plain numpy (ΣP = Σ exp(−R / r0) by `math.fsum`, N = round(ΣP), R_cut the N-th smallest R, the
    kept set every rupture with R ≤ R_cut); `ruptures.bin` the kept rows of `ruptures_all.bin`; thinning.py's total jumps
    against the reference's at part 3's sampled ruptures; M against log10(area) + 4.2 on 20,000 ruptures. A run thinned
-   by the Jaccard thinning (retired 2026-12-11) is flagged.
+   by the Jaccard thinning (retired 2026-12-11) is flagged. The relative Coulomb thinning (2026-12-14, `relative_p.npz`
+   from `scripts/relative_p.py`): N, P_cut and the kept set recomputed from `relative_p.npz` (every rupture with P at
+   least the N-th highest); its P the higher of the two orders, the reversed only where buildable; and the relative P of
+   200 sampled ruptures in both orders recomputed from the reference builder's plans (`relp_reference`: an independent
+   walk through `reference_build.py`'s `plan`, `whole_ok`, `detour_ok` and `pooled_median`), every stored-order switch
+   a planned option.
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
-Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 126
-settings, each knob and fixed rule moved in turn (selectall and cff_01 since 2026-12-10; cff_01_C and the width rule since 2026-12-11). Each case must give the
+Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 101
+settings, each knob and fixed rule moved in turn (selectall and cff_01 since 2026-12-10; the width rule since 2026-12-11; the
+cases of the stress jump limit and cff_01_C removed with them on 2026-12-14). Each case must give the
 same ruptures and the same internal counts (starts, emitted, jump tests, passed), and each
 rupture must be stored by a path with its smallest total jump. `--quick`: Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 94 ways (an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, the fast sign test one friction value short, a junction jump
-not free under the product rule, the landing's receivers run the wrong way, selectall's budget skipped, the width rule's units or a connection that skips it, cff_01 without the shared friction, the fast cff_01 test's counts and ties off by one, the cached source sums, cff_01_C's slip from the wrong area or constant, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach. (Last full run 2026-12-11: 80 of 80 caught, ~30 minutes on 4 workers, and the 6 cff_01_C mutants added that day caught on their own cases; two mutants that cannot change a result on real stress values were taken out, with the reason in mutation.py.)
+purpose in 81 ways (an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, the fast sign test one friction value short, the landing's receivers run the wrong way, selectall's budget skipped, the width rule's units or a connection that skips it, cff_01 without the shared friction, the fast cff_01 test's counts and ties off by one, the cached source sums, bestpair ranked by the old score or by model 2, an undecided comparison ranked by the test's own score, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach. (Last full run 2026-12-14, on 54 cases: 80 of 81 caught, ~37 minutes on 4 workers. The survivor broke a code path that had become unreachable; it was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under

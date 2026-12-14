@@ -12,7 +12,7 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    no duplicates (order-free 128-bit keys).
 3. The rules at every switch, on SAMPLE multi-fault ruptures (all if fewer): the landing a candidate (within DIST_KM,
    Kagan, jump path, pivot and turn tests or a junction; the closest pair under 'closest'); the checks against the whole
-   rupture so far (direction, Kagan, no indirect paths); the Coulomb test (both models above DCFF_MIN_MPA); under
+   rupture so far (direction, Kagan, no indirect paths, no detour); the Coulomb test (both models above DCFF_MIN_MPA); under
    'bestpair', the switch the best-scoring pair for its next fault, planned on entering the departing fault.
    And prefix closure: Build records a rupture at every step once its last fault has MIN_PER_FAULT subsections, so
    every such prefix of a rupture must be in the set too.
@@ -27,11 +27,18 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    ruptures.bin the kept rows of ruptures_all.bin; the total jumps thinning.py computed against the reference's at the
    sampled ruptures of part 3; M against log10(area) + 4.2 on 20,000 ruptures. A run thinned by the Jaccard thinning
    (2026-12-10 to 2026-12-11, retired) is flagged: check it with the code of its own commit.
+   The relative Coulomb thinning (2026-12-14; thinning.npz with log10_P_cut, relative_p.npz from scripts/relative_p.py):
+   N, P_cut and the kept set recomputed from relative_p.npz (every rupture with P >= the N-th highest P), its P the
+   higher of the two orders (the reversed only where buildable), and the relative P of 200 sampled ruptures, both orders,
+   recomputed with the reference builder's plans (relp_reference), with the stored order's switches all planned.
 Selectall (2026-12-10) and the width rule (2026-12-11): the reference builds with them as settings.json records them. A run with the length rule (2026-12-08
-to 2026-12-11, retired) is refused: check it with the code of its own commit.
+to 2026-12-11, retired) is refused: check it with the code of its own commit. So is a run with JUMP_LIMIT 'stress' or
+STRESS_TEST 'cff_01_C' (both removed 2026-12-14), and a 'bestpair' or 'beststress' run ranked before 2026-12-14 (by
+min(model 1, model 2) of its own test's score, not model 1's pooled dCFF median: its build.log has no 'ranking:' line).
 """
 import argparse
 import math
+import multiprocessing as mp
 import os
 import re
 import random
@@ -47,6 +54,31 @@ from reference_build import Reference
 
 BIG_SET = 5_000_000           # flag: more ruptures than this
 BIG_FAULTS = 20               # flag: ruptures with more faults than this
+
+
+_G = {}      # what the worker processes read (forked: the reference, the build), set before the pool starts
+
+
+def _switch_job(q):
+    """Part 3 for one sampled rupture: check_switches, and the total jump after each switch checked."""
+    info = {}
+    v, k, sc = check_switches(_G['ref'], rupture(_G['buf'], _G['off'], q), _G['ref'].thr, _G.setdefault('plans', {}), info)
+    return v, k, sc, info.get('cum', [])
+
+
+def _relp_job(x):
+    """Part 6 for one sampled rupture: its relative P by the reference, in its stored order and reversed."""
+    r = rupture(_G['buf'], _G['off'], x)
+    return relp_reference(_G['ref'], r) + relp_reference(_G['ref'], r[::-1])
+
+
+def pmap(fn, items, threads):
+    """fn over items, in order, on this many processes (forked, so they share _G; 1: here)."""
+    items = list(items)
+    if threads <= 1 or len(items) < 2:
+        return [fn(x) for x in items]
+    with mp.get_context('fork').Pool(min(threads, len(items))) as pool:
+        return pool.map(fn, items, chunksize=max(1, len(items) // (8 * threads)))
 
 
 def read_raw(path):
@@ -206,13 +238,14 @@ def run_direction(x, W):
 def check_switches(ref, r, thr, plans=None, info=None):
     """Check every fault switch of rupture r (subsections in order of travel) against the rules.
     Returns (violation or None, switch index, [Coulomb scores at the switches checked]). info (a dict): 'cum', the total
-    jump after each switch checked (metres; under JUMP_LIMIT 'stress' the sum of log10 P)."""
+    jump after each switch checked (metres)."""
     W, par = ref.W, ref.W.parent
     rs = runs_of(r, par)
     # a one-subsection run's direction is the one its switch was validated under (tried both ways)
     rdir = [run_direction(x, W) for x in rs]
     scores, pos = [], 0
-    cum = 0.0 if ref.plimit else 0       # cum: the jump distance so far, metres; under JUMP_LIMIT 'stress', sum of log10 P
+    cum = 0                              # cum: the jump distance so far, metres
+    hist = []                            # the faults left so far: (departure subsection, cum before it, its plan's crossings)
     for k in range(1, len(rs)):
         dep_run, land_run = rs[k - 1], rs[k]
         pos += len(dep_run)
@@ -232,11 +265,14 @@ def check_switches(ref, r, thr, plans=None, info=None):
         okw = [(d, e) for d, e in okc if ref.whole_ok(prefix, dirs_for(d), j, e)]
         if not okw:
             return 'fails a check against the whole rupture so far (direction, Kagan, no indirect paths)', k, scores
+        okw = [(d, e) for d, e in okw if ref.detour_ok(hist, cum, j, ref.entry_m(s, d, j, e))]
+        if not okw:
+            return 'no detour: a fault left earlier had a planned crossing to this fault shorter than the jumps taken', k, scores
         # the stress test per landing direction (under LANDING_RECEIVER 'minimum' the receivers depend on it): the
         # directions left are those that pass
         sce = {}
         for e in sorted({e for _, e in okw}):
-            v = ref.pair_score(ref.run_of(j, e), prefix)     # min(model 1, model 2), or the cff_01 score
+            v = ref.pair_score(ref.run_of(j, e), prefix)     # min(model 1, model 2) (pass/fail), or the cff_01 score
             sce[e] = None if v is None or v == -math.inf else v
         known = [v for v in sce.values() if v is not None]
         scores.append(max(known) if known else None)
@@ -248,13 +284,15 @@ def check_switches(ref, r, thr, plans=None, info=None):
             pref0 = list(r[:entry + 1])
             vis = {par[x] for x in pref0}
             hit = False
+            pls = {}
             for d in sorted({d for d, _ in okw}):
-                key = (tuple(pref0), d, cum)
+                key = (tuple(pref0), d, cum, tuple((a, c0) for a, c0, _ in hist))
                 pl = plans.get(key) if plans is not None else None
                 if pl is None:
-                    pl = ref.plan(pref0, dirs_for(d)[:entry + 1], vis, pref0[-1], d, cum)
+                    pl = ref.plan(pref0, dirs_for(d)[:entry + 1], vis, pref0[-1], d, cum, tuple(hist))
                     if plans is not None:
                         plans[key] = pl
+                pls[d] = pl
                 es_d = {e for dd, e in okw if dd == d}
                 hit |= any(x[0] == j and x[1] in es_d for x in pl.get(s, []))
             if not hit:
@@ -264,12 +302,8 @@ def check_switches(ref, r, thr, plans=None, info=None):
         if rdir[k] is None:
             rdir[k] = next(e for d, e in okw if d == rdir[k - 1])
         junc = (s, 1 if rdir[k - 1] == 0 else 0, j, 0 if rdir[k] == 0 else 1) in ref.junction
-        if ref.plimit:                                # P = min(1, slip so far x score / sdrop); a junction P = 1
-            cum += 0.0 if junc else ref.jump_lp(j, rdir[k], prefix, sce[rdir[k]])
-            if cum < ref.lmin:
-                return 'product of jump probabilities below P_MIN', k, scores
-            continue
         dmj = 0 if junc else ref.jumpm[(s, j)]       # a junction jump counts 0 toward the total
+        hist.append((s, cum, ref.plan_dm(pls[rdir[k - 1]]) if ref.connection == 'bestpair' else {}))
         cum += dmj
         if info is not None:
             info.setdefault('cum', []).append(cum)
@@ -277,7 +311,7 @@ def check_switches(ref, r, thr, plans=None, info=None):
             return 'total jump distance over the limit', k, scores
         if ref.width_m is not None and ref.width_single and dmj > ref.width_m[s]:   # the width rule 'single': s, the departure subsection
             return 'width rule (single): a jump longer than the departure subsection\'s down-dip width', k, scores
-    if ref.width_m is not None and not ref.width_single and not ref.plimit and cum > ref.meanwidth_m(r):   # 'total': the complete rupture
+    if ref.width_m is not None and not ref.width_single and cum > ref.meanwidth_m(r):   # 'total': the complete rupture
         return 'width rule (total): total jump past the rupture\'s mean down-dip width', len(rs) - 1, scores
     return None, None, scores
 
@@ -333,7 +367,152 @@ def check_export(run, st, flat, lens, say, flags):
                        if not miss and not bad else 'see the flags'))
 
 
-def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=20000):
+def relp_reference(ref, r):
+    """The relative Coulomb probability of rupture r in this order of travel (relative_p.py's rule), recomputed with the
+    reference builder: (log10 P, -inf for P = 0; every switch one of bestpair's planned options). relative_p.py's
+    conventions: a run's direction is unknown while it has one subsection; then its plan is made at that subsection in
+    both directions (per landing fault the higher score; direction 0 first), its direction in the path forward (0)."""
+    W, par = ref.W, ref.W.parent
+    rs = runs_of(r, par)
+    rdir = [run_direction(x, W) for x in rs]
+    start = np.cumsum([0] + [len(x) for x in rs])
+    dirs = [rdir[k] if rdir[k] is not None else 0 for k in range(len(rs)) for _ in rs[k]]
+    logp, planned, cum, hist, plans = 0.0, True, 0, [], {}
+
+    def plan(k, dk):
+        """Fault k's plan, entered with direction dk (None: unknown), as {landing fault: (departure, landing,
+        {direction: (jump, takeable)}, score)}."""
+        if (k, dk) in plans:
+            return plans[(k, dk)]
+        pref0 = list(r[:start[k] + 1]); s0 = pref0[-1]; vis = {par[x] for x in pref0}
+        merged = {}
+        if dk is not None:
+            pl = ref.plan(pref0, dirs[:start[k]] + [dk], vis, s0, dk, cum, tuple(hist))
+            for dep, lst in pl.items():
+                path = list(pref0)
+                while path[-1] != dep:
+                    path.append(W.next[path[-1]] if dk == 0 else W.prev[path[-1]])
+                for j in dict.fromkeys(x[0] for x in lst):
+                    merged[par[j]] = (dep, j, {e: (dm, tk) for jj, e, dm, tk in lst if jj == j}, ref.score((j,), path))
+        else:                                          # at s0 only, in each direction (as Build's plan.ln scan in relative_p)
+            for dd in (0, 1):
+                ds = dirs[:start[k]] + [dd]
+                scored = set()
+                for (j, e), dm in zip(ref.cand[(s0, dd)], ref.candm[(s0, dd)]):
+                    if par[j] in vis or not ref.has_stiff(j) or j in scored:
+                        continue
+                    if not any(ref.run_ok(jj, ee) and ref.whole_ok(pref0, ds, jj, ee) and ref.detour_ok(tuple(hist), cum, jj, mm)
+                               for (jj, ee), mm in zip(ref.cand[(s0, dd)], ref.candm[(s0, dd)]) if jj == j):
+                        continue
+                    scored.add(j)
+                    ve, v, okd = ref.score_dirs(s0, dd, j, pref0, ds, tuple(hist), cum)
+                    if v is None:
+                        continue
+                    b = merged.get(par[j])
+                    if b is None or v > b[3]:
+                        es = {ee: (mm, ee in okd) for (jj, ee), mm in zip(ref.cand[(s0, dd)], ref.candm[(s0, dd)])
+                              if jj == j and ve.get(ee) is not None}
+                        merged[par[j]] = (s0, j, es, v)
+        plans[(k, dk)] = merged
+        return merged
+
+    def passes(x, prefix):
+        if x < 0 or not W.ins[x] or not ref.has_stiff(x):
+            return None
+        m1, m2 = ref.score((x,), prefix), ref.score((x,), prefix[:-1])
+        return m1 if min(m1, m2) >= ref.thr else None
+
+    def ratio(v, mx):
+        return 0.0 if v == mx else (math.log10(v / mx) if v > 0 and mx > 0 else -math.inf)
+
+    for q in range(1, len(r)):
+        prefix = list(r[:q]); s, t = r[q - 1], r[q]
+        k = int(np.searchsorted(start, q - 1, side='right')) - 1         # the fault of s
+        c = q - start[k]
+        cont = par[t] == par[s]
+        if q < 2 or c < min(ref.minper, int(W.psize[s])):
+            if not cont:
+                planned = False; logp = -math.inf
+            continue
+        if cont and k == 0:
+            continue
+        dk = rdir[k] if c >= 2 else None
+        opts = {f: (j, {e: dm for e, (dm, tk) in es.items() if tk and ref.fits(cum, dm, s)}, v)
+                for f, (dep, j, es, v) in plan(k, dk).items() if dep == s}
+        opts = {f: o for f, o in opts.items() if o[1]}
+        mx = max((v for _, _, v in opts.values()), default=-math.inf)
+        if cont:
+            vc = passes(t, prefix)
+            logp += ratio(vc, max(mx, vc)) if vc is not None else -math.inf
+            continue
+        if dk is not None:
+            vc = passes(W.next[s] if dk == 0 else W.prev[s], prefix)
+            if vc is not None:
+                mx = max(mx, vc)
+        o = opts.get(par[t]); e = rdir[k + 1]
+        if o is None or o[0] != t or (e is not None and e not in o[1]):
+            planned = False; logp = -math.inf
+        else:
+            logp += ratio(o[2], mx)
+        ds_ = [rdir[k]] if rdir[k] is not None else [0, 1]
+        es_ = [e] if e is not None else [0, 1]
+        junc = any((s, 1 if d_ == 0 else 0, t, 0 if e_ == 0 else 1) in ref.junction for d_ in ds_ for e_ in es_)
+        pm = {}
+        for f, (_, _, es, _) in plan(k, dk).items():
+            for dm_, tk in es.values():
+                if tk:
+                    pm[f] = min(pm.get(f, dm_), dm_)
+        hist.append((s, cum, pm))
+        cum += 0 if junc else ref.jumpm[(s, t)]
+    return logp, planned
+
+
+def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1):
+    """The relative-P thinning: N, P_cut and the kept set recomputed from relative_p.npz (plain numpy); relative_p.npz's P
+    against relp_reference at n_relp sampled ruptures, both orders, and the combination."""
+    z = np.load(os.path.join(run, 'relative_p.npz'))
+    L = z['logP']
+    if len(L) != n:
+        bad.append(f'relative_p.npz has {len(L):,} ruptures for {n:,}')
+        return
+    P_sum = math.fsum((10.0 ** L).tolist())
+    N = int(round(P_sum))
+    srt = np.sort(L)[::-1]
+    cut = float(srt[N - 1]) if N else math.inf
+    want = np.flatnonzero(L >= cut)
+    say(f'  relative Coulomb P: sum {P_sum:,.3f}, N = {N:,}, P_cut {10 ** cut:.4g}, {int((L == cut).sum()):,} at it; '
+        f'kept {len(kept):,} of {n:,}; P = 0 for {int(np.isneginf(L).sum()):,}')
+    if abs(P_sum - float(t['P_sum'])) > 1e-6 * max(1.0, P_sum) or N != int(t['N']) or cut != float(t['log10_P_cut']):
+        bad.append(f'sum of P, N, P_cut recomputed {P_sum:.6f}, {N}, {cut}; thinning.npz {float(t["P_sum"]):.6f}, '
+                   f'{int(t["N"])}, {float(t["log10_P_cut"])}')
+    if not np.array_equal(want, kept):
+        bad.append(f'the kept set is not every rupture with P >= P_cut: {len(np.setdiff1d(want, kept)):,} missing, '
+                   f'{len(np.setdiff1d(kept, want)):,} extra')
+    Ls, Lr, rok = z['logP_stored'], z['logP_reversed'], z['reversed_ok']
+    comb = np.where(rok, np.maximum(Ls, Lr), Ls)
+    if not np.array_equal(comb, L):
+        bad.append('logP is not the higher of the two orders (the reversed only where buildable)')
+    if ref is None or ref.connection != 'bestpair':
+        return
+    rng = np.random.default_rng(seed + 7)
+    smp = np.sort(rng.choice(n, min(n_relp, n), replace=False))
+    mis = []
+    _G.update(ref=ref, buf=buf, off=off)
+    for x, (a, pa, b, pb) in zip(smp, pmap(_relp_job, smp, threads)):
+        for nm, got, want_ in (('stored', Ls[x], a), ('reversed', Lr[x], b)):
+            if not ((math.isinf(got) and math.isinf(want_)) or abs(got - want_) <= 1e-9):
+                mis.append((int(x), nm, float(got), want_))
+        if not pa:
+            mis.append((int(x), 'stored order: a switch not planned', 0, 0))
+        if pb != bool(rok[x]):
+            mis.append((int(x), 'reversed order buildable', bool(rok[x]), pb))
+    say(f'  relative P against the reference builder\'s plans at {len(smp):,} sampled ruptures, both orders: '
+        f'{len(mis)} differ' + (f'; e.g. {mis[:3]}' if mis else ''))
+    if mis:
+        bad.append(f'{len(mis)} relative P values differ from the reference\'s ({len(smp):,} ruptures sampled)')
+
+
+def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=20000, ref=None, n_relp=200, threads=1):
     """6. The thinning: P = exp(-R / r0), N = round(sum of P), every rupture with R at most the N-th smallest R kept;
     recomputed here from scalars_all.npz, plain numpy; ruptures.bin the kept rows; thinning.py's total jumps against the
     reference's; M against log10(area) + 4.2 on a sample."""
@@ -343,9 +522,10 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=
     kept = t['kept'].astype(np.int64)
     n = len(off)
     bad = []
-    if 'R_cut_m' not in t.files:
+    if 'R_cut_m' not in t.files and 'log10_P_cut' not in t.files:
         flags.append('thinning: thinning.npz is from the Jaccard thinning (retired 2026-12-11): check it with the code of its own commit')
         return
+    relp = 'log10_P_cut' in t.files
     if np.any(np.diff(kept) <= 0) or (len(kept) and (kept[0] < 0 or kept[-1] >= n)):
         bad.append('kept is not ascending rows of ruptures_all.bin, each once')
     if len(toff) != len(kept):
@@ -358,6 +538,8 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=
     Msc = sc['M']
     if len(R) != n:
         bad.append(f'scalars_all.npz has {len(R):,} rows for {n:,} ruptures')
+    elif relp:
+        check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads)
     else:
         # the rule, recomputed: the sum of P (math.fsum over each R's count), N, the N-th smallest R, the kept set
         r0 = float(t['r0_km'])
@@ -407,12 +589,22 @@ def main():
     ap.add_argument('run')
     ap.add_argument('--sample', type=int, default=2000)
     ap.add_argument('--seed', type=int, default=0)
+    ap.add_argument('--threads', type=int, default=os.cpu_count() or 1,
+                    help='processes for the sampled ruptures of parts 3 and 6 (default: every core)')
     a = ap.parse_args()
     t0 = time.time()
     st = run_settings(a.run)
     if st['length_rule']:
         sys.exit(f'{a.run}: built with the length rule ({st["length_rule"]}), retired 2026-12-11; check it with the code '
                  'of its commit (settings.json records it)')
+    log0 = open(os.path.join(a.run, 'build.log')).read()
+    if st['jump_limit'] == 'stress' or 'jump limit: product' in log0:
+        sys.exit(f'{a.run}: built with JUMP_LIMIT stress, removed 2026-12-14; check it with the code of its commit (settings.json records it)')
+    if st['rule'] == 'cff_01_C' or 'stress test: cff_01_C:' in log0:
+        sys.exit(f'{a.run}: built with STRESS_TEST cff_01_C, removed 2026-12-14; check it with the code of its commit (settings.json records it)')
+    if st['connection'] in ('bestpair', 'beststress') and 'ranking: model 1' not in log0:
+        sys.exit(f'{a.run}: a {st["connection"]} run ranked before 2026-12-14 (by min(model 1, model 2) of its own test\'s score); '
+                 'check it with the code of its commit (settings.json records it), or rebuild it')
     flags, lines = [], []
     say = lines.append
 
@@ -420,7 +612,7 @@ def main():
     cnt = build_counts(os.path.join(a.run, 'build.log'))
     log = open(os.path.join(a.run, 'build.log')).read()
     say('1. THE RUN')
-    say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'cumjump', 'jump_limit', 'pmin', 'pscore', 'thr',
+    say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'cumjump', 'thr',
                                                             'turn', 'kagan', 'minper', 'tol', 'mumax', 'taper', 'glob',
                                                             'noindirect', 'rule', 'landing'))
 
@@ -430,27 +622,15 @@ def main():
               f'friction sweep 0..{st["mumax"]}']
     if st['cumjump']:
         expect.append(f'total jump distance <= {float(st["cumjump"])} km')
-    if st['jump_limit'] == 'stress':
-        sc_name = 'stress-test score' if st['pscore'] == 'stress_test' and st['rule'] == 'shear_or_unclamping' else 'Coulomb score'
-        expect += ['no total jump limit', f'jump limit: product of P = min(1, slip so far x {sc_name} / {float(st["sdrop"])} MPa) >=']
-        mp = re.search(r'jump limit: product of P .* >= (\S+) \(log10', log)
-        if mp and not math.isclose(float(mp.group(1)), float(st['pmin']), rel_tol=1e-9):
-            flags.append(f'the build used P_MIN {mp.group(1)}, settings.json says {st["pmin"]}')
-        if not os.path.isfile(st['areas']):
-            flags.append(f'JUMP_LIMIT stress: the run folder has no section_areas.csv')
-    if st['rule'] == 'cff_01_C' and not os.path.isfile(st['areas']):
-        flags.append('STRESS_TEST cff_01_C: the run folder has no section_areas.csv')
-    elif 'jump limit: product' in log:
-        flags.append('the build used JUMP_LIMIT stress, which settings.json does not record')
+    if st['noindirect'] and st['connection'] == 'bestpair':
+        expect.append('no detour: no landing on a fault that an earlier fault\'s plan crossed to directly in less jump distance')
     if st['taper']:
         expect.append(f'weighted median: full weight up to {float(st["taper"])},')
     if st['rule'] == 'shear_or_unclamping':
         expect.append(f'stress test: median shear change or median unclamping > {float(st["thr"])} MPa')
-    elif st['rule'] in ('cff_01', 'cff_01_C'):
-        expect.append(f'stress test: {st["rule"]}: at some friction 0..{float(st["mumax"])} (step 0.01), the same in both models, '
+    elif st['rule'] == 'cff_01':
+        expect.append(f'stress test: cff_01: at some friction 0..{float(st["mumax"])} (step 0.01), the same in both models, '
                       f'the median dCFF over the landing subsection\'s patches > {float(st["thr"])} MPa')
-        if st['rule'] == 'cff_01_C':
-            expect.append('each model\'s sources slipping by its average slip D = 0.07462403795227798 sqrt(A km2) m')
     elif 'stress test:' in log:   # builds before 2026-12-08 do not state the test (always the pooled dCFF)
         expect.append(f'stress test: pooled median dCFF > {float(st["thr"])} MPa')
     if st['landing'] == 'minimum':
@@ -461,8 +641,6 @@ def main():
         flags.append('the build used the shear-or-unclamping test, which settings.json does not record')
     if st['rule'] != 'cff_01' and 'stress test: cff_01:' in log:
         flags.append('the build used the cff_01 test, which settings.json does not record')
-    if st['rule'] != 'cff_01_C' and 'stress test: cff_01_C:' in log:
-        flags.append('the build used the cff_01_C test, which settings.json does not record')
     if st['selectall']:
         expect.append('selectall: bestpair and beststress choose each fault\'s landing among all candidates')
     elif 'selectall:' in log:
@@ -503,8 +681,7 @@ def main():
 
     ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
-                    cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], jump_limit=st['jump_limit'], pmin=st['pmin'],
-                    sdrop=st['sdrop'], areas=st['areas'], pscore=st['pscore'], landing=st['landing'],
+                    cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], landing=st['landing'],
                     selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'])
     # the caches read here against those the build read: its own counts of what it loaded
     say(f'  caches: {os.path.basename(st["work"])}, {os.path.basename(st["stiff"])}' if st['caches_known'] else
@@ -551,12 +728,10 @@ def main():
             i += 1
         return False
     missing_prefix = width_prefix = 0
-    for q in pick:
+    _G.update(ref=ref, buf=buf, off=off)
+    for q, (v, k, sc, cj) in zip(pick, pmap(_switch_job, pick, a.threads)):
         r = rupture(buf, off, q)
-        info = {}
-        v, k, sc = check_switches(ref, r, ref.thr, plans, info)
-        cj = info.get('cum', [])
-        if v is None and not ref.plimit:
+        if v is None:
             cums[q] = cj[-1] if cj else 0
         nj += len(runs_of(r, par)) - 1
         scores += sc
@@ -568,7 +743,7 @@ def main():
         # may still pass by a path with a smaller total jump, or not, so it is not looked for)
         rs = runs_of(r, par)
         pos = 0
-        wtotal = ref.width_m is not None and not ref.width_single and not ref.plimit
+        wtotal = ref.width_m is not None and not ref.width_single
         for t, x in enumerate(rs):
             if wtotal and t > len(cj):
                 break                                   # (the total along the path is known only as far as the switches were checked)
@@ -601,7 +776,7 @@ def main():
     s = np.array([x for x in scores if x is not None])
     if len(s):
         thr = ref.thr
-        say(f'  {dict(cff="Coulomb", shear_or_unclamping="shear-or-unclamping").get(ref.rule, "cff_01_C" if ref.c01c else "cff_01")} scores at the switches (min of the two models): min {s.min():.4f}, 10% {np.percentile(s, 10):.4f}, '
+        say(f'  {dict(cff="Coulomb", shear_or_unclamping="shear-or-unclamping").get(ref.rule, "cff_01")} scores at the switches (min of the two models): min {s.min():.4f}, 10% {np.percentile(s, 10):.4f}, '
             f'median {np.median(s):.4f} MPa')
         # absolute margins (a relative one means nothing at a threshold of 0): the share of passing switches whose score
         # a small change in the stresses (sources left out beyond SOURCE_RADIUS_KM) could flip
@@ -617,7 +792,7 @@ def main():
         flags.append(f'large set: {n_used:,} ruptures, {big:,} with more than {BIG_FAULTS} faults')
 
     if thinned:
-        check_thinning(a.run, st, buf, off, tbuf, toff, cums, say, flags, a.seed)
+        check_thinning(a.run, st, buf, off, tbuf, toff, cums, say, flags, a.seed, ref=ref, threads=a.threads)
         del buf
     flat, starts, lens = read_flat(os.path.join(a.run, 'ruptures.bin'))
     check_export(a.run, st, flat, lens, say, flags)

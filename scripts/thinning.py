@@ -1,4 +1,11 @@
-"""Thinning (2026-12-11): a Build rupture set cut down to the ruptures of shortest total jump, as many as its summed jump weight.
+"""Thinning: a Build rupture set cut down to its most probable ruptures, as many as its summed probability.
+
+With --weights RUN_DIR/relative_p.npz (2026-12-14, the notebook's thinning): each rupture's P is its relative Coulomb
+probability (relative_p.py). With N = round(sum of P over the whole set), the ruptures sorted by P, highest first, the
+first N are kept, and every rupture whose P equals the N-th's (P_cut) too: the kept set is every rupture with P >= P_cut,
+and does not depend on the build's row order.
+
+Without --weights (2026-12-11 to 12-14), the jump-distance weight:
 
 Each rupture's total jump distance R (km; the sum of its jumps' near.csv distances, a junction jump 0, as Build counts it)
 gives it a weight P = exp(-R / r0), r0 = 3 km (Milner et al., 2022). With N = round(sum of P over the whole set), the
@@ -9,11 +16,12 @@ Ruptures of long total jump carry little weight: a larger budget adds to N only 
 set hardly changes with TOTAL_JUMP_KM once the budget is well past R_cut (on the NZSHM22 fault model R_cut is 3.6 km at
 50 and 70 km budgets, 'single' width rule).
 
-    python thinning.py RUN_DIR GEOM_DIR FAULT_SECTIONS [--tol MAPPING_TOL_KM] [--r0 KM]
+    python thinning.py RUN_DIR GEOM_DIR FAULT_SECTIONS [--tol MAPPING_TOL_KM] [--weights RUN_DIR/relative_p.npz | --r0 KM]
 reads RUN_DIR/ruptures_all.bin (the build) and writes in RUN_DIR:
     ruptures.bin        the kept ruptures, in the build's order, in the same format
     thinning.npz        kept (the kept ruptures' indices in ruptures_all.bin, ascending; row k of ruptures.bin is
-                        kept[k]); r0_km, P_sum, N, R_cut_m (metres)
+                        kept[k]); method ('relative_p' or 'distance'), P_sum, N; with --weights P_cut and
+                        log10_P_cut; without, r0_km and R_cut_m (metres)
     scalars_all.npz     per rupture of ruptures_all.bin: R_m (total jump, metres, integer), M, length_km (on-fault
                         trace length), n_faults
     thinning.log        the summary
@@ -140,6 +148,16 @@ def gather(buf, so, q):
     return out
 
 
+def thin_weights(logP):
+    """The kept rows (ascending), sum of P, N and log10 P_cut for log10 P per rupture (-inf for P = 0)."""
+    P_sum = math.fsum((10.0 ** logP).tolist())
+    N = int(round(P_sum))
+    if N == 0:
+        return np.zeros(0, np.int64), P_sum, 0, math.inf
+    cut = float(-np.partition(-logP, N - 1)[N - 1])
+    return np.flatnonzero(logP >= cut), P_sum, N, cut
+
+
 def thin(R_m, r0_km):
     """The kept rows (ascending), sum of P, N and R_cut (metres) for total jumps R_m (metres)."""
     P = np.exp(-R_m / (r0_km * 1000.0))
@@ -155,7 +173,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('run'); ap.add_argument('geom'); ap.add_argument('fault_sections')
     ap.add_argument('--tol', type=float, default=0.15, help='MAPPING_TOL_KM: junctions (a junction jump counts 0)')
-    ap.add_argument('--r0', type=float, default=3.0, help='r0 (km) of the jump weight P = exp(-R / r0) (default 3, Milner et al., 2022)')
+    ap.add_argument('--weights', help='relative_p.npz (relative_p.py): thin by its relative Coulomb probability')
+    ap.add_argument('--r0', type=float, default=3.0, help='without --weights: r0 (km) of the jump weight P = exp(-R / r0) (default 3, Milner et al., 2022)')
     a = ap.parse_args()
     lines = []
     def log(s):
@@ -165,13 +184,26 @@ def main():
     R, M, Lt, nf, area = scalars(buf, so, a.geom, a.fault_sections, a.tol)
     np.savez(os.path.join(a.run, 'scalars_all.npz'), R_m=R.astype(np.int32), M=M, length_km=Lt, n_faults=nf.astype(np.int16))
     log(f'R and M for {len(R):,} ruptures in {time.time() - t0:.0f} s')
-    q, P_sum, N, R_cut = thin(R, a.r0)
-    np.savez(os.path.join(a.run, 'thinning.npz'), kept=q.astype(np.int32), r0_km=a.r0, P_sum=P_sum, N=N, R_cut_m=R_cut)
-    out = gather(buf, so, q); out.byteswap(inplace=True); out.tofile(os.path.join(a.run, 'ruptures.bin'))
     n = len(R)
-    log(f'P = exp(-R / {a.r0:g} km): sum {P_sum:,.2f} over {n:,} ruptures, N = {N:,}; R_cut (the N-th smallest R) '
-        f'{R_cut / 1000:.3f} km: {int((R < R_cut).sum()):,} below it, {int((R == R_cut).sum()):,} at it (all kept); '
-        f'{int((R == 0).sum()):,} with R = 0')
+    if a.weights:
+        logP = np.load(a.weights)['logP']
+        if len(logP) != n:
+            raise SystemExit(f'{a.weights} has {len(logP):,} ruptures, ruptures_all.bin {n:,}')
+        q, P_sum, N, cut = thin_weights(logP)
+        np.savez(os.path.join(a.run, 'thinning.npz'), kept=q.astype(np.int32), method='relative_p', P_sum=P_sum, N=N,
+                 log10_P_cut=cut, P_cut=10.0 ** cut)
+        log(f'relative Coulomb P ({os.path.basename(a.weights)}): sum {P_sum:,.2f} over {n:,} ruptures, N = {N:,}; P_cut '
+            f'(the N-th highest P) {10.0 ** cut:.4g}: {int((logP > cut).sum()):,} above it, {int((logP == cut).sum()):,} at it '
+            f'(all kept); {int(np.isneginf(logP).sum()):,} with P = 0; kept with R = 0 {int((R[q] == 0).sum()):,} of '
+            f'{int((R == 0).sum()):,}')
+    else:
+        q, P_sum, N, R_cut = thin(R, a.r0)
+        np.savez(os.path.join(a.run, 'thinning.npz'), kept=q.astype(np.int32), method='distance', r0_km=a.r0, P_sum=P_sum,
+                 N=N, R_cut_m=R_cut)
+        log(f'P = exp(-R / {a.r0:g} km): sum {P_sum:,.2f} over {n:,} ruptures, N = {N:,}; R_cut (the N-th smallest R) '
+            f'{R_cut / 1000:.3f} km: {int((R < R_cut).sum()):,} below it, {int((R == R_cut).sum()):,} at it (all kept); '
+            f'{int((R == 0).sum()):,} with R = 0')
+    out = gather(buf, so, q); out.byteswap(inplace=True); out.tofile(os.path.join(a.run, 'ruptures.bin'))
     log(f'kept {len(q):,} of {n:,} ruptures ({len(q) / n:.2%}) in {time.time() - t0:.0f} s')
     bins = np.floor(M * 10 + 1e-9) / 10
     log('ruptures per magnitude: ' + ', '.join(f'M{lo:.0f}-{lo + 1:.0f} {((bins >= lo) & (bins < lo + 1))[q].sum():,} of '

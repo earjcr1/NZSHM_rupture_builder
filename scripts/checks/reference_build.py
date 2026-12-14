@@ -8,7 +8,7 @@ Build.java's documented order: candidates in near.csv's order, the first of equa
 
     python reference_build.py WORK_DIR SUBSET OUT.json [--dist 15] [--thr 0.1] [--turn 135] [--connection bestpair]
         [--minper 2] [--kagan 180] [--global 1] [--noindirect 1] [--tol 0.15] [--mumax 1.0]
-        [--jump-limit stress --pmin 0.001 --sdrop 3 --areas AREAS.csv --pscore coulomb] [--landing subsection|minimum]
+        [--rule cff|shear_or_unclamping|cff_01] [--landing subsection|minimum]
 
 Writes OUT.json: the ruptures (each as its subsections in order of travel), and the counters.
 """
@@ -37,38 +37,19 @@ def kagan_axes(A, B):
 class Reference:
     def __init__(self, work, subset, dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0,
                  glob=True, noindirect=True, tol=0.15, mumax=1.0, stiff=None, stiff_dir=None, cumjump=None, taper=None,
-                 rule='cff', jump_limit='distance', pmin=None, sdrop=3.0, areas=None, pscore='coulomb', landing='subsection',
+                 rule='cff', landing='subsection',
                  selectall=False, widths=None, width_mode='total'):
         W = self.W = Work(work, subset, stiff_dir)
-        if rule not in ('cff', 'shear_or_unclamping', 'cff_01', 'cff_01_C'):
-            raise ValueError(f'rule {rule!r}: cff, shear_or_unclamping, cff_01 or cff_01_C')
-        # 'cff_01_C' (2026-12-11): 'cff_01' with each model's sources slipping by that model's average slip (common.slip_of,
-        # from areas) instead of 1 m. Below, self.rule 'cff_01' stands for both, self.slip_area tells them apart.
-        if rule == 'cff_01_C' and jump_limit == 'stress':
-            raise ValueError("cff_01_C with jump_limit 'stress' is not supported (the slip would apply twice)")
-        self.c01c = rule == 'cff_01_C'
-        rule = 'cff_01' if self.c01c else rule
+        if rule not in ('cff', 'shear_or_unclamping', 'cff_01'):
+            raise ValueError(f'rule {rule!r}: cff, shear_or_unclamping or cff_01 (cff_01_C removed 2026-12-14)')
         # 'cff_01' (2026-12-10): the median dCFF over the patches at the most favourable friction of the sweep, the same in
         # both models (common.cff01_score); scored on both models together, not one model at a time
         # the stress test (2026-12-08): 'cff' the pooled dCFF median >= thr; 'shear_or_unclamping' the larger of the median
         # shear and the median unclamping >= thr
         self.rule = rule
-        # the jump limit (2026-12-08): 'distance' the total jump distance (cumjump); 'stress' the product over switches of
-        # P = min(1, D x c / sdrop) >= pmin, c the lower of the two models' scores (pscore 'coulomb': the pooled dCFF median;
-        # 'stress_test': the run's own test score), D the slip so far (M = log10 A + 4.2, the export's scaling); P = 1 at a
-        # junction. The budget state ('cum' below) is then the sum of log10 P so far.
-        if jump_limit not in ('distance', 'stress') or pscore not in ('coulomb', 'stress_test'):
-            raise ValueError(f'jump_limit {jump_limit!r}, pscore {pscore!r}')
-        self.plimit = jump_limit == 'stress'
-        if self.plimit or self.c01c:
-            if self.plimit:
-                self.lmin, self.sdrop, self.pscore_test = math.log10(pmin), sdrop, pscore == 'stress_test'
-            if isinstance(areas, str):
-                with open(areas) as f:
-                    f.readline()
-                    areas = [float(l.split(',')[1]) for l in f if l.strip()]
-            self.area = list(areas)
-        self.slip_area = self.area if self.c01c else None
+        # the jump limit: the total jump distance (cumjump). (JUMP_LIMIT 'stress', 2026-12-08, removed 2026-12-14.)
+        # 'bestpair' and 'beststress' rank the landings that pass by model 1's pooled dCFF median (the 'cff' score, with the
+        # taper if any), whatever the test (2026-12-14, the user's choice; score_dirs)
         # the landing's receivers (2026-12-08): 'subsection' the landing subsection alone; 'minimum' the first minper
         # subsections of the landing fault in the direction of travel (fewer where it, or the subset, ends), pooled. A
         # landing's score then depends on its direction: 'bestpair' and 'beststress' rank a landing by the higher of its
@@ -84,7 +65,6 @@ class Reference:
         # width_mode 'total': after the walk, a rupture is removed when its smallest total jump (m) exceeds 1000 x its
         # length-weighted mean width (meanwidth_m); the walk's budget is capped at the widest subsection of the subset.
         # 'single': a jump may be no longer than the departure subsection's width, checked where the jump budget is.
-        # Not with the stress jump limit.
         self.width_m = self.width_len = None
         if widths is not None:
             with open(widths) as f:
@@ -92,8 +72,6 @@ class Reference:
                 rows = [l.split(',') for l in f if l.strip()]
             self.width_m = [float(t[1]) * 1000 for t in rows]
             self.width_len = [float(t[2]) for t in rows]
-        if self.width_m is not None and self.plimit:
-            raise ValueError('the width rule works with the distance jump limit only')
         if width_mode not in ('total', 'single'):
             raise ValueError(f'width_mode {width_mode!r}: total or single')
         self.width_single = width_mode == 'single'
@@ -188,6 +166,38 @@ class Reference:
                 return False
         return True
 
+    def plan_dm(self, plan):
+        """A fault's plan as {landing fault: its crossing's jump distance toward the total, metres, the shortest of the
+        planned directions that pass the whole-rupture checks}."""
+        out = {}
+        for lst in (plan or {}).values():
+            for j, e, dm, takeable in lst:
+                if takeable:
+                    p = self.W.parent[j]
+                    out[p] = min(out.get(p, dm), dm)
+        return out
+
+    def detour_ok(self, hist, cum, j, dm):
+        """No detour (2026-12-14, part of no indirect paths; under 'bestpair'): hist, the faults left so far as (departure
+        subsection, total jump before leaving, metres, the fault's plan as plan_dm gives it); cum, the total so far; dm,
+        this jump (0 at a junction). False if a fault left had in its plan a crossing to j's fault shorter than the jumps
+        taken from its departure to j, this one included."""
+        if not self.noindirect or self.connection != 'bestpair':
+            return True
+        pj = self.W.parent[j]
+        for a, c0, pm in hist:
+            D = pm.get(pj)
+            if D is not None and D < cum - c0 + dm:
+                return False
+        return True
+
+    def entry_m(self, x, d, j, e):
+        """The jump distance toward the total of the candidate entry (j, e) from x in direction d."""
+        for (jj, ee), dm in zip(self.cand[(x, d)], self.candm[(x, d)]):
+            if (jj, ee) == (j, e):
+                return dm
+        raise KeyError((x, d, j, e))
+
     def run_of(self, j, e):
         """The receivers scored for a landing on j continuing in direction e."""
         if self.landing == 'subsection':
@@ -216,7 +226,7 @@ class Reference:
         """A landing's score with receivers r after path: min(model 1, model 2) ('cff', 'shear_or_unclamping'), or the
         cff_01 score; None if a receiver has no stiffness; -inf without a model 2 (fails)."""
         if self.rule == 'cff_01':
-            return cff01_score(self.stiff, r, path, self.nmu, self.slip_area)
+            return cff01_score(self.stiff, r, path, self.nmu)
         m1 = self.score(r, path)
         if m1 is None:
             return None
@@ -232,14 +242,17 @@ class Reference:
         m2 = self.score(r, path[:-1]) if len(path) > 1 else None
         return m1, m2
 
-    def score_dirs(self, x, d, j, path, dirs, cum):
-        """'bestpair' and 'beststress': {e: min(model 1, model 2)} for a landing on j from x (direction d) in each direction
-        with an entry, scored where its receivers have stiffness and it passes the whole-rupture checks; a direction
-        failing those shares the other's score when their receivers are the same (always so under 'subsection'). Then
-        {e: log10 P} (JUMP_LIMIT 'stress'), and the landing's score: the highest of the directions that pass (>= thr, and
-        an entry at a junction or the budget left), or None."""
+    def score_dirs(self, x, d, j, path, dirs, hist=(), cum=0):
+        """'bestpair' and 'beststress': {e: score} for a landing on j from x (direction d) in each direction with an entry,
+        scored where its receivers have stiffness and it passes the whole-rupture checks; a direction failing those shares
+        the other's score when their receivers are the same (always so under 'subsection'). The score, where the stress test
+        passes (both models): model 1's pooled dCFF median (the 'cff' score), whatever the test (2026-12-14, the user's
+        choice: model 2 only a check, and the 'cff' score ranks under 'cff_01' and 'shear_or_unclamping' too; before,
+        min(model 1, model 2) of the test's own score); None where it fails. Then the landing's score: the highest of the
+        directions that pass, or None; and the directions that pass the whole-rupture checks (the detour rule's crossings)."""
         has = {e for jj, e in self.cand[(x, d)] if jj == j}
-        ok = {e for e in has if self.run_ok(j, e) and self.whole_ok(path, dirs, j, e)}
+        ok = {e for e in has if self.run_ok(j, e) and self.whole_ok(path, dirs, j, e)
+              and self.detour_ok(hist, cum, j, self.entry_m(x, d, j, e))}
         ve = {}
         for e in (0, 1):
             if e not in ok:
@@ -248,45 +261,21 @@ class Reference:
                 ve[1] = ve[0]
                 continue
             r = self.run_of(j, e)
-            if self.rule == 'cff_01':
-                ve[e] = cff01_score(self.stiff, r, path, self.nmu, self.slip_area)
-                continue
-            m1 = self.score(r, path)
-            m2 = 0.0 if m1 < self.thr else (self.score(r, path[:-1]) if len(path) > 1 else -math.inf)   # no model 2: fails
-            ve[e] = min(m1, m2)
+            if self.rule == 'cff':                 # the test's model 1 score is the ranking score
+                m1 = self.score(r, path)
+                m2 = self.score(r, path[:-1]) if len(path) > 1 else -math.inf   # no model 2 after one subsection: fails
+                ve[e] = m1 if min(m1, m2) >= self.thr else None
+            else:
+                p = self.pair_score(r, path)
+                ve[e] = pooled_median(self.stiff, r, path, self.nmu, self.wt) if p is not None and p >= self.thr else None
         for e in (0, 1):
             if e in has and e not in ve and (1 - e) in ve and self.run_of(j, e) == self.run_of(j, 1 - e):
                 ve[e] = ve[1 - e]
-        lpe, v = {}, None
+        v = None
         for e in (0, 1):
-            if e not in ve or ve[e] < self.thr:
-                continue
-            if self.plimit:
-                lpe[e] = self.jump_lp(j, e, path, ve[e])
-                if not self.any_within(x, d, j, e, cum, lpe[e]):
-                    continue
-            if v is None or ve[e] > v:
+            if ve.get(e) is not None and (v is None or ve[e] > v):
                 v = ve[e]
-        return ve, lpe, v
-
-    def jump_lp(self, j, e, path, v):
-        """JUMP_LIMIT 'stress': log10 P of a switch to j from path, its stress-test score v = min(model 1, model 2) given."""
-        if self.rule == 'cff' or self.pscore_test:
-            c = v
-        else:
-            r = self.run_of(j, e)
-            c = min(pooled_median(self.stiff, r, path, self.nmu, self.wt), pooled_median(self.stiff, r, path[:-1], self.nmu, self.wt))
-        A = 0.0
-        for x in path:
-            A += self.area[x]
-        M = math.log10(A) + 4.2
-        D = 10 ** (1.5 * M + 9.05) / (3e10 * A * 1e6)
-        k = D * c / self.sdrop
-        return 0.0 if k >= 1 else (math.log10(k) if k > 0 else -math.inf)
-
-    def any_within(self, x, d, j, e, cum, lpj):
-        """An entry (j, e) (from x, d) at a junction (P = 1), or the budget left for lpj."""
-        return cum + lpj >= self.lmin or any(jn for (jj, ee), jn in zip(self.cand[(x, d)], self.candj[(x, d)]) if jj == j and ee == e)
+        return ve, v, ok
 
     def has_stiff(self, j):
         return j in self.stiff
@@ -295,7 +284,7 @@ class Reference:
     def emit(self, path, cum=0):
         self.counts['emitted'] += 1
         key = tuple(sorted(path))
-        c = 0 if self.plimit else cum   # Build keys a path by its total jump in metres (0 under the stress limit: the first stays)
+        c = cum   # Build keys a path by its total jump in metres
         if key not in self.seen:
             self.seen.add(key)
             self.out.append([int(x) for x in path])
@@ -313,7 +302,7 @@ class Reference:
             if not W.ins[s0]:
                 continue
             for d0 in (0, 1):
-                self.explore([s0], [d0], {W.parent[s0]}, s0, d0, 1, None, 0.0 if self.plimit else 0)
+                self.explore([s0], [d0], {W.parent[s0]}, s0, d0, 1, None, 0)
         if self.width_m is not None and not self.width_single:   # the width rule 'total', on each complete rupture
             keep = [p for p in self.out if self.best[tuple(sorted(p))][0] <= self.meanwidth_m(p)]
             self.counts['width_removed'] = len(self.out) - len(keep)
@@ -330,15 +319,13 @@ class Reference:
 
     def fits(self, cum, dm, s):
         """The jump budget and the width rule: may a jump of dm metres from subsection s be taken?"""
-        if self.plimit:
-            return True
         if self.capm is not None and cum + dm > self.capm:
             return False
         return self.width_m is None or not self.width_single or dm <= self.width_m[s]
 
-    def plan(self, path, dirs, visited, s0, d, cum=0):
+    def plan(self, path, dirs, visited, s0, d, cum=0, hist=()):
         """'bestpair': on entering a fault at s0, for each neighbouring fault the departure point ahead and landing with
-        the highest min(model 1, model 2), if at least the threshold."""
+        the highest score among those that pass (score_dirs: model 1's, since 2026-12-14)."""
         W = self.W
         best = {}
         p, ds = list(path), list(dirs)
@@ -351,15 +338,16 @@ class Reference:
                         continue
                     if not self.selectall and not self.fits(cum, dm, x):
                         continue
-                    if not any(self.run_ok(jj, ee) and self.whole_ok(p, ds, jj, ee) for jj, ee in self.cand[(x, d)] if jj == j):
+                    if not any(self.run_ok(jj, ee) and self.whole_ok(p, ds, jj, ee) and self.detour_ok(hist, cum, jj, mm)
+                               for (jj, ee), mm in zip(self.cand[(x, d)], self.candm[(x, d)]) if jj == j):
                         continue
                     scored.add(j)
                     self.counts['tests'] += 1
-                    ve, lpe, v = self.score_dirs(x, d, j, p, ds, cum)
+                    ve, v, okd = self.score_dirs(x, d, j, p, ds, hist, cum)
                     if v is not None:
                         b = best.get(W.parent[j])
                         if b is None or v > b[2]:
-                            best[W.parent[j]] = (x, j, v, ve, lpe)
+                            best[W.parent[j]] = (x, j, v, ve, okd)
             nx = W.next[x] if d == 0 else W.prev[x]
             if nx < 0 or not W.ins[nx]:
                 break
@@ -368,36 +356,31 @@ class Reference:
             x = nx
             cl += 1
         pl = {}
-        for dep, j, _, ve, lpe in best.values():
-            for (jj, e), dm, jn in zip(self.cand[(dep, d)], self.candm[(dep, d)], self.candj[(dep, d)]):
-                if jj == j and e in ve and ve[e] >= self.thr:      # only the directions that pass
-                    if self.plimit:
-                        if not jn and cum + lpe[e] < self.lmin:
-                            continue
-                        pl.setdefault(dep, []).append((j, e, 0.0 if jn else lpe[e]))
-                    else:
-                        pl.setdefault(dep, []).append((j, e, dm))
+        for dep, j, _, ve, okd in best.values():
+            for (jj, e), dm in zip(self.cand[(dep, d)], self.candm[(dep, d)]):
+                if jj == j and ve.get(e) is not None:      # only the directions that pass; takeable: the whole-rupture checks too
+                    pl.setdefault(dep, []).append((j, e, dm, e in okd))
         return pl
 
-    def explore(self, path, dirs, visited, s, d, clen, plan, cum):
+    def explore(self, path, dirs, visited, s, d, clen, plan, cum, hist=()):
         W = self.W
         if self.connection == 'bestpair' and clen == 1:
-            plan = self.plan(path, dirs, visited, s, d, cum)
+            plan = self.plan(path, dirs, visited, s, d, cum, hist)
         ok = clen >= min(self.minper, W.psize[s])
         if len(path) >= 2 and ok:
             self.emit(path, cum)
         nx = W.next[s] if d == 0 else W.prev[s]
         if nx >= 0 and W.ins[nx]:
-            self.explore(path + [nx], dirs + [d], visited, nx, d, clen + 1, plan, cum)
+            self.explore(path + [nx], dirs + [d], visited, nx, d, clen + 1, plan, cum, hist)
         if not ok:
             return
         jumps = []
         if self.connection == 'bestpair':
-            for j, e, dm in plan.get(s, []):
-                if W.parent[j] in visited or not self.whole_ok(path, dirs, j, e):
+            for j, e, dm, _ in plan.get(s, []):
+                if W.parent[j] in visited or not self.whole_ok(path, dirs, j, e) or not self.detour_ok(hist, cum, j, dm):
                     continue
                 self.counts['passed'] += 1
-                if not self.plimit and not self.fits(cum, dm, s):   # (the plan's budget: under selectall, here)
+                if not self.fits(cum, dm, s):   # (the plan's budget: under selectall, here)
                     continue
                 jumps.append((j, e, dm))
         elif self.connection == 'beststress':
@@ -411,25 +394,20 @@ class Reference:
                     continue
                 scored.add(j)
                 self.counts['tests'] += 1
-                ve, lpe, v = self.score_dirs(s, d, j, path, dirs, cum)
+                ve, v, _ = self.score_dirs(s, d, j, path, dirs, hist, cum)
                 if v is not None:
                     b = bestJ.get(W.parent[j])
                     if b is None or v > b[1]:
-                        bestJ[W.parent[j]] = (j, v, ve, lpe)
-            for j, _, ve, lpe in bestJ.values():
+                        bestJ[W.parent[j]] = (j, v, ve)
+            for j, _, ve in bestJ.values():
                 self.counts['passed'] += 1
-                for (jj, e), dm, jn in zip(self.cand[(s, d)], self.candm[(s, d)], self.candj[(s, d)]):
-                    if jj == j and e in ve and ve[e] >= self.thr and self.whole_ok(path, dirs, j, e):
+                for (jj, e), dm in zip(self.cand[(s, d)], self.candm[(s, d)]):
+                    if jj == j and ve.get(e) is not None and self.whole_ok(path, dirs, j, e):
                         if not self.fits(cum, dm, s):
                             continue
-                        if self.plimit:
-                            if not jn and cum + lpe[e] < self.lmin:
-                                continue
-                            jumps.append((j, e, 0.0 if jn else lpe[e]))
-                        else:
-                            jumps.append((j, e, dm))
+                        jumps.append((j, e, dm))
         else:                                          # 'closest' and 'all': every passing candidate
-            for (j, e), dm, jn in zip(self.cand[(s, d)], self.candm[(s, d)], self.candj[(s, d)]):
+            for (j, e), dm in zip(self.cand[(s, d)], self.candm[(s, d)]):
                 if W.parent[j] in visited or not self.run_ok(j, e):
                     continue
                 if not self.fits(cum, dm, s):
@@ -439,7 +417,7 @@ class Reference:
                 self.counts['tests'] += 1
                 r = self.run_of(j, e)
                 if self.rule == 'cff_01':
-                    v = cff01_score(self.stiff, r, path, self.nmu, self.slip_area)
+                    v = cff01_score(self.stiff, r, path, self.nmu)
                     if v < self.thr:
                         continue
                 else:
@@ -449,15 +427,11 @@ class Reference:
                     m2 = self.score(r, path[:-1]) if len(path) > 1 else -math.inf   # no model 2 after one subsection: fails
                     if m2 < self.thr:
                         continue
-                    v = min(m1, m2)
-                if self.plimit:
-                    dm = 0.0 if jn else self.jump_lp(j, e, path, v)
-                    if cum + dm < self.lmin:
-                        continue
                 self.counts['passed'] += 1
                 jumps.append((j, e, dm))
         for j, e, dm in jumps:
-            self.explore(path + [j], dirs + [e], visited | {W.parent[j]}, j, e, 1, plan, cum + dm)
+            self.explore(path + [j], dirs + [e], visited | {W.parent[j]}, j, e, 1, plan, cum + dm,
+                         hist + ((s, cum, self.plan_dm(plan)),))
 
 
 def main():
@@ -471,10 +445,7 @@ def main():
     ap.add_argument('--tol', type=float, default=0.15); ap.add_argument('--mumax', type=float, default=1.0)
     ap.add_argument('--cumjump', type=float, default=None, help='the most a rupture may jump in total, km (default: no limit)')
     ap.add_argument('--taper', type=float, default=None, help='friction from which weights taper linearly to 0 at mumax (default: none)')
-    ap.add_argument('--rule', default='cff', help="the stress test: cff (default), shear_or_unclamping, cff_01 or cff_01_C")
-    ap.add_argument('--jump-limit', default='distance'); ap.add_argument('--pmin', type=float, default=None)
-    ap.add_argument('--sdrop', type=float, default=3.0); ap.add_argument('--areas', default=None)
-    ap.add_argument('--pscore', default='coulomb')
+    ap.add_argument('--rule', default='cff', help="the stress test: cff (default), shear_or_unclamping or cff_01")
     ap.add_argument('--landing', default='subsection', help="the landing's receivers: subsection (default) or minimum")
     ap.add_argument('--selectall', type=int, default=0, help="1: Build's -Dselectall=true")
     ap.add_argument('--widths', default=None, help='the width rule: a csv of id,width_km (section_areas.write_widths)')
@@ -483,7 +454,7 @@ def main():
     t0 = time.time()
     R = Reference(a.work, a.subset, a.dist, a.thr, a.turn, a.connection, a.minper, a.kagan, bool(a.glob),
                   bool(a.noindirect), a.tol, a.mumax, stiff_dir=a.stiff, cumjump=a.cumjump, taper=a.taper,
-                  rule=a.rule, jump_limit=a.jump_limit, pmin=a.pmin, sdrop=a.sdrop, areas=a.areas, pscore=a.pscore,
+                  rule=a.rule,
                   landing=a.landing, selectall=a.selectall, widths=a.widths, width_mode=a.width_mode).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '

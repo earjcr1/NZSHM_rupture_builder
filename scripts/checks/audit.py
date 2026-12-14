@@ -69,8 +69,8 @@ def score(stiff, j, prefix, nmu, wt, st=None):
     the larger of the median shear and the median unclamping (each passes above DCFF_MIN_MPA: >= thr_of(st))."""
     if st is not None and st['rule'] == 'shear_or_unclamping':
         return tuple(max(shear_unclamp_medians(stiff, j, x)) for x in (prefix, prefix[:-1]))
-    if st is not None and st['rule'] in ('cff_01', 'cff_01_C'):   # scored on both models together: the one score twice
-        v = cff01_score(stiff, j, prefix, nmu, st.get('area') if st['rule'] == 'cff_01_C' else None)
+    if st is not None and st['rule'] == 'cff_01':   # scored on both models together: the one score twice
+        v = cff01_score(stiff, j, prefix, nmu)
         return v, v
     m1 = wmedian(pool(stiff, j, prefix, nmu), wt)
     m2 = wmedian(pool(stiff, j, prefix[:-1], nmu), wt)
@@ -337,10 +337,9 @@ def main():
     ap.add_argument('--far-csv', default=None, help='reuse part A from an earlier audit (its audit_far_sources.csv)')
     a = ap.parse_args()
     st = run_settings(a.run)
-    if st['rule'] == 'cff_01_C':   # its slip from the section areas (common.slip_of)
-        with open(st['areas']) as f:
-            f.readline()
-            st['area'] = [float(l.split(',')[1]) for l in f if l.strip()]
+    if st['rule'] == 'cff_01_C' or st['jump_limit'] == 'stress':
+        sys.exit(f"{a.run}: built with {'STRESS_TEST cff_01_C' if st['rule'] == 'cff_01_C' else 'JUMP_LIMIT stress'}, removed "
+                 "2026-12-14; audit it with the code of its commit (settings.json records it)")
     a.jar = a.jar or st['raw']['run_settings'].get('JAR')
     if not st['caches_known']:
         sys.exit('this run predates labeled caches: its caches may have changed since')

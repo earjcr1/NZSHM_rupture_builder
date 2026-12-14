@@ -208,44 +208,28 @@ def shear_unclamp_medians(stiff, j, sources):
     return float(np.median(T)), float(np.median(-S))
 
 
-KSLIP = 0.07462403795227798   # STRESS_TEST 'cff_01_C': slip D = KSLIP sqrt(A km2) m (Build.java's KSLIP, the same double)
-
-
-def slip_of(area, sources):
-    """STRESS_TEST 'cff_01_C' (2026-12-11): the average slip (m) of a rupture made of the sources, from the export's
-    scaling: M = log10 A + 4.2 (A in km2, summed in path order as Build sums it), M0 = 10^(1.5 M + 9.05) N m, mu 3e10 Pa,
-    D = M0 / (mu A) = 10^15.35 / 3e16 x sqrt(A)."""
-    A = 0.0
-    for x in sources:
-        A += area[x]
-    return KSLIP * math.sqrt(A)
-
-
-def mu_medians(stiff, j, sources, nmu, slip=None):
+def mu_medians(stiff, j, sources, nmu):
     """Per friction 0.01 m (m = 0..nmu-1), the median over receiver j's patches (or receivers j's, pooled) of dCFF =
-    tau - mu sigma from 1 m of slip on each source (slip: from that slip instead, tau and sigma times it); None if a
-    receiver has no stiffness."""
+    tau - mu sigma from 1 m of slip on each source; None if a receiver has no stiffness."""
     r = receiver_sums(stiff, j, sources)
     if r is None:
         return None
     T, S = r
-    if slip is not None:
-        T, S = T * slip, S * slip
     mu = 0.01 * np.arange(nmu)                   # (2026-12-10: one median call over patches x friction, the same values)
     return np.median(T[:, None] - mu[None, :] * S[:, None], axis=0).tolist()
 
 
-def cff01_score(stiff, j, path, nmu, area=None):
+def cff01_score(stiff, j, path, nmu):
     """STRESS_TEST 'cff_01' (2026-12-10): the highest over the frictions of min(model 1, model 2), each the median dCFF
     over the patches at that friction (model 1 from every subsection of path, model 2 without the last; one friction for
-    both); -inf without a model 2; None if no stiffness. area (the section areas, km2): 'cff_01_C', each model's sources
-    slipping by that model's average slip (slip_of) instead of 1 m."""
-    m1 = mu_medians(stiff, j, path, nmu, None if area is None else slip_of(area, path))
+    both): passes at >= thr; -inf without a model 2; None if no stiffness. (Since 2026-12-14 a pass/fail test only:
+    'bestpair' ranks by the 'cff' score.)"""
+    m1 = mu_medians(stiff, j, path, nmu)
     if m1 is None:
         return None
     if len(path) <= 1:
         return -math.inf
-    m2 = mu_medians(stiff, j, path[:-1], nmu, None if area is None else slip_of(area, path[:-1]))
+    m2 = mu_medians(stiff, j, path[:-1], nmu)
     if m2 is None:
         return None
     return max(min(a, b) for a, b in zip(m1, m2))
@@ -315,12 +299,11 @@ def run_settings(run_dir):
     else:
         work = stiff = r['WORK_DIR']
     tj = k.get('TOTAL_JUMP_KM', k.get('CUM_JUMP_KM'))     # (CUM_JUMP_KM: its first name, 2026-12-07)
-    jl = k.get('JUMP_LIMIT', 'distance')                 # (JUMP_LIMIT 'stress' since 2026-12-08: no total distance)
+    jl = k.get('JUMP_LIMIT', 'distance')                 # (JUMP_LIMIT 'stress', 2026-12-08 to 12-14: recorded only to refuse its runs)
     stress = jl == 'stress'
     rule = k.get('STRESS_TEST') or f.get('STRESS_TEST') or 'cff'   # a knob until 2026-12-11, then a fixed rule ('cff_01')
     return dict(dist=k.get('DIST_KM', tj), cumjump=None if stress else tj, jump_limit=jl,
-                pmin=k.get('P_MIN') if stress else None, sdrop=float(f.get('STRESS_DROP_MPA', 3.0)),
-                pscore=k.get('P_SCORE', 'coulomb'), landing=k.get('LANDING_RECEIVER', 'subsection'), areas=os.path.join(run_dir, 'section_areas.csv') if stress or rule == 'cff_01_C' else None,
+                landing=k.get('LANDING_RECEIVER', 'subsection'),
                 taper=f.get('FRICTION_TAPER_FROM'), thr=k['DCFF_MIN_MPA'],
                 rule=rule, turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
