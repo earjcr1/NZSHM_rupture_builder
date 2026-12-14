@@ -5,15 +5,18 @@ switch is allowed, the option taken's model 1 score over the best option's; a ru
 that build it) and writes beside ruptures_all.bin as ruptures_all_relp.bin, one big-endian double per rupture. With
 N = round(sum of P over the whole set), the ruptures sorted by P, highest first, the first N are kept, and every rupture
 whose P equals the N-th's (P_cut) too: the kept set is every rupture with P >= P_cut, and does not depend on the build's
-row order. A build made before Build computed P (2026-12-14) has no ruptures_all_relp.bin: rebuild it. The jump-distance
+row order.
+With --max-jump-ratio X (2026-12-14; the notebook's MAX_JUMP_TO_LENGTH, 1 by default), a rupture whose total jump R is
+more than X times its on-fault length L (R_m > X * length_km * 1000) is left out first: N, P_cut and the kept set are
+then over the ruptures that pass (the build's set, ruptures_all.bin, keeps them all). A build made before Build computed P (2026-12-14) has no ruptures_all_relp.bin: rebuild it. The jump-distance
 thinning (P = exp(-R / 3 km), 2026-12-11 to 12-14) and relative_p.py (the same P computed after the build, 12-14) are
 retired: check their runs with the code of their own commit.
 
-    python thinning.py RUN_DIR GEOM_DIR FAULT_SECTIONS [--tol MAPPING_TOL_KM]
+    python thinning.py RUN_DIR GEOM_DIR FAULT_SECTIONS [--tol MAPPING_TOL_KM] [--max-jump-ratio X]
 reads RUN_DIR/ruptures_all.bin (the build) and ruptures_all_relp.bin, and writes in RUN_DIR:
     ruptures.bin        the kept ruptures, in the build's order, in the same format
     thinning.npz        kept (the kept ruptures' indices in ruptures_all.bin, ascending; row k of ruptures.bin is
-                        kept[k]); source ('build'), P_sum, N, P_cut, log10_P_cut
+                        kept[k]); source ('build'), P_sum, N, P_cut, log10_P_cut; max_jump_ratio (0: none), n_over_ratio
     scalars_all.npz     per rupture of ruptures_all.bin: R_m (total jump, metres, integer), M, length_km (on-fault
                         trace length), n_faults
     thinning.log        the summary
@@ -149,20 +152,33 @@ def read_relp(run):
     return np.fromfile(f, dtype='>f8').astype(np.float64), 'build'
 
 
-def thin_weights(P):
-    """The kept rows (ascending), sum of P, N and P_cut for P per rupture: every rupture with P >= the N-th highest."""
-    P_sum = math.fsum(P.tolist())
+def ratio_ok(R_m, length_km, ratio):
+    """The ruptures that pass the jump-to-length filter: total jump (metres) at most ratio x on-fault length; all if no ratio."""
+    if not ratio:
+        return np.ones(len(R_m), bool)
+    return R_m <= ratio * length_km * 1000.0
+
+
+def thin_weights(P, ok=None):
+    """The kept rows (ascending), sum of P, N and P_cut for P per rupture, over the ruptures ok (all if None): every one
+    of them with P >= the N-th highest."""
+    if ok is None:
+        ok = np.ones(len(P), bool)
+    Po = P[ok]
+    P_sum = math.fsum(Po.tolist())
     N = int(round(P_sum))
     if N == 0:
         return np.zeros(0, np.int64), P_sum, 0, math.inf
-    cut = float(-np.partition(-P, N - 1)[N - 1])
-    return np.flatnonzero(P >= cut), P_sum, N, cut
+    cut = float(-np.partition(-Po, N - 1)[N - 1])
+    return np.flatnonzero(ok & (P >= cut)), P_sum, N, cut
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('run'); ap.add_argument('geom'); ap.add_argument('fault_sections')
     ap.add_argument('--tol', type=float, default=0.15, help='MAPPING_TOL_KM: junctions (a junction jump counts 0)')
+    ap.add_argument('--max-jump-ratio', type=float, default=0.0,
+                    help='leave out ruptures whose total jump exceeds this times their on-fault length (0: none)')
     a = ap.parse_args()
     lines = []
     def log(s):
@@ -176,11 +192,15 @@ def main():
     P, src = read_relp(a.run)
     if len(P) != n:
         raise SystemExit(f'the relative P ({src}) has {len(P):,} ruptures, ruptures_all.bin {n:,}')
-    q, P_sum, N, cut = thin_weights(P)
+    ok = ratio_ok(R, Lt, a.max_jump_ratio)
+    if a.max_jump_ratio:
+        log(f'total jump at most {a.max_jump_ratio:g} x on-fault length: {int((~ok).sum()):,} of {n:,} ruptures left out '
+            f'(sum of their P {math.fsum(P[~ok].tolist()):,.2f})')
+    q, P_sum, N, cut = thin_weights(P, ok)
     np.savez(os.path.join(a.run, 'thinning.npz'), kept=q.astype(np.int32), source=src, P_sum=P_sum, N=N, P_cut=cut,
-             log10_P_cut=math.log10(cut) if cut > 0 else -math.inf)
-    log(f'relative Coulomb P ({src}): sum {P_sum:,.2f} over {n:,} ruptures, N = {N:,}; P_cut (the N-th highest P) '
-        f'{cut:.4g}: {int((P > cut).sum()):,} above it, {int((P == cut).sum()):,} at it (all kept); '
+             log10_P_cut=math.log10(cut) if cut > 0 else -math.inf, max_jump_ratio=a.max_jump_ratio, n_over_ratio=int((~ok).sum()))
+    log(f'relative Coulomb P ({src}): sum {P_sum:,.2f} over {int(ok.sum()):,} ruptures, N = {N:,}; P_cut (the N-th highest P) '
+        f'{cut:.4g}: {int((ok & (P > cut)).sum()):,} above it, {int((ok & (P == cut)).sum()):,} at it (all kept); '
         f'{int((P == 0).sum()):,} with P = 0; kept with R = 0 {int((R[q] == 0).sum()):,} of {int((R == 0).sum()):,}')
     out = gather(buf, so, q); out.byteswap(inplace=True); out.tofile(os.path.join(a.run, 'ruptures.bin'))
     log(f'kept {len(q):,} of {n:,} ruptures ({len(q) / n:.2%}) in {time.time() - t0:.0f} s')

@@ -31,11 +31,12 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    the Gibbs workflow checks them.
 6. The thinning (scripts/thinning.py; runs with ruptures_all.bin and thinning.npz): parts 1-3 then check the build's own
    set, ruptures_all.bin, and part 2 the thinned ruptures.bin too; here: the relative Coulomb P (2026-12-14), which Build
-   writes as ruptures_all_relp.bin: N = round(sum of P), P_cut (the N-th highest P) and the kept set (every rupture with
-   P >= P_cut) recomputed; ruptures.bin the kept rows of ruptures_all.bin; the P of 50 sampled ruptures (20 with the small sample) recomputed, to
+   writes as ruptures_all_relp.bin: the jump-to-length filter (thinning.npz max_jump_ratio: total jump at most that times
+   the on-fault length; 0 or absent: none), then N = round(sum of P), P_cut (the N-th highest P) and the kept set (every
+   passing rupture with P >= P_cut) over the passing ruptures recomputed; ruptures.bin the kept rows of ruptures_all.bin; the P of 50 sampled ruptures (20 with the small sample) recomputed, to
    the bit, by the reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of: the best P
    over every path that builds it); the total jumps thinning.py computed (scalars_all.npz) against the reference's at
-   part 3's sample; M against log10(area) + 4.2 on 20,000 ruptures. A run thinned by a retired thinning (Jaccard,
+   part 3's sample; M against log10(area) + 4.2 and the on-fault length against the subsection lengths on 20,000 ruptures. A run thinned by a retired thinning (Jaccard,
    2026-12-10 to 12-11; jump distance, 12-11 to 12-14; relative_p.py, 12-14) is flagged: check it with the code of its
    own commit.
 Selectall (2026-12-10) and the width rule (2026-12-11): the reference builds with them as settings.json records them. A run with the length rule (2026-12-08
@@ -417,10 +418,11 @@ def check_export(run, st, flat, lens, say, flags):
                        if not miss and not bad else 'see the flags'))
 
 
-def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1):
-    """The relative-P thinning: N, P_cut and the kept set recomputed (plain numpy) from Build's P (ruptures_all_relp.bin);
-    then the P of n_relp sampled ruptures recomputed by the reference builder's walk kept within each rupture's
-    subsections (ReferenceBuild.pmax_of), to the bit."""
+def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1, R=None, Lt=None):
+    """The relative-P thinning: the jump-to-length filter (thinning.npz max_jump_ratio, 0 or absent: none; total jump R_m
+    at most that times length_km, from scalars_all.npz), then N, P_cut and the kept set over the ruptures that pass,
+    recomputed (plain numpy) from Build's P (ruptures_all_relp.bin); then the P of n_relp sampled ruptures recomputed by
+    the reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of), to the bit."""
     f = os.path.join(run, 'ruptures_all_relp.bin')
     if not os.path.exists(f):
         bad.append('ruptures_all_relp.bin (Build\'s relative P) not found')
@@ -429,17 +431,25 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
     if len(P) != n:
         bad.append(f'ruptures_all_relp.bin has {len(P):,} ruptures for {n:,}')
         return
-    P_sum = math.fsum(P.tolist())
+    ratio = float(t['max_jump_ratio']) if 'max_jump_ratio' in t.files else 0.0
+    ok = R <= ratio * Lt * 1000.0 if ratio else np.ones(n, bool)
+    if ratio:
+        say(f'  total jump at most {ratio:g} x on-fault length: {int((~ok).sum()):,} of {n:,} ruptures left out')
+        if 'n_over_ratio' in t.files and int(t['n_over_ratio']) != int((~ok).sum()):
+            bad.append(f'{int((~ok).sum()):,} ruptures over the jump-to-length ratio recomputed; thinning.npz '
+                       f'{int(t["n_over_ratio"]):,}')
+    Po = P[ok]
+    P_sum = math.fsum(Po.tolist())
     N = int(round(P_sum))
-    cut = float(np.sort(P)[::-1][N - 1]) if N else math.inf
-    want = np.flatnonzero(P >= cut)
-    say(f'  relative Coulomb P (Build): sum {P_sum:,.3f}, N = {N:,}, {int((P == cut).sum()):,} at P_cut {cut:.4g}; '
-        f'kept {len(kept):,} of {n:,}; P = 0 for {int((P == 0).sum()):,}')
+    cut = float(np.sort(Po)[::-1][N - 1]) if N else math.inf
+    want = np.flatnonzero(ok & (P >= cut))
+    say(f'  relative Coulomb P (Build): sum {P_sum:,.3f} over {len(Po):,} ruptures, N = {N:,}, '
+        f'{int((Po == cut).sum()):,} at P_cut {cut:.4g}; kept {len(kept):,} of {n:,}; P = 0 for {int((P == 0).sum()):,}')
     if abs(P_sum - float(t['P_sum'])) > 1e-6 * max(1.0, P_sum) or N != int(t['N']) or cut != float(t['P_cut']):
         bad.append(f'sum of P, N, P_cut recomputed {P_sum:.6f}, {N}, {cut}; thinning.npz {float(t["P_sum"]):.6f}, '
                    f'{int(t["N"])}, {float(t["P_cut"])}')
     if not np.array_equal(want, kept):
-        bad.append(f'the kept set is not every rupture with P >= P_cut: {len(np.setdiff1d(want, kept)):,} missing, '
+        bad.append(f'the kept set is not every passing rupture with P >= P_cut: {len(np.setdiff1d(want, kept)):,} missing, '
                    f'{len(np.setdiff1d(kept, want)):,} extra')
     if ref is None or ref.connection != 'bestpair':
         return
@@ -454,9 +464,10 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
 
 
 def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=20000, ref=None, n_relp=200, threads=1):
-    """6. The thinning: Build's relative P, N = round(sum of P), every rupture with P at least the N-th highest kept;
-    recomputed here, plain numpy; ruptures.bin the kept rows; P against the reference's at a sample; thinning.py's total
-    jumps against the reference's; M against log10(area) + 4.2 on a sample."""
+    """6. The thinning: the jump-to-length filter, then Build's relative P, N = round(sum of P), every passing rupture
+    with P at least the N-th highest kept; recomputed here, plain numpy; ruptures.bin the kept rows; P against the
+    reference's at a sample; thinning.py's total jumps against the reference's; M against log10(area) + 4.2 and the
+    on-fault length against the subsection lengths on a sample."""
     say('6. THE THINNING (thinning.npz, scripts/thinning.py)')
     t = np.load(os.path.join(run, 'thinning.npz'))
     sc = np.load(os.path.join(run, 'scalars_all.npz'))
@@ -477,10 +488,11 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=
             bad.append(f'{nd:,} rows of ruptures.bin are not the kept rows of ruptures_all.bin')
     R = sc['R_m'].astype(np.int64)
     Msc = sc['M']
-    if len(R) != n:
+    Lt = sc['length_km']
+    if len(R) != n or len(Lt) != n:
         bad.append(f'scalars_all.npz has {len(R):,} rows for {n:,} ruptures')
     else:
-        check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads)
+        check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads, R, Lt)
     # thinning.py's total jumps against the reference's (part 3's sample)
     if len(R) == n and cums:
         q = np.array(sorted(cums))
@@ -492,14 +504,20 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
     from section_areas import section_areas
     area = np.array(section_areas(st['fault_sections']))
+    slen = np.array(section_areas(st['fault_sections'], lengths=True))
     rng = np.random.default_rng(seed)
-    merr = 0.0
-    smp = rng.choice(n, min(n_mag, n), replace=False) if len(Msc) == n else []
+    merr = lerr = 0.0
+    smp = rng.choice(n, min(n_mag, n), replace=False) if len(Msc) == n and len(Lt) == n else []
     for x in smp:
-        merr = max(merr, abs(math.log10(float(area[sorted(set(rupture(buf, off, x)))].sum())) + 4.2 - Msc[x]))
-    say(f'  {len(smp):,} ruptures: M against log10(area) + 4.2, largest difference {merr:.1e}')
+        ss = sorted(set(rupture(buf, off, x)))
+        merr = max(merr, abs(math.log10(float(area[ss].sum())) + 4.2 - Msc[x]))
+        lerr = max(lerr, abs(float(slen[ss].sum()) - Lt[x]) / max(Lt[x], 1e-9))
+    say(f'  {len(smp):,} ruptures: M against log10(area) + 4.2, largest difference {merr:.1e}; on-fault length against '
+        f'the subsection lengths, largest relative difference {lerr:.1e}')
     if merr > 1e-9:
         bad.append(f'M off by {merr:.1e}')
+    if lerr > 1e-9:
+        bad.append(f'on-fault length (scalars_all.npz length_km) off by {lerr:.1e} (relative)')
     flags += [f'thinning: {b}' for b in bad]
     if not bad:
         say('  the thinning: consistent')

@@ -44,13 +44,15 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    `indices.csv` the same ruptures as `ruptures.bin`, in order of travel; the build's own fault sections; average slips
    as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9).
 6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`): the relative Coulomb thinning (2026-12-14),
-   from Build's P (`ruptures_all_relp.bin`). N = round(ΣP) (by `math.fsum`), P_cut (the N-th highest P) and the kept
-   set (every rupture with P ≥ P_cut) recomputed in plain numpy; `ruptures.bin` the kept rows of `ruptures_all.bin`;
+   from Build's P (`ruptures_all_relp.bin`). The jump-to-length filter (`thinning.npz` `max_jump_ratio`; 0 or absent:
+   none) recomputed from `scalars_all.npz` (R_m ≤ ratio × length_km × 1000), then N = round(ΣP) (by `math.fsum`), P_cut
+   (the N-th highest P) and the kept set (every passing rupture with P ≥ P_cut) over the passing ruptures, in plain numpy; `ruptures.bin` the kept rows of `ruptures_all.bin`;
    the relative P of 50 sampled ruptures (20 with the small sample) recomputed, to the bit, by the reference builder's own walk kept within each
    rupture's subsections (`Reference.pmax_of`: the highest P over every path that builds it; only paths that can build it
    are walked: from an end of a fault's run, landing only at a run's end, leaving a fault only once its run is covered;
    each step's options still judged against the whole fault model); thinning.py's total jumps (`scalars_all.npz`) against the reference's at part 3's sampled ruptures;
-   M against log10(area) + 4.2 on 20,000 ruptures. A run thinned by a retired thinning (Jaccard, 2026-12-10 to 12-11;
+   M against log10(area) + 4.2, and the on-fault length (`length_km`) against the summed subsection lengths, on 20,000
+   ruptures. A run thinned by a retired thinning (Jaccard, 2026-12-10 to 12-11;
    jump distance, 12-11 to 12-14; `relative_p.py`, 12-14) is flagged: check it with the code of its own commit. Parts 3
    and 6 spread their samples over `--threads` processes (default: every core).
 
