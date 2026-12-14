@@ -173,6 +173,12 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     counts = dict(emitted=int(m.group(1)), unique=int(m.group(2)), tests=int(m.group(3)), passed=int(m.group(4)))
     mw = re.search(r'width rule \(total\): (\d+) of \d+ ruptures removed', r.stdout)   # (unique: before the removal)
     counts['width_removed'] = int(mw.group(1)) if mw else 0
+    rp = os.path.join(tmp, 'java_relp.bin')                     # the relative Coulomb P per rupture ('bestpair', 2026-12-14)
+    counts['relp'] = None
+    if os.path.exists(rp):
+        import numpy as np
+        counts['relp'] = np.fromfile(rp, dtype='>f8').astype(float)
+        os.remove(rp)
     return (read_ruptures(out), counts), r.stdout
 
 
@@ -190,6 +196,17 @@ def compare(java, ref):
     for k in ('emitted', 'unique', 'tests', 'passed', 'width_removed'):
         if jc[k] != rc[k]:
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
+    # the relative Coulomb P ('bestpair', 2026-12-14): each rupture's, to the bit (the same sums, medians and products)
+    pm = getattr(ref, 'pmax', None)
+    if ref.connection == 'bestpair' and a == b:
+        jp = jc.get('relp')
+        if jp is None or len(jp) != len(jr):
+            problems.append('relative P: Build wrote none, or not one per rupture')
+        else:
+            bad = [(float(x), pm[tuple(sorted(r))]) for r, x in zip(jr, jp) if x != pm[tuple(sorted(r))]]
+            if bad:
+                rel = max(abs(x - y) / max(abs(y), 1e-300) for x, y in bad)
+                problems.append(f'relative P: {len(bad)} of {len(jr)} ruptures differ (largest relative difference {rel:.1e}; e.g. Build {bad[0][0]!r}, reference {bad[0][1]!r})')
     # the stored path (2026-12-09): each set is stored by a path with its smallest total jump, as the reference walks them
     # (the unused order-of-travel lines here before checked nothing)
     best = getattr(ref, 'best', None)
@@ -245,7 +262,7 @@ def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=
                 problems, rc = compare(java, ref)
             ok = not problems
             results.append(dict(case=name, subset=sub, config=cfg, ok=ok, problems=problems, reference=rc,
-                                java=java[1] if java else None, java_s=round(t1 - t0, 1), ref_s=round(t2 - t1, 1)))
+                                java={k: v for k, v in java[1].items() if k != 'relp'} if java else None, java_s=round(t1 - t0, 1), ref_s=round(t2 - t1, 1)))
             log(f'  {"PASS" if ok else "FAIL"}  {name:32s} {sub:10s} unique {rc.get("unique", "-"):>6}  '
                 f'tests {rc.get("tests", "-"):>7}  ({t1 - t0:.0f} s / {t2 - t1:.0f} s)' + ('' if ok else '  ' + '; '.join(problems)))
             if stop_on_fail and not ok:

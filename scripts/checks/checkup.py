@@ -21,16 +21,15 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
 5. The exported rupture set, rupture_set/ (2026-12-08; what the Gibbs sampler reads): the files an NZSHM22 rupture set
    has; indices.csv the same ruptures as ruptures.bin, in order of travel; the build's fault sections; average slips as
    the Gibbs workflow checks them.
-6. The thinning (2026-12-11; runs with ruptures_all.bin and thinning.npz, scripts/thinning.py): parts 1-3 then check the
-   build's own set, ruptures_all.bin, and part 2 the thinned ruptures.bin too; here: the rule recomputed from
-   scalars_all.npz (sum of P = exp(-R / r0), N, R_cut the N-th smallest R, the kept set every rupture with R <= R_cut);
-   ruptures.bin the kept rows of ruptures_all.bin; the total jumps thinning.py computed against the reference's at the
-   sampled ruptures of part 3; M against log10(area) + 4.2 on 20,000 ruptures. A run thinned by the Jaccard thinning
-   (2026-12-10 to 2026-12-11, retired) is flagged: check it with the code of its own commit.
-   The relative Coulomb thinning (2026-12-14; thinning.npz with log10_P_cut, relative_p.npz from scripts/relative_p.py):
-   N, P_cut and the kept set recomputed from relative_p.npz (every rupture with P >= the N-th highest P), its P the
-   higher of the two orders (the reversed only where buildable), and the relative P of 200 sampled ruptures, both orders,
-   recomputed with the reference builder's plans (relp_reference), with the stored order's switches all planned.
+6. The thinning (scripts/thinning.py; runs with ruptures_all.bin and thinning.npz): parts 1-3 then check the build's own
+   set, ruptures_all.bin, and part 2 the thinned ruptures.bin too; here: the relative Coulomb P (2026-12-14), which Build
+   writes as ruptures_all_relp.bin: N = round(sum of P), P_cut (the N-th highest P) and the kept set (every rupture with
+   P >= P_cut) recomputed; ruptures.bin the kept rows of ruptures_all.bin; the P of 200 sampled ruptures recomputed, to
+   the bit, by the reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of: the best P
+   over every path that builds it); the total jumps thinning.py computed (scalars_all.npz) against the reference's at
+   part 3's sample; M against log10(area) + 4.2 on 20,000 ruptures. A run thinned by a retired thinning (Jaccard,
+   2026-12-10 to 12-11; jump distance, 12-11 to 12-14; relative_p.py, 12-14) is flagged: check it with the code of its
+   own commit.
 Selectall (2026-12-10) and the width rule (2026-12-11): the reference builds with them as settings.json records them. A run with the length rule (2026-12-08
 to 2026-12-11, retired) is refused: check it with the code of its own commit. So is a run with JUMP_LIMIT 'stress' or
 STRESS_TEST 'cff_01_C' (both removed 2026-12-14), and a 'bestpair' or 'beststress' run ranked before 2026-12-14 (by
@@ -66,10 +65,9 @@ def _switch_job(q):
     return v, k, sc, info.get('cum', [])
 
 
-def _relp_job(x):
-    """Part 6 for one sampled rupture: its relative P by the reference, in its stored order and reversed."""
-    r = rupture(_G['buf'], _G['off'], x)
-    return relp_reference(_G['ref'], r) + relp_reference(_G['ref'], r[::-1])
+def _pmax_job(x):
+    """Part 6 for one sampled rupture: its relative P by the reference's walk kept within its subsections."""
+    return _G['ref'].pmax_of(rupture(_G['buf'], _G['off'], x))
 
 
 def pmap(fn, items, threads):
@@ -367,165 +365,56 @@ def check_export(run, st, flat, lens, say, flags):
                        if not miss and not bad else 'see the flags'))
 
 
-def relp_reference(ref, r):
-    """The relative Coulomb probability of rupture r in this order of travel (relative_p.py's rule), recomputed with the
-    reference builder: (log10 P, -inf for P = 0; every switch one of bestpair's planned options). relative_p.py's
-    conventions: a run's direction is unknown while it has one subsection; then its plan is made at that subsection in
-    both directions (per landing fault the higher score; direction 0 first), its direction in the path forward (0)."""
-    W, par = ref.W, ref.W.parent
-    rs = runs_of(r, par)
-    rdir = [run_direction(x, W) for x in rs]
-    start = np.cumsum([0] + [len(x) for x in rs])
-    dirs = [rdir[k] if rdir[k] is not None else 0 for k in range(len(rs)) for _ in rs[k]]
-    logp, planned, cum, hist, plans = 0.0, True, 0, [], {}
-
-    def plan(k, dk):
-        """Fault k's plan, entered with direction dk (None: unknown), as {landing fault: (departure, landing,
-        {direction: (jump, takeable)}, score)}."""
-        if (k, dk) in plans:
-            return plans[(k, dk)]
-        pref0 = list(r[:start[k] + 1]); s0 = pref0[-1]; vis = {par[x] for x in pref0}
-        merged = {}
-        if dk is not None:
-            pl = ref.plan(pref0, dirs[:start[k]] + [dk], vis, s0, dk, cum, tuple(hist))
-            for dep, lst in pl.items():
-                path = list(pref0)
-                while path[-1] != dep:
-                    path.append(W.next[path[-1]] if dk == 0 else W.prev[path[-1]])
-                for j in dict.fromkeys(x[0] for x in lst):
-                    merged[par[j]] = (dep, j, {e: (dm, tk) for jj, e, dm, tk in lst if jj == j}, ref.score((j,), path))
-        else:                                          # at s0 only, in each direction (as Build's plan.ln scan in relative_p)
-            for dd in (0, 1):
-                ds = dirs[:start[k]] + [dd]
-                scored = set()
-                for (j, e), dm in zip(ref.cand[(s0, dd)], ref.candm[(s0, dd)]):
-                    if par[j] in vis or not ref.has_stiff(j) or j in scored:
-                        continue
-                    if not any(ref.run_ok(jj, ee) and ref.whole_ok(pref0, ds, jj, ee) and ref.detour_ok(tuple(hist), cum, jj, mm)
-                               for (jj, ee), mm in zip(ref.cand[(s0, dd)], ref.candm[(s0, dd)]) if jj == j):
-                        continue
-                    scored.add(j)
-                    ve, v, okd = ref.score_dirs(s0, dd, j, pref0, ds, tuple(hist), cum)
-                    if v is None:
-                        continue
-                    b = merged.get(par[j])
-                    if b is None or v > b[3]:
-                        es = {ee: (mm, ee in okd) for (jj, ee), mm in zip(ref.cand[(s0, dd)], ref.candm[(s0, dd)])
-                              if jj == j and ve.get(ee) is not None}
-                        merged[par[j]] = (s0, j, es, v)
-        plans[(k, dk)] = merged
-        return merged
-
-    def passes(x, prefix):
-        if x < 0 or not W.ins[x] or not ref.has_stiff(x):
-            return None
-        m1, m2 = ref.score((x,), prefix), ref.score((x,), prefix[:-1])
-        return m1 if min(m1, m2) >= ref.thr else None
-
-    def ratio(v, mx):
-        return 0.0 if v == mx else (math.log10(v / mx) if v > 0 and mx > 0 else -math.inf)
-
-    for q in range(1, len(r)):
-        prefix = list(r[:q]); s, t = r[q - 1], r[q]
-        k = int(np.searchsorted(start, q - 1, side='right')) - 1         # the fault of s
-        c = q - start[k]
-        cont = par[t] == par[s]
-        if q < 2 or c < min(ref.minper, int(W.psize[s])):
-            if not cont:
-                planned = False; logp = -math.inf
-            continue
-        if cont and k == 0:
-            continue
-        dk = rdir[k] if c >= 2 else None
-        opts = {f: (j, {e: dm for e, (dm, tk) in es.items() if tk and ref.fits(cum, dm, s)}, v)
-                for f, (dep, j, es, v) in plan(k, dk).items() if dep == s}
-        opts = {f: o for f, o in opts.items() if o[1]}
-        mx = max((v for _, _, v in opts.values()), default=-math.inf)
-        if cont:
-            vc = passes(t, prefix)
-            logp += ratio(vc, max(mx, vc)) if vc is not None else -math.inf
-            continue
-        if dk is not None:
-            vc = passes(W.next[s] if dk == 0 else W.prev[s], prefix)
-            if vc is not None:
-                mx = max(mx, vc)
-        o = opts.get(par[t]); e = rdir[k + 1]
-        if o is None or o[0] != t or (e is not None and e not in o[1]):
-            planned = False; logp = -math.inf
-        else:
-            logp += ratio(o[2], mx)
-        ds_ = [rdir[k]] if rdir[k] is not None else [0, 1]
-        es_ = [e] if e is not None else [0, 1]
-        junc = any((s, 1 if d_ == 0 else 0, t, 0 if e_ == 0 else 1) in ref.junction for d_ in ds_ for e_ in es_)
-        pm = {}
-        for f, (_, _, es, _) in plan(k, dk).items():
-            for dm_, tk in es.values():
-                if tk:
-                    pm[f] = min(pm.get(f, dm_), dm_)
-        hist.append((s, cum, pm))
-        cum += 0 if junc else ref.jumpm[(s, t)]
-    return logp, planned
-
-
 def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1):
-    """The relative-P thinning: N, P_cut and the kept set recomputed from relative_p.npz (plain numpy); relative_p.npz's P
-    against relp_reference at n_relp sampled ruptures, both orders, and the combination."""
-    z = np.load(os.path.join(run, 'relative_p.npz'))
-    L = z['logP']
-    if len(L) != n:
-        bad.append(f'relative_p.npz has {len(L):,} ruptures for {n:,}')
+    """The relative-P thinning: N, P_cut and the kept set recomputed (plain numpy) from Build's P (ruptures_all_relp.bin);
+    then the P of n_relp sampled ruptures recomputed by the reference builder's walk kept within each rupture's
+    subsections (ReferenceBuild.pmax_of), to the bit."""
+    f = os.path.join(run, 'ruptures_all_relp.bin')
+    if not os.path.exists(f):
+        bad.append('ruptures_all_relp.bin (Build\'s relative P) not found')
         return
-    P_sum = math.fsum((10.0 ** L).tolist())
+    P = np.fromfile(f, dtype='>f8').astype(np.float64)
+    if len(P) != n:
+        bad.append(f'ruptures_all_relp.bin has {len(P):,} ruptures for {n:,}')
+        return
+    P_sum = math.fsum(P.tolist())
     N = int(round(P_sum))
-    srt = np.sort(L)[::-1]
-    cut = float(srt[N - 1]) if N else math.inf
-    want = np.flatnonzero(L >= cut)
-    say(f'  relative Coulomb P: sum {P_sum:,.3f}, N = {N:,}, P_cut {10 ** cut:.4g}, {int((L == cut).sum()):,} at it; '
-        f'kept {len(kept):,} of {n:,}; P = 0 for {int(np.isneginf(L).sum()):,}')
-    if abs(P_sum - float(t['P_sum'])) > 1e-6 * max(1.0, P_sum) or N != int(t['N']) or cut != float(t['log10_P_cut']):
+    cut = float(np.sort(P)[::-1][N - 1]) if N else math.inf
+    want = np.flatnonzero(P >= cut)
+    say(f'  relative Coulomb P (Build): sum {P_sum:,.3f}, N = {N:,}, {int((P == cut).sum()):,} at P_cut {cut:.4g}; '
+        f'kept {len(kept):,} of {n:,}; P = 0 for {int((P == 0).sum()):,}')
+    if abs(P_sum - float(t['P_sum'])) > 1e-6 * max(1.0, P_sum) or N != int(t['N']) or cut != float(t['P_cut']):
         bad.append(f'sum of P, N, P_cut recomputed {P_sum:.6f}, {N}, {cut}; thinning.npz {float(t["P_sum"]):.6f}, '
-                   f'{int(t["N"])}, {float(t["log10_P_cut"])}')
+                   f'{int(t["N"])}, {float(t["P_cut"])}')
     if not np.array_equal(want, kept):
         bad.append(f'the kept set is not every rupture with P >= P_cut: {len(np.setdiff1d(want, kept)):,} missing, '
                    f'{len(np.setdiff1d(kept, want)):,} extra')
-    Ls, Lr, rok = z['logP_stored'], z['logP_reversed'], z['reversed_ok']
-    comb = np.where(rok, np.maximum(Ls, Lr), Ls)
-    if not np.array_equal(comb, L):
-        bad.append('logP is not the higher of the two orders (the reversed only where buildable)')
     if ref is None or ref.connection != 'bestpair':
         return
     rng = np.random.default_rng(seed + 7)
     smp = np.sort(rng.choice(n, min(n_relp, n), replace=False))
-    mis = []
     _G.update(ref=ref, buf=buf, off=off)
-    for x, (a, pa, b, pb) in zip(smp, pmap(_relp_job, smp, threads)):
-        for nm, got, want_ in (('stored', Ls[x], a), ('reversed', Lr[x], b)):
-            if not ((math.isinf(got) and math.isinf(want_)) or abs(got - want_) <= 1e-9):
-                mis.append((int(x), nm, float(got), want_))
-        if not pa:
-            mis.append((int(x), 'stored order: a switch not planned', 0, 0))
-        if pb != bool(rok[x]):
-            mis.append((int(x), 'reversed order buildable', bool(rok[x]), pb))
-    say(f'  relative P against the reference builder\'s plans at {len(smp):,} sampled ruptures, both orders: '
+    mis = [(int(x), float(P[x]), w) for x, w in zip(smp, pmap(_pmax_job, smp, threads)) if w is None or P[x] != w]
+    say(f'  relative P against the reference builder\'s walk within each of {len(smp):,} sampled ruptures: '
         f'{len(mis)} differ' + (f'; e.g. {mis[:3]}' if mis else ''))
     if mis:
         bad.append(f'{len(mis)} relative P values differ from the reference\'s ({len(smp):,} ruptures sampled)')
 
 
 def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=20000, ref=None, n_relp=200, threads=1):
-    """6. The thinning: P = exp(-R / r0), N = round(sum of P), every rupture with R at most the N-th smallest R kept;
-    recomputed here from scalars_all.npz, plain numpy; ruptures.bin the kept rows; thinning.py's total jumps against the
-    reference's; M against log10(area) + 4.2 on a sample."""
+    """6. The thinning: Build's relative P, N = round(sum of P), every rupture with P at least the N-th highest kept;
+    recomputed here, plain numpy; ruptures.bin the kept rows; P against the reference's at a sample; thinning.py's total
+    jumps against the reference's; M against log10(area) + 4.2 on a sample."""
     say('6. THE THINNING (thinning.npz, scripts/thinning.py)')
     t = np.load(os.path.join(run, 'thinning.npz'))
     sc = np.load(os.path.join(run, 'scalars_all.npz'))
     kept = t['kept'].astype(np.int64)
     n = len(off)
     bad = []
-    if 'R_cut_m' not in t.files and 'log10_P_cut' not in t.files:
-        flags.append('thinning: thinning.npz is from the Jaccard thinning (retired 2026-12-11): check it with the code of its own commit')
+    if 'source' not in t.files or str(t['source']) != 'build':
+        flags.append('thinning: thinning.npz is from a retired thinning (Jaccard, 2026-12-10 to 12-11; jump distance, '
+                     '12-11 to 12-14; relative_p.py, 12-14): check it with the code of its own commit')
         return
-    relp = 'log10_P_cut' in t.files
     if np.any(np.diff(kept) <= 0) or (len(kept) and (kept[0] < 0 or kept[-1] >= n)):
         bad.append('kept is not ascending rows of ruptures_all.bin, each once')
     if len(toff) != len(kept):
@@ -538,28 +427,8 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=
     Msc = sc['M']
     if len(R) != n:
         bad.append(f'scalars_all.npz has {len(R):,} rows for {n:,} ruptures')
-    elif relp:
-        check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads)
     else:
-        # the rule, recomputed: the sum of P (math.fsum over each R's count), N, the N-th smallest R, the kept set
-        r0 = float(t['r0_km'])
-        vals, cnt = np.unique(R, return_counts=True)
-        P_sum = math.fsum((cnt * np.exp(-vals / (r0 * 1000.0))).tolist())
-        N = int(round(P_sum))
-        R_cut = int(vals[np.searchsorted(np.cumsum(cnt), N)]) if N else -1
-        want = np.flatnonzero(R <= R_cut)
-        say(f'  P = exp(-R / {r0:g} km): sum {P_sum:,.3f}, N = {N:,}, R_cut {R_cut / 1000:.3f} km, '
-            f'{int((R == R_cut).sum()):,} at R_cut; kept {len(kept):,} of {n:,}')
-        if r0 != 3.0:
-            say(f'  (r0 {r0:g} km, not the default 3 km)')
-        if abs(P_sum - float(t['P_sum'])) > 1e-6 * max(1.0, P_sum) or N != int(t['N']) or R_cut != int(t['R_cut_m']):
-            bad.append(f'sum of P, N, R_cut recomputed {P_sum:.6f}, {N}, {R_cut}; thinning.npz {float(t["P_sum"]):.6f}, '
-                       f'{int(t["N"])}, {int(t["R_cut_m"])}')
-        if not np.array_equal(want, kept):
-            bad.append(f'the kept set is not every rupture with R <= R_cut: {len(np.setdiff1d(want, kept)):,} missing, '
-                       f'{len(np.setdiff1d(kept, want)):,} extra')
-        if N and not (int((R < R_cut).sum()) < N <= len(want)):
-            bad.append(f'R_cut is not the N-th smallest R')
+        check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads)
     # thinning.py's total jumps against the reference's (part 3's sample)
     if len(R) == n and cums:
         q = np.array(sorted(cums))

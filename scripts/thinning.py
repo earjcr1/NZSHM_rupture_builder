@@ -1,31 +1,23 @@
-"""Thinning: a Build rupture set cut down to its most probable ruptures, as many as its summed probability.
+"""Thinning (2026-12-14): a Build rupture set cut down to its most probable ruptures, as many as its summed probability.
 
-With --weights RUN_DIR/relative_p.npz (2026-12-14, the notebook's thinning): each rupture's P is its relative Coulomb
-probability (relative_p.py). With N = round(sum of P over the whole set), the ruptures sorted by P, highest first, the
-first N are kept, and every rupture whose P equals the N-th's (P_cut) too: the kept set is every rupture with P >= P_cut,
-and does not depend on the build's row order.
+Each rupture's P is its relative Coulomb probability, which Build computes in its walk (Build.java: at every step where a
+switch is allowed, the option taken's model 1 score over the best option's; a rupture's P the highest over the paths
+that build it) and writes beside ruptures_all.bin as ruptures_all_relp.bin, one big-endian double per rupture. With
+N = round(sum of P over the whole set), the ruptures sorted by P, highest first, the first N are kept, and every rupture
+whose P equals the N-th's (P_cut) too: the kept set is every rupture with P >= P_cut, and does not depend on the build's
+row order. A build made before Build computed P (2026-12-14) has no ruptures_all_relp.bin: rebuild it. The jump-distance
+thinning (P = exp(-R / 3 km), 2026-12-11 to 12-14) and relative_p.py (the same P computed after the build, 12-14) are
+retired: check their runs with the code of their own commit.
 
-Without --weights (2026-12-11 to 12-14), the jump-distance weight:
-
-Each rupture's total jump distance R (km; the sum of its jumps' near.csv distances, a junction jump 0, as Build counts it)
-gives it a weight P = exp(-R / r0), r0 = 3 km (Milner et al., 2022). With N = round(sum of P over the whole set), the
-ruptures sorted by P, highest first (R lowest first), the first N are kept; ruptures whose P equals the N-th's (the same R
-to the metre) are kept too, so the kept set is every rupture with R <= R_cut, R_cut the N-th smallest R, and does not
-depend on the build's row order. Single-fault ruptures (R = 0, P = 1) are always kept, since N is at least their number.
-Ruptures of long total jump carry little weight: a larger budget adds to N only exp(-R/r0) per extra rupture, so the kept
-set hardly changes with TOTAL_JUMP_KM once the budget is well past R_cut (on the NZSHM22 fault model R_cut is 3.6 km at
-50 and 70 km budgets, 'single' width rule).
-
-    python thinning.py RUN_DIR GEOM_DIR FAULT_SECTIONS [--tol MAPPING_TOL_KM] [--weights RUN_DIR/relative_p.npz | --r0 KM]
-reads RUN_DIR/ruptures_all.bin (the build) and writes in RUN_DIR:
+    python thinning.py RUN_DIR GEOM_DIR FAULT_SECTIONS [--tol MAPPING_TOL_KM]
+reads RUN_DIR/ruptures_all.bin (the build) and ruptures_all_relp.bin, and writes in RUN_DIR:
     ruptures.bin        the kept ruptures, in the build's order, in the same format
     thinning.npz        kept (the kept ruptures' indices in ruptures_all.bin, ascending; row k of ruptures.bin is
-                        kept[k]); method ('relative_p' or 'distance'), P_sum, N; with --weights P_cut and
-                        log10_P_cut; without, r0_km and R_cut_m (metres)
+                        kept[k]); source ('build'), P_sum, N, P_cut, log10_P_cut
     scalars_all.npz     per rupture of ruptures_all.bin: R_m (total jump, metres, integer), M, length_km (on-fault
                         trace length), n_faults
     thinning.log        the summary
-Memory: about the size of ruptures_all.bin plus 40 bytes per rupture (about 9 GB for the 61-million-rupture 75 km set).
+Memory: about the size of ruptures_all.bin plus 48 bytes per rupture.
 """
 import argparse, math, os, sys, time
 import numpy as np
@@ -148,33 +140,29 @@ def gather(buf, so, q):
     return out
 
 
-def thin_weights(logP):
-    """The kept rows (ascending), sum of P, N and log10 P_cut for log10 P per rupture (-inf for P = 0)."""
-    P_sum = math.fsum((10.0 ** logP).tolist())
+def read_relp(run):
+    """Each rupture's relative Coulomb P (linear), as Build wrote it (ruptures_all_relp.bin)."""
+    f = os.path.join(run, 'ruptures_all_relp.bin')
+    if not os.path.exists(f):
+        raise SystemExit(f'{f} not found: Build writes it for CONNECTION bestpair since 2026-12-14; rebuild the run '
+                         '(another CONNECTION has no relative P, and no thinning)')
+    return np.fromfile(f, dtype='>f8').astype(np.float64), 'build'
+
+
+def thin_weights(P):
+    """The kept rows (ascending), sum of P, N and P_cut for P per rupture: every rupture with P >= the N-th highest."""
+    P_sum = math.fsum(P.tolist())
     N = int(round(P_sum))
     if N == 0:
         return np.zeros(0, np.int64), P_sum, 0, math.inf
-    cut = float(-np.partition(-logP, N - 1)[N - 1])
-    return np.flatnonzero(logP >= cut), P_sum, N, cut
-
-
-def thin(R_m, r0_km):
-    """The kept rows (ascending), sum of P, N and R_cut (metres) for total jumps R_m (metres)."""
-    P = np.exp(-R_m / (r0_km * 1000.0))
-    P_sum = float(P.sum()); del P
-    N = int(round(P_sum))
-    if N == 0:
-        return np.zeros(0, np.int64), P_sum, 0, -1
-    R_cut = int(np.partition(R_m, N - 1)[N - 1])
-    return np.flatnonzero(R_m <= R_cut), P_sum, N, R_cut
+    cut = float(-np.partition(-P, N - 1)[N - 1])
+    return np.flatnonzero(P >= cut), P_sum, N, cut
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('run'); ap.add_argument('geom'); ap.add_argument('fault_sections')
     ap.add_argument('--tol', type=float, default=0.15, help='MAPPING_TOL_KM: junctions (a junction jump counts 0)')
-    ap.add_argument('--weights', help='relative_p.npz (relative_p.py): thin by its relative Coulomb probability')
-    ap.add_argument('--r0', type=float, default=3.0, help='without --weights: r0 (km) of the jump weight P = exp(-R / r0) (default 3, Milner et al., 2022)')
     a = ap.parse_args()
     lines = []
     def log(s):
@@ -185,24 +173,15 @@ def main():
     np.savez(os.path.join(a.run, 'scalars_all.npz'), R_m=R.astype(np.int32), M=M, length_km=Lt, n_faults=nf.astype(np.int16))
     log(f'R and M for {len(R):,} ruptures in {time.time() - t0:.0f} s')
     n = len(R)
-    if a.weights:
-        logP = np.load(a.weights)['logP']
-        if len(logP) != n:
-            raise SystemExit(f'{a.weights} has {len(logP):,} ruptures, ruptures_all.bin {n:,}')
-        q, P_sum, N, cut = thin_weights(logP)
-        np.savez(os.path.join(a.run, 'thinning.npz'), kept=q.astype(np.int32), method='relative_p', P_sum=P_sum, N=N,
-                 log10_P_cut=cut, P_cut=10.0 ** cut)
-        log(f'relative Coulomb P ({os.path.basename(a.weights)}): sum {P_sum:,.2f} over {n:,} ruptures, N = {N:,}; P_cut '
-            f'(the N-th highest P) {10.0 ** cut:.4g}: {int((logP > cut).sum()):,} above it, {int((logP == cut).sum()):,} at it '
-            f'(all kept); {int(np.isneginf(logP).sum()):,} with P = 0; kept with R = 0 {int((R[q] == 0).sum()):,} of '
-            f'{int((R == 0).sum()):,}')
-    else:
-        q, P_sum, N, R_cut = thin(R, a.r0)
-        np.savez(os.path.join(a.run, 'thinning.npz'), kept=q.astype(np.int32), method='distance', r0_km=a.r0, P_sum=P_sum,
-                 N=N, R_cut_m=R_cut)
-        log(f'P = exp(-R / {a.r0:g} km): sum {P_sum:,.2f} over {n:,} ruptures, N = {N:,}; R_cut (the N-th smallest R) '
-            f'{R_cut / 1000:.3f} km: {int((R < R_cut).sum()):,} below it, {int((R == R_cut).sum()):,} at it (all kept); '
-            f'{int((R == 0).sum()):,} with R = 0')
+    P, src = read_relp(a.run)
+    if len(P) != n:
+        raise SystemExit(f'the relative P ({src}) has {len(P):,} ruptures, ruptures_all.bin {n:,}')
+    q, P_sum, N, cut = thin_weights(P)
+    np.savez(os.path.join(a.run, 'thinning.npz'), kept=q.astype(np.int32), source=src, P_sum=P_sum, N=N, P_cut=cut,
+             log10_P_cut=math.log10(cut) if cut > 0 else -math.inf)
+    log(f'relative Coulomb P ({src}): sum {P_sum:,.2f} over {n:,} ruptures, N = {N:,}; P_cut (the N-th highest P) '
+        f'{cut:.4g}: {int((P > cut).sum()):,} above it, {int((P == cut).sum()):,} at it (all kept); '
+        f'{int((P == 0).sum()):,} with P = 0; kept with R = 0 {int((R[q] == 0).sum()):,} of {int((R == 0).sum()):,}')
     out = gather(buf, so, q); out.byteswap(inplace=True); out.tofile(os.path.join(a.run, 'ruptures.bin'))
     log(f'kept {len(q):,} of {n:,} ruptures ({len(q) / n:.2%}) in {time.time() - t0:.0f} s')
     bins = np.floor(M * 10 + 1e-9) / 10

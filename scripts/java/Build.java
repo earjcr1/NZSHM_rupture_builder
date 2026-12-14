@@ -26,6 +26,16 @@
 // some fault the rupture has left had, in the plan made on entering it, a crossing to j's fault shorter than the jumps
 // taken from that fault's departure to j, this one included (as the total counts them: 0 at a junction). The crossing's
 // distance: the shortest of its planned directions that pass the whole-rupture checks (direction, Kagan, no indirect paths). A direct route bestpair would have allowed, shorter: no detour.
+// RELATIVE COULOMB PROBABILITY (2026-12-14, the user's definition; under 'bestpair'): computed in the walk, for the
+// thinning. At every step where a switch is allowed (as for a jump: the cluster has its minimum, two subsections in all),
+// the options are continuing to the next subsection along the fault, where it passes the stress test, and the jumps this
+// fault's plan takes from here (those the walk takes: unvisited fault, the whole-rupture checks, the detour rule, the
+// budget), each scored by model 1's pooled dCFF median (continuing: the next subsection's; a jump: its plan's score). The
+// step's P: the option taken's score over the best option's; continuing that fails the test: 0. Elsewhere, and continuing
+// along the rupture's first fault section, 1. A path's P: the product over its steps; a rupture's (a set of subsections):
+// the highest over the paths that build it (its stored order, its reverse and any other the walk takes). Written beside
+// the output, one big-endian double per rupture in its order (OUT with .bin replaced by _relp.bin). Paths whose P is
+// already 0 skip the options' scores (their extensions are 0 too).
 // TOL (2026-12-07, the user's choice 0.15 km): one mapping tolerance for both the junction test and NOINDIRECT: closer than this,
 // two surfaces or edges are taken as continuous (exact distances from exact_geometry.py, not OpenSHA's 1 km grid).
 // CONNECTION 'beststress' (option 4): at each jump, per landing fault, only the subsection with the highest model 1 pooled
@@ -277,15 +287,20 @@ public class Build {
     try { for (Future<?> f : fs) f.get(); }
     catch (ExecutionException e) { System.err.println("a worker failed: "+e.getCause()); e.getCause().printStackTrace(); System.exit(1); }
     ex.shutdown();
-    long nPaths = 0, nKept = 0;
+    long nPaths = 0, nKept = 0, pZero = 0; double pSum = 0;
     if (out != null) { out.close();
+      boolean relp = CONNECTION.equals("bestpair");
+      String pFile = (outFile.endsWith(".bin") ? outFile.substring(0, outFile.length()-4) : outFile) + "_relp.bin";
       try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(tmp), 1<<20));
-           DataOutputStream fin = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(outFile), 1<<20))) {
+           DataOutputStream fin = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(outFile), 1<<20));
+           DataOutputStream pout = relp ? new DataOutputStream(new BufferedOutputStream(new FileOutputStream(pFile), 1<<20)) : null) {
         short[] buf = new short[4096];
         while (true) { long key; try { key = in.readLong(); } catch (EOFException e) { break; }
           long cm = in.readLong(); int L = in.readShort(); for (int q=0;q<L;q++) buf[q] = in.readShort(); nPaths++;
           if (seen.take(key, cm)) { if (WIDM != null && !WIDSINGLE && cm > meanWidthM(buf, L)) { nWDrop++; continue; }   // WIDTH_RULE 'total'
-            nKept++; fin.writeShort(L); for (int q=0;q<L;q++) fin.writeShort(buf[q]); } } }
+            nKept++; fin.writeShort(L); for (int q=0;q<L;q++) fin.writeShort(buf[q]);
+            if (pout != null) { double pr = seen.pOf(key); pout.writeDouble(pr); pSum += pr; if (pr == 0) pZero++; } } } }
+      if (relp) System.out.printf("relative Coulomb P: sum %.4f over %d ruptures, %d with P = 0 (%s)%n", pSum, nKept, pZero, pFile);
       if (!tmp.delete()) System.err.println("could not delete "+tmp);
       if (nKept + nWDrop != nUnique.get()) throw new IllegalStateException("best-path pass kept "+nKept+" and removed "+nWDrop+" of "+nUnique.get()+" ruptures"); }
     System.out.printf("starts done %d/%d; emitted %d, unique %d; jump tests %d, passed %d; %.0f s%n", Math.min(nextStart.get(),2*n), 2*n,
@@ -485,6 +500,8 @@ public class Build {
     // the stamp at n-1 is unchanged only if no position before it was rewritten (that pops below it, then pushes it again)
     long[] pid = new long[4096]; long pidCtr = 0;
     long[] cumAt = new long[4096];   // the rupture's jump distance so far when each path position was pushed (NOINDIRECT's detour rule)
+    double[] pAt = new double[4096];  // relative P of path[0..q] (bestpair): set by the walk after each push
+    final boolean relp = CONNECTION.equals("bestpair");
     void push(int x) { path[len] = x; pid[len] = ++pidCtr; cumAt[len] = cumM; len++; }
     double[][] cT = new double[n][], cS = new double[n][], qT = new double[n][], qS = new double[n][];
     int[] cN = new int[n]; long[] cI = new long[n], qI = new long[n]; boolean[] qOK = new boolean[n];
@@ -590,13 +607,13 @@ public class Build {
     Walker(LongMin seen, DataOutputStream out, AtomicLong nUnique) { this.seen = seen; this.out = out; this.nUnique = nUnique; }
     // the jump budget and the width rule: true where a jump of dm metres from subsection s may not be taken
     boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M || (WIDSINGLE && dm > WIDM[s]); }
-    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
+    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
     void emit() {
       nEmit.incrementAndGet();
       int[] srt = Arrays.copyOf(path, len); Arrays.sort(srt);
       long h1 = 1469598103934665603L, h2 = 0x9E3779B97F4A7C15L;
       for (int v : srt) { h1 = (h1 ^ v) * 1099511628211L; h2 = Long.rotateLeft(h2 ^ (v * 0xC2B2AE3D27D4EB4FL), 31) * 0x165667B19E3779F9L; }
-      long key = h1 ^ Long.rotateLeft(h2, 17); int r = seen.offer(key, cumM);
+      long key = h1 ^ Long.rotateLeft(h2, 17); int r = seen.offer(key, cumM, relp ? pAt[len-1] : 0);
       if (r == 1) nUnique.incrementAndGet(); else if (r == 2) nImproved.incrementAndGet();
       if (r != 0 && out != null) synchronized (out) { try { out.writeLong(key); out.writeLong(cumM); out.writeShort(len); for (int q=0;q<len;q++) out.writeShort(path[q]); } catch (IOException e) { throw new UncheckedIOException(e); } }
     }
@@ -645,7 +662,7 @@ public class Build {
       Map<Integer, List<double[]>> pl = new HashMap<>();
       for (double[] b : best.values()) { int dep = (int)b[0], j = (int)b[1]; int[] cand_ = cand[dep][d];
         for (int q=0; q<cand_.length; q+=3) if (cand_[q] == j) { int e = cand_[q+1]; if (!ok(b[3+e])) continue;   // only the directions that pass
-          pl.computeIfAbsent(dep, k -> new ArrayList<>()).add(new double[]{j, e, candM[dep][d][q/3], b[5+e]}); } }   // {landing, direction, jump (metres), takeable (1: it passed the whole-rupture checks)}
+          pl.computeIfAbsent(dep, k -> new ArrayList<>()).add(new double[]{j, e, candM[dep][d][q/3], b[5+e], b[2]}); } }   // {landing, direction, jump (metres), takeable (1: it passed the whole-rupture checks), the landing's score}
       return pl; }
     // GLOBAL: the destination's propagation direction within MAXTURN of every subsection's so far (each in its own
     // direction of travel), and its Kagan angle within MAXKAGAN of every fault section's so far
@@ -678,13 +695,25 @@ public class Build {
       if (nEmit.get() > maxEmit || ((nEmit.get() & 0xFFFF) == 0 && System.currentTimeMillis() > deadline)) return;
       if (len >= 2 && clusterOK) emit();
       int nx = d==0 ? nextS[s] : prevS[s];
-      if (nx >= 0 && inSubset[nx]) { pdir[len] = d; push(nx); explore(nx, d, clen+1); len--; }
+      // relative P: where a switch is allowed, the best of the options here (mx) and continuing's score where it passes (vc)
+      double pHere = relp ? pAt[len-1] : 0, mx = Double.NEGATIVE_INFINITY, vc = Double.NaN;
+      boolean scored = relp && pHere > 0 && clusterOK && len >= 2, onFirst = parent[s] == parent[path[0]];
+      if (scored) {
+        List<double[]> js = plans.peek().get(s);
+        if (js != null) for (double[] je : js) { int j = (int)je[0], e = (int)je[1];
+          if (!visitedParent[parent[j]] && globalOK(j, e, len) && detourOK(j, (long)je[2], len) && !over(s, (long)je[2])) mx = Math.max(mx, je[4]); }
+        if (nx >= 0 && inSubset[nx] && RUNOK[nx][d]) { double v = test(RUN[nx][d], len, true); if (ok(v)) { vc = v; mx = Math.max(mx, v); } } }
+      if (nx >= 0 && inSubset[nx]) { pdir[len] = d; push(nx);
+        if (relp) pAt[len-1] = !scored || onFirst ? pHere : (Double.isNaN(vc) ? 0 : pHere * (vc / mx));
+        explore(nx, d, clen+1); len--; }
       if (!clusterOK) return;                     // no switch before the cluster has its minimum
       int[] cl = cand[s][d];
       if (CONNECTION.equals("bestpair")) {          // jumps planned on entering this fault
         List<double[]> js = plans.peek().get(s); if (js == null) return;
         for (double[] je : js) { int j = (int)je[0], e = (int)je[1]; if (visitedParent[parent[j]] || !globalOK(j, e, len) || !detourOK(j, (long)je[2], len)) continue; nPass.incrementAndGet();
-          long dm = (long)je[2]; if (over(s, dm)) continue; cumM += dm; pdir[len] = e; push(j); visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }
+          long dm = (long)je[2]; if (over(s, dm)) continue; cumM += dm; pdir[len] = e; push(j);
+          if (relp) pAt[len-1] = scored ? pHere * (je[4] / mx) : 0;
+          visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }
         return;
       }
       if (CONNECTION.equals("beststress")) {        // per landing fault: only the best-stressed passing subsection
@@ -714,13 +743,15 @@ public class Build {
     }
   }
   // open-addressing map from 64-bit hashes (0 reserved) to the smallest value offered (a set's smallest total jump), grows
-  static class LongMin { long[] t, v; int size; LongMin(int cap) { t = new long[cap]; v = new long[cap]; }
+  static class LongMin { long[] t, v; double[] p; int size; LongMin(int cap) { t = new long[cap]; v = new long[cap]; p = new double[cap]; }
     int slot(long h) { int m = t.length-1, i = (int)(h ^ (h>>>32)) & m; while (t[i] != 0 && t[i] != h) i = (i+1) & m; return i; }
     // 1: new; 2: smaller than the best so far (stored); 0: not smaller
-    synchronized int offer(long h, long x) { if (h == 0) h = 1; if (size*2 > t.length) grow();
-      int i = slot(h); if (t[i] == 0) { t[i] = h; v[i] = x; size++; return 1; } if (x < v[i]) { v[i] = x; return 2; } return 0; }
+    // and p: each set's highest relative P over the paths offered
+    synchronized int offer(long h, long x, double q) { if (h == 0) h = 1; if (size*2 > t.length) grow();
+      int i = slot(h); if (t[i] == 0) { t[i] = h; v[i] = x; p[i] = q; size++; return 1; } if (q > p[i]) p[i] = q; if (x < v[i]) { v[i] = x; return 2; } return 0; }
+    synchronized double pOf(long h) { if (h == 0) h = 1; return p[slot(h)]; }
     // the best-path pass: true the first time h comes with its smallest value (then marked taken)
     synchronized boolean take(long h, long x) { if (h == 0) h = 1; int i = slot(h); if (t[i] == 0 || v[i] != x) return false; v[i] = Long.MIN_VALUE; return true; }
-    void grow() { long[] o = t, ov = v; t = new long[o.length*2]; v = new long[o.length*2];
-      for (int k=0;k<o.length;k++) if (o[k] != 0) { int i = slot(o[k]); t[i] = o[k]; v[i] = ov[k]; } } }
+    void grow() { long[] o = t, ov = v; double[] op = p; t = new long[o.length*2]; v = new long[o.length*2]; p = new double[o.length*2];
+      for (int k=0;k<o.length;k++) if (o[k] != 0) { int i = slot(o[k]); t[i] = o[k]; v[i] = ov[k]; p[i] = op[k]; } } }
 }

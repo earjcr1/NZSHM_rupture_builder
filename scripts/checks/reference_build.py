@@ -144,6 +144,8 @@ class Reference:
         self.seen = set()
         self.out = []
         self.best = {}   # set of subsections -> (its smallest total jump, metres, and the paths that have it); Build stores one of those
+        self.pmax = {}   # set of subsections -> its relative Coulomb P ('bestpair'): the highest over the paths that build it
+        self.only = None   # pmax_of: the walk kept within these subsections
 
     # ---- the rules at a switch ----
     def whole_ok(self, path, dirs, j, e):
@@ -281,9 +283,10 @@ class Reference:
         return j in self.stiff
 
     # ---- the walk ----
-    def emit(self, path, cum=0):
+    def emit(self, path, cum=0, pc=0.0):
         self.counts['emitted'] += 1
         key = tuple(sorted(path))
+        self.pmax[key] = max(self.pmax.get(key, pc), pc)
         c = cum   # Build keys a path by its total jump in metres
         if key not in self.seen:
             self.seen.add(key)
@@ -302,12 +305,28 @@ class Reference:
             if not W.ins[s0]:
                 continue
             for d0 in (0, 1):
-                self.explore([s0], [d0], {W.parent[s0]}, s0, d0, 1, None, 0)
+                self.explore([s0], [d0], {W.parent[s0]}, s0, d0, 1, None, 0, (), 1.0)
         if self.width_m is not None and not self.width_single:   # the width rule 'total', on each complete rupture
             keep = [p for p in self.out if self.best[tuple(sorted(p))][0] <= self.meanwidth_m(p)]
             self.counts['width_removed'] = len(self.out) - len(keep)
             self.out = keep
         return self
+
+    def pmax_of(self, subs):
+        """The relative Coulomb P of the rupture made of the subsections subs ('bestpair'): the walk from each of them, in
+        each direction, kept within subs (its plans and options still made against the whole fault model), and the highest
+        P over the paths that build exactly subs; None if none does."""
+        key = tuple(sorted(int(x) for x in subs))
+        saved = (self.seen, self.out, self.best, self.pmax, dict(self.counts))
+        self.seen, self.out, self.best, self.pmax, self.only = set(), [], {}, {}, set(key)
+        try:
+            for s0 in key:
+                for d0 in (0, 1):
+                    self.explore([s0], [d0], {self.W.parent[s0]}, s0, d0, 1, None, 0, (), 1.0)
+            return self.pmax.get(key)
+        finally:
+            self.seen, self.out, self.best, self.pmax, self.counts = saved
+            self.only = None
 
     def meanwidth_m(self, sub):
         """The length-weighted mean down-dip width (m) of a set of subsections, summed in increasing id order, as Build does."""
@@ -362,16 +381,42 @@ class Reference:
                     pl.setdefault(dep, []).append((j, e, dm, e in okd))
         return pl
 
-    def explore(self, path, dirs, visited, s, d, clen, plan, cum, hist=()):
+    def step_options(self, path, dirs, visited, s, d, plan, cum, hist):
+        """The relative Coulomb probability's options at s (2026-12-14; 'bestpair', where a switch is allowed): {landing
+        fault: its plan's score} for the jumps the walk takes from s, and continuing's score (the next subsection's model 1
+        pooled median, where it passes the stress test; else None)."""
+        W, jv = self.W, {}
+        for j, e, dm, _ in plan.get(s, []):
+            if W.parent[j] in visited or not self.whole_ok(path, dirs, j, e) or not self.detour_ok(hist, cum, j, dm) \
+                    or not self.fits(cum, dm, s):
+                continue
+            jv[W.parent[j]] = max(pooled_median(self.stiff, self.run_of(j, ee), path, self.nmu, self.wt)
+                                  for jj, ee, _, _ in plan[s] if jj == j)
+        vc = None
+        nx = W.next[s] if d == 0 else W.prev[s]
+        if nx >= 0 and W.ins[nx] and self.run_ok(nx, d):
+            r = self.run_of(nx, d)
+            p = self.pair_score(r, path)
+            if p is not None and p >= self.thr:
+                vc = pooled_median(self.stiff, r, path, self.nmu, self.wt)
+        return jv, vc
+
+    def explore(self, path, dirs, visited, s, d, clen, plan, cum, hist=(), pc=1.0):
         W = self.W
         if self.connection == 'bestpair' and clen == 1:
             plan = self.plan(path, dirs, visited, s, d, cum, hist)
         ok = clen >= min(self.minper, W.psize[s])
         if len(path) >= 2 and ok:
-            self.emit(path, cum)
+            self.emit(path, cum, pc)
         nx = W.next[s] if d == 0 else W.prev[s]
-        if nx >= 0 and W.ins[nx]:
-            self.explore(path + [nx], dirs + [d], visited, nx, d, clen + 1, plan, cum, hist)
+        # relative P: where a switch is allowed (and the path's P is not already 0), the options here
+        scored = self.connection == 'bestpair' and pc > 0 and ok and len(path) >= 2
+        if scored:
+            jv, vc = self.step_options(path, dirs, visited, s, d, plan, cum, hist)
+            mx = max(list(jv.values()) + ([vc] if vc is not None else []), default=-math.inf)
+        if nx >= 0 and W.ins[nx] and (self.only is None or nx in self.only):
+            pn = pc if not scored or W.parent[s] == W.parent[path[0]] else (0.0 if vc is None else pc * (vc / mx))
+            self.explore(path + [nx], dirs + [d], visited, nx, d, clen + 1, plan, cum, hist, pn)
         if not ok:
             return
         jumps = []
@@ -430,8 +475,11 @@ class Reference:
                 self.counts['passed'] += 1
                 jumps.append((j, e, dm))
         for j, e, dm in jumps:
+            if self.only is not None and j not in self.only:
+                continue
+            pj = (pc * (jv[W.parent[j]] / mx) if scored else 0.0) if self.connection == 'bestpair' else 0.0
             self.explore(path + [j], dirs + [e], visited | {W.parent[j]}, j, e, 1, plan, cum + dm,
-                         hist + ((s, cum, self.plan_dm(plan)),))
+                         hist + ((s, cum, self.plan_dm(plan)),), pj)
 
 
 def main():

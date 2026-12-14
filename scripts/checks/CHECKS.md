@@ -7,7 +7,7 @@ run folder. Run them from this folder (`scripts/checks/`) with the notebook's Py
 
 | When | Run | Time |
 |---|---|---|
-| After every build | `checkup.py RUN_DIR` (the notebook's last step) | ~1 min; ~10 at 50 km |
+| After every build | `checkup.py RUN_DIR` (the notebook's last step) | ~1 min; ~5 on the whole model, all cores |
 | After changing `Build.java`, `Stiff.java`, the geometry code or a rule | `the_works.py RUN_DIR` on a fresh run | ~60-90 min |
 | Quick look after a small change | `the_works.py RUN_DIR --quick` | ~3 min |
 | After changing an approximation (`SOURCE_RADIUS_KM`, the friction grid) or the stiffness cache | `audit.py RUN_DIR` | ~10 min |
@@ -35,23 +35,24 @@ re-derived from the caches in `common.py` and `reference_build.py`.
 5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
    `indices.csv` the same ruptures as `ruptures.bin`, in order of travel; the build's own fault sections; average slips
    as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9).
-6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`, 2026-12-11): the rule recomputed from
-   `scalars_all.npz` in plain numpy (ΣP = Σ exp(−R / r0) by `math.fsum`, N = round(ΣP), R_cut the N-th smallest R, the
-   kept set every rupture with R ≤ R_cut); `ruptures.bin` the kept rows of `ruptures_all.bin`; thinning.py's total jumps
-   against the reference's at part 3's sampled ruptures; M against log10(area) + 4.2 on 20,000 ruptures. A run thinned
-   by the Jaccard thinning (retired 2026-12-11) is flagged. The relative Coulomb thinning (2026-12-14, `relative_p.npz`
-   from `scripts/relative_p.py`): N, P_cut and the kept set recomputed from `relative_p.npz` (every rupture with P at
-   least the N-th highest); its P the higher of the two orders, the reversed only where buildable; and the relative P of
-   200 sampled ruptures in both orders recomputed from the reference builder's plans (`relp_reference`: an independent
-   walk through `reference_build.py`'s `plan`, `whole_ok`, `detour_ok` and `pooled_median`), every stored-order switch
-   a planned option.
+6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`): the relative Coulomb thinning (2026-12-14),
+   from Build's P (`ruptures_all_relp.bin`). N = round(ΣP) (by `math.fsum`), P_cut (the N-th highest P) and the kept
+   set (every rupture with P ≥ P_cut) recomputed in plain numpy; `ruptures.bin` the kept rows of `ruptures_all.bin`;
+   the relative P of 200 sampled ruptures recomputed, to the bit, by the reference builder's own walk kept within each
+   rupture's subsections (`Reference.pmax_of`: from each of its subsections, both ways, the highest P over every path
+   that builds it); thinning.py's total jumps (`scalars_all.npz`) against the reference's at part 3's sampled ruptures;
+   M against log10(area) + 4.2 on 20,000 ruptures. A run thinned by a retired thinning (Jaccard, 2026-12-10 to 12-11;
+   jump distance, 12-11 to 12-14; `relative_p.py`, 12-14) is flagged: check it with the code of its own commit. Parts 3
+   and 6 spread their samples over `--threads` processes (default: every core).
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
 Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 101
 settings, each knob and fixed rule moved in turn (selectall and cff_01 since 2026-12-10; the width rule since 2026-12-11; the
 cases of the stress jump limit and cff_01_C removed with them on 2026-12-14). Each case must give the
 same ruptures and the same internal counts (starts, emitted, jump tests, passed), and each
-rupture must be stored by a path with its smallest total jump. `--quick`: Wellington only.
+rupture must be stored by a path with its smallest total jump. Under bestpair (since 2026-12-14) each rupture's relative
+Coulomb probability (`ruptures_all_relp.bin`) must equal the reference's exactly: the reference scores every path it
+walks (its own plans, `whole_ok`, `detour_ok`, `fits` and `pooled_median`) and keeps each set's highest. `--quick`: Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
 purpose in 81 ways (an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, the fast sign test one friction value short, the landing's receivers run the wrong way, selectall's budget skipped, the width rule's units or a connection that skips it, cff_01 without the shared friction, the fast cff_01 test's counts and ties off by one, the cached source sums, bestpair ranked by the old score or by model 2, an undecided comparison ranked by the test's own score, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach. (Last full run 2026-12-14, on 54 cases: 80 of 81 caught, ~37 minutes on 4 workers. The survivor broke a code path that had become unreachable; it was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
