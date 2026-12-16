@@ -43,30 +43,59 @@ re-derived from the caches in `common.py` and `reference_build.py`.
 5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
    `indices.csv` the same ruptures as `ruptures.bin`, in order of travel; the build's own fault sections; average slips
    as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9).
-6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`): the relative Coulomb thinning (2026-12-14),
-   from Build's P (`ruptures_all_relp.bin`). The jump-to-length filter (`thinning.npz` `max_jump_ratio`; 0 or absent:
-   none) recomputed from `scalars_all.npz` (R_m ≤ ratio × length_km × 1000), then N = round(ΣP) (by `math.fsum`), P_cut
-   (the N-th highest P) and the kept set (every passing rupture with P ≥ P_cut) over the passing ruptures, in plain numpy; `ruptures.bin` the kept rows of `ruptures_all.bin`;
-   the relative P of 50 sampled ruptures (20 with the small sample) recomputed, to the bit, by the reference builder's own walk kept within each
-   rupture's subsections (`Reference.pmax_of`: the highest P over every path that builds it; only paths that can build it
-   are walked: from an end of a fault's run, landing only at a run's end, leaving a fault only once its run is covered;
-   each step's options still judged against the whole fault model); thinning.py's total jumps (`scalars_all.npz`) against the reference's at part 3's sampled ruptures;
-   M against log10(area) + 4.2, and the on-fault length (`length_km`) against the summed subsection lengths, on 20,000
-   ruptures. A run thinned by a retired thinning (Jaccard, 2026-12-10 to 12-11;
-   jump distance, 12-11 to 12-14; `relative_p.py`, 12-14) is flagged: check it with the code of its own commit. Parts 3
-   and 6 spread their samples over `--threads` processes (default: every core).
+6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`), from Build's P (`ruptures_all_relp.bin`: the
+   relative Coulomb P, or the conserved P under `PROBABILITY` 'conserved'; the build log must state the conserved P's
+   parameters as settings.json records them; with parameter nodes, the run folder's `prob_nodes.csv` must hold
+   settings.json's NODES, `ruptures_all_pnodes.bin` one float per node per rupture, and the nodes' weighted mean of its
+   values Build's P to 1e-5). The jump-to-length filter (`thinning.npz` `max_jump_ratio`; 0 or absent: none)
+   recomputed from `scalars_all.npz` (R_m ≤ ratio × length_km × 1000). Then the Jaccard thinning by P (2026-12-15): the
+   candidates (passing the filter; P > 0, or, before 2026-12-16, all of them under `zero_p` 'last') kept or pruned, each once; the decision order a
+   permutation of them, P never rising and, at equal P, the 0.212 km R cell never falling (the centrality order inside
+   a tie group is not rechecked); every stand-in kept and decided before the rupture it stands in for; on up to 20,000
+   pruned ruptures, J to the stand-in recomputed from the subsection areas (above 0.794, so magnitudes within 0.1); on
+   200 kept ruptures, no other kept rupture a neighbour (brute force over the kept set). With the sampling
+   (`SAMPLE_RUNS`, 2026-12-16; `thinning.npz` method 'sample') those checks apply to the Jaccard thinning's kept set (`greedy_kept`), and then the sampling: each one's
+   chance 1 − (1 − P)^K recomputed (K `runs`; P capped at 1; to 1e-12), its uniform draw recomputed in plain Python from
+   its subsections and the seed on up to 20,000 of them (exactly), the kept set exactly those with draw below chance, the
+   weights 1 / chance, the expected count; the kept count within 5 sd of its expected value and the draws uniform
+   (Kolmogorov-Smirnov at 0.1%). A run thinned by the count cut (`THINNING` 'count', 2026-12-14 to 12-16, retired) is
+   flagged: check it with the code of commit f42d480. `ruptures.bin` the kept rows of `ruptures_all.bin`. The P of 50 sampled ruptures (20 with the small sample) recomputed (to the bit for the relative P,
+   within 1e-9 for the conserved P; with parameter nodes, each node's log10 P within 1e-6) by the
+   reference builder's own walk kept within each rupture's subsections (`Reference.pmax_of`: the highest P over every
+   path that builds it; only paths that can build it are walked: from an end of a fault's run, landing only at a run's
+   end, leaving a fault only once its run is covered; each step's options still judged against the whole fault model);
+   thinning.py's total jumps (`scalars_all.npz`) against the reference's at part 3's sampled ruptures; M against
+   log10(area) + 4.2, and the on-fault length (`length_km`) against the summed subsection lengths, on 20,000 ruptures.
+   (thinning.py's neighbour search itself was checked against brute force on the Wellington ruptures of the 70 km
+   build, 2026-12-15: see its header.) A run thinned by a retired thinning (Jaccard by total jump, 2026-12-10 to 12-11;
+   jump distance, 12-11 to 12-14; `relative_p.py`, 12-14) is flagged:
+   check it with the code of its own commit. Parts 3 and 6 spread their samples over `--threads` processes (default:
+   every core).
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
-Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 101
+Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 114
 settings, each knob and fixed rule moved in turn (selectall and cff_01 since 2026-12-10; the width rule since 2026-12-11; the
 cases of the stress jump limit and cff_01_C removed with them on 2026-12-14). Each case must give the
 same ruptures and the same internal counts (starts, emitted, jump tests, passed), and each
 rupture must be stored by a path with its smallest total jump. Under bestpair (since 2026-12-14) each rupture's relative
 Coulomb probability (`ruptures_all_relp.bin`) must equal the reference's exactly: the reference scores every path it
-walks (its own plans, `whole_ok`, `detour_ok`, `fits` and `pooled_median`) and keeps each set's highest. `--quick`: Wellington only.
+walks (its own plans, `whole_ok`, `detour_ok`, `fits` and `pooled_median`) and keeps each set's highest. The conserved
+probability (`PROBABILITY` 'conserved', Build's args 28-31, 2026-12-15; 9 cases, 2 with selectall): each rupture's P within 1e-9 of the
+reference's, and 0 exactly where the reference's is 0 (the reference computes the P axes, margins, slip and shares
+with the same operations, but Java's and Python's sin, cos, exp, log10 and pow may differ in the last bit). Parameter
+nodes (2026-12-15, Build's arg 30 a csv; 4 cases, with 4 test nodes spread past the posterior and weights that do not
+sum to 1): each rupture's P (the nodes' weighted mean) within 1e-9, and its best path's log10 P at each node
+(`_pnodes.bin`, float32) within 1e-6. The empirical probability (`PROBABILITY` 'empirical', Build's args 28-31,
+2026-12-16; 8 cases: Wellington, lower North Island and Kaikoura, with one test value per length scale, all different,
+or the calibration's posterior): each rupture's P within 1e-9 (one value each) or 1e-6 (the posterior: Build tabulates
+ln f, the reference sums it outright), its exposures (`_pexp.bin`) giving that P by the reference's own f, and with one
+value each the reference's best path's exposures within 1e-9. `--quick`:
+Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 81 ways (an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, the fast sign test one friction value short, the landing's receivers run the wrong way, selectall's budget skipped, the width rule's units or a connection that skips it, cff_01 without the shared friction, the fast cff_01 test's counts and ties off by one, the cached source sums, bestpair ranked by the old score or by model 2, an undecided comparison ranked by the test's own score, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach. (Last full run 2026-12-14, on 54 cases: 80 of 81 caught, ~37 minutes on 4 workers. The survivor broke a code path that had become unreachable; it was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
+purpose in 127 ways (the empirical P's strike-slip share, bends, turns, exposures, length scales, table and stored
+exposures; the conserved P's margin, slip, area, options, shares and budget; its parameter nodes' weights,
+normalisation, pairing, factors and stored path; an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, the fast sign test one friction value short, the landing's receivers run the wrong way, selectall's budget skipped, the width rule's units or a connection that skips it, cff_01 without the shared friction, the fast cff_01 test's counts and ties off by one, the cached source sums, bestpair ranked by the old score or by model 2, an undecided comparison ranked by the test's own score, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach. (Last full run 2026-12-14, on 54 cases: 80 of 81 caught, ~37 minutes on 4 workers. The survivor broke a code path that had become unreachable; it was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under
@@ -89,6 +118,11 @@ the rules, the audit asks whether the rules hold up.
 - C. Consistency: Stiff's constants (and that it stores raw sums, no cap) as the stiffness cache and README.md state them; Build's friction grid and
   guards; the run's settings; the caches cover what the run needs; how sharply `MAPPING_TOL_KM` separates the edge gaps.
 - D. Margins: how many decisions lie close enough to the threshold for A to flip them.
+- E. Position (2026-12-15): three synthetic fault pairs (a 2 km collinear gap, a 1 km releasing step, a 3 km
+  restraining step with a 2 km gap) placed at nine points over the fault model's extent, with pin faults at its corners
+  so that Stiff picks the run's UTM zone: each receiver subsection's score must agree across the nine to within 3%.
+  OpenSHA orients patches by geographic strike in a single UTM zone; before Stiff's grid-north correction the same
+  pairs differed by 17-37% over NZ, after it by 0.5% (~10 s).
 
 **`the_works.py RUN_DIR [--quick]`: all of the above,** with one summary in `RUN_DIR/the_works_report.txt`. It compiles
 `Build.java` afresh into a temporary folder for the differential part (`scripts/classes` is only as

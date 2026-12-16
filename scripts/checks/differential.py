@@ -26,7 +26,13 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0, widths=0,
-               width_mode='total')
+               width_mode='total', prob='relative', pnodes=0, post=0)
+# the conserved probability's parameter nodes for the cases with pnodes 1 (Build's arg 30 a csv, 2026-12-15): M0 and dsig
+# spread well past the calibration's, and weights that do not sum to 1 (Build normalises them)
+TEST_NODES = [(0.6, 4.0, 1.0), (0.87, 8.75, 2.0), (1.3, 6.0, 1.0), (0.9, 14.0, 0.5)]
+# the empirical probability (2026-12-16, Build's args 28-31): with post 0, one value per length scale, all different (a
+# swap shows); with post 1, the calibration's posterior (empirical_posterior.py, written into the temporary folder)
+TEST_PLAM = (3.0, 9.0, 20.0)
 # (name, subset, changes from DEFAULT)
 CASES = [
     ('default', 'wellington', {}),
@@ -80,6 +86,36 @@ CASES = [
     ('minimum, taper 0.8, thr 0', 'wellington', dict(landing='minimum', taper=0.8, thr=0.0)),
     ('minimum, shear-or-unclamping, thr 0.03', 'wellington', dict(landing='minimum', rule='shear_or_unclamping', thr=0.03)),
     ('minimum, shear-or-unclamping, thr 0.05, beststress', 'wellington', dict(landing='minimum', rule='shear_or_unclamping', thr=0.05, connection='beststress')),
+    # the conserved probability (2026-12-15, Build's args 28-31; 'bestpair'): each rupture's P within 1e-9 (Java's and
+    # Python's sin, cos, exp, log10 and pow may differ in the last bit)
+    ('conserved', 'wellington', dict(prob='conserved')),
+    ('conserved, thr 0.01', 'wellington', dict(prob='conserved', thr=0.01)),
+    ('conserved, minper 1, thr 0.01', 'wellington', dict(prob='conserved', minper=1, thr=0.01)),
+    ('conserved, cumjump 5, kagan 90, thr 0.01', 'wellington', dict(prob='conserved', cumjump=5.0, kagan=90.0, thr=0.01)),
+    ('conserved, minimum, taper 0.8, thr 0', 'wellington', dict(prob='conserved', landing='minimum', taper=0.8, thr=0.0)),
+    ('lower NI conserved (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(prob='conserved', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
+    ('kaikoura conserved (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0)', 'kaikoura', dict(prob='conserved', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0)),
+    # (selectall, the notebook's: plan entries beyond the budget, which the options must leave out; Kaikoura: the one
+    # landing fault found with both directions passing at a step, which must count as one option)
+    ('conserved, selectall, cumjump 5, thr 0.01', 'wellington', dict(prob='conserved', selectall=1, cumjump=5.0, thr=0.01)),
+    ('kaikoura conserved, selectall (dist 21, cumjump 10, taper 0.8, kagan 90, thr 0)', 'kaikoura', dict(prob='conserved', selectall=1, dist=21.0, cumjump=10.0, taper=0.8, kagan=90.0, thr=0)),
+    # parameter nodes (2026-12-15): each rupture's P (the nodes' weighted mean) within 1e-9, and its best path's P at each
+    # node (_pnodes.bin, float32 log10) within 1e-6 relative
+    ('conserved, 4 nodes', 'wellington', dict(prob='conserved', pnodes=1)),
+    ('conserved, 4 nodes, selectall, cumjump 5, thr 0.01', 'wellington', dict(prob='conserved', pnodes=1, selectall=1, cumjump=5.0, thr=0.01)),
+    ('lower NI conserved, 4 nodes (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='conserved', pnodes=1, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
+    ('kaikoura conserved, 4 nodes, selectall (dist 21, cumjump 10, kagan 90, thr 0)', 'kaikoura', dict(prob='conserved', pnodes=1, selectall=1, dist=21.0, cumjump=10.0, kagan=90.0, thr=0)),
+    # the empirical probability (2026-12-16; 'bestpair'): each rupture's P within 1e-9 (one value per length scale) or 1e-6
+    # (the posterior: Build tabulates ln f), and the exposures written for it (_pexp.bin) giving that P (and, with one
+    # value each, the reference's own within 1e-9). Kaikoura: oblique rakes, strike-slip and dip-slip faults together
+    ('empirical', 'wellington', dict(prob='empirical')),
+    ('empirical, posterior', 'wellington', dict(prob='empirical', post=1)),
+    ('empirical, minper 1, thr 0.01', 'wellington', dict(prob='empirical', minper=1, thr=0.01)),
+    ('empirical, selectall, cumjump 5, kagan 90, thr 0.01', 'wellington', dict(prob='empirical', selectall=1, cumjump=5.0, kagan=90.0, thr=0.01)),
+    ('empirical, minimum, taper 0.8, thr 0', 'wellington', dict(prob='empirical', landing='minimum', taper=0.8, thr=0.0)),
+    ('lower NI empirical, posterior (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
+    ('kaikoura empirical, selectall (dist 21, cumjump 10, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', selectall=1, dist=21.0, cumjump=10.0, kagan=90.0, thr=0)),
+    ('kaikoura empirical, posterior, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('lower NI default', 'lowerNI', {}),
     ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
     ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
@@ -152,16 +188,53 @@ def widths_file(work, tmp):
     return f
 
 
+def areas_file(work, tmp):
+    """The subsections' areas (section_areas.py, the conserved probability's) of the geometry cache's fault sections,
+    written once into tmp."""
+    f = os.path.join(tmp, 'section_areas.csv')
+    if not os.path.exists(f):
+        sys.path.insert(0, os.path.join(HERE, '..'))
+        from section_areas import write_areas
+        write_areas(json.load(open(os.path.join(work, 'cache.json')))['fault_sections'], f)
+    return f
+
+
+def nodes_file(tmp):
+    """TEST_NODES as Build's nodes csv (node,M0_MPa,dsig_MPa,weight), written once into tmp."""
+    f = os.path.join(tmp, 'prob_nodes.csv')
+    if not os.path.exists(f):
+        with open(f, 'w') as o:
+            o.write('node,M0_MPa,dsig_MPa,weight\n')
+            for k, (m, d, w) in enumerate(TEST_NODES):
+                o.write(f'{k},{m!r},{d!r},{w!r}\n')
+    return f
+
+
+def posterior_file(tmp):
+    """The empirical probability's posterior (scripts/calibration/empirical_posterior.py), written once into tmp."""
+    f = os.path.join(tmp, 'prob_posterior.csv')
+    if not os.path.exists(f):
+        sys.path.insert(0, os.path.join(HERE, '..', 'calibration'))
+        from empirical_posterior import write_posterior
+        write_posterior(f)
+    return f
+
+
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None):
     out = os.path.join(tmp, 'java.bin')
     args = ['java', '-Xmx8g', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', f'{cfg["dist"]}', f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
-    if cfg['landing'] != 'subsection' or cfg['widths']:
+    cons, emp = cfg['prob'] == 'conserved', cfg['prob'] == 'empirical'
+    if cfg['landing'] != 'subsection' or cfg['widths'] or cons or emp:
         args += ['distance', '0', '0', 'none', 'coulomb', cfg['landing']]   # (args 20-24: placeholders since 2026-12-14)
-    if cfg['widths']:
-        args += [widths_file(work, tmp), cfg['width_mode']]
+    if cfg['widths'] or cons or emp:
+        args += [widths_file(work, tmp), cfg['width_mode']] if cfg['widths'] else ['none', 'total']
+    if cons:   # the conserved probability (args 28-31), at the notebook's parameters (Reference's defaults)
+        args += ['conserved', areas_file(work, tmp)] + ([nodes_file(tmp)] if cfg['pnodes'] else ['0.87', '8.75'])
+    if emp:    # the empirical probability (args 28-31)
+        args += ['empirical'] + ([posterior_file(tmp)] if cfg['post'] else [repr(x) for x in TEST_PLAM])
     try:   # timeout (the mutation tests): a broken Build can loop forever inside a stress test, where its own deadline is not checked
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -179,6 +252,18 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
         import numpy as np
         counts['relp'] = np.fromfile(rp, dtype='>f8').astype(float)
         os.remove(rp)
+    pn = os.path.join(tmp, 'java_pnodes.bin')                   # the conserved P at each parameter node (2026-12-15)
+    counts['pnodes'] = None
+    if os.path.exists(pn):
+        import numpy as np
+        counts['pnodes'] = np.fromfile(pn, dtype='>f4').astype(np.float32).reshape(-1, len(TEST_NODES))
+        os.remove(pn)
+    px = os.path.join(tmp, 'java_pexp.bin')                     # the empirical P's exposures (2026-12-16)
+    counts['pexp'] = None
+    if os.path.exists(px):
+        import numpy as np
+        counts['pexp'] = np.fromfile(px, dtype='>f8').astype(float).reshape(-1, 3)
+        os.remove(px)
     return (read_ruptures(out), counts), r.stdout
 
 
@@ -196,17 +281,57 @@ def compare(java, ref):
     for k in ('emitted', 'unique', 'tests', 'passed', 'width_removed'):
         if jc[k] != rc[k]:
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
-    # the relative Coulomb P ('bestpair', 2026-12-14): each rupture's, to the bit (the same sums, medians and products)
+    # the relative Coulomb P ('bestpair', 2026-12-14): each rupture's, to the bit (the same sums, medians and products).
+    # The conserved P (2026-12-15): within 1e-9 relative, and 0 exactly where the reference's is 0
     pm = getattr(ref, 'pmax', None)
     if ref.connection == 'bestpair' and a == b:
+        cons, emp = getattr(ref, 'pcons', False), getattr(ref, 'pemp', False)
+        lab = 'conserved P' if cons else ('empirical P' if emp else 'relative P')
+        tol = (1e-9 if ref.plam is not None else 1e-6) if emp else 1e-9
         jp = jc.get('relp')
         if jp is None or len(jp) != len(jr):
-            problems.append('relative P: Build wrote none, or not one per rupture')
+            problems.append(f'{lab}: Build wrote none, or not one per rupture')
         else:
-            bad = [(float(x), pm[tuple(sorted(r))]) for r, x in zip(jr, jp) if x != pm[tuple(sorted(r))]]
+            def differ(x, y):
+                if not (cons or emp):
+                    return x != y
+                return (x == 0) != (y == 0) or abs(x - y) > tol * max(abs(x), abs(y))
+            bad = [(float(x), pm[tuple(sorted(r))]) for r, x in zip(jr, jp) if differ(x, pm[tuple(sorted(r))])]
             if bad:
                 rel = max(abs(x - y) / max(abs(y), 1e-300) for x, y in bad)
-                problems.append(f'relative P: {len(bad)} of {len(jr)} ruptures differ (largest relative difference {rel:.1e}; e.g. Build {bad[0][0]!r}, reference {bad[0][1]!r})')
+                problems.append(f'{lab}: {len(bad)} of {len(jr)} ruptures differ (largest relative difference {rel:.1e}; e.g. Build {bad[0][0]!r}, reference {bad[0][1]!r})')
+        # parameter nodes: the best path's log10 P at each node, float32, within 1e-6 relative (-inf where P is 0)
+        if cons and len(getattr(ref, 'pw', ())) > 1:
+            jn = jc.get('pnodes')
+            if jn is None or len(jn) != len(jr):
+                problems.append('conserved P at the nodes: Build wrote none, or not one row per rupture')
+            else:
+                import numpy as np
+                nbad = 0
+                for r, row in zip(jr, jn):
+                    w = np.array(ref.pbest[tuple(sorted(r))][1], np.float32); fin = ~np.isinf(w)
+                    if not (np.array_equal(np.isinf(row), ~fin) and np.all(np.abs(row[fin] - w[fin]) <= 1e-6 * np.maximum(1, np.abs(w[fin])))):
+                        nbad += 1
+                if nbad:
+                    problems.append(f'conserved P at the nodes: {nbad} of {len(jr)} ruptures differ')
+        # the empirical P's exposures: Build's give the rupture's P (by the reference's own f); with one value per length
+        # scale, they are the reference's best path's, within 1e-9 (a path of equal P but other exposures is another path)
+        if emp:
+            jx = jc.get('pexp')
+            if jx is None or len(jx) != len(jr):
+                problems.append('empirical exposures: Build wrote none, or not one row per rupture')
+            else:
+                nbad = nbad2 = 0
+                for r, row in zip(jr, jx):
+                    key = tuple(sorted(r)); pr = pm[key]
+                    if differ(ref.p_exp(tuple(float(v) for v in row)), pr):
+                        nbad += 1
+                    if ref.plam is not None and any(abs(u - v) > 1e-9 * max(1.0, abs(v)) for u, v in zip(row, ref.pbest[key][1])):
+                        nbad2 += 1
+                if nbad:
+                    problems.append(f'empirical exposures: {nbad} of {len(jr)} ruptures\' exposures do not give their P')
+                if nbad2:
+                    problems.append(f'empirical exposures: {nbad2} of {len(jr)} ruptures\' differ from the reference\'s best path\'s')
     # the stored path (2026-12-09): each set is stored by a path with its smallest total jump, as the reference walks them
     # (the unused order-of-travel lines here before checked nothing)
     best = getattr(ref, 'best', None)
@@ -227,7 +352,11 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         work, sf, cfg['dist'], cfg['thr'], cfg['turn'], cfg['connection'], cfg['minper'], cfg['kagan'],
         bool(cfg['glob']), bool(cfg['noindirect']), cfg['tol'], cfg['mumax'], stiff=stiff_cache[sub],
         cumjump=cfg['cumjump'], taper=cfg['taper'], rule=cfg['rule'], landing=cfg['landing'], selectall=cfg['selectall'],
-        widths=widths_file(work, tmp) if cfg['widths'] else None, width_mode=cfg['width_mode']).run()
+        widths=widths_file(work, tmp) if cfg['widths'] else None, width_mode=cfg['width_mode'], prob=cfg['prob'],
+        areas=areas_file(work, tmp) if cfg['prob'] == 'conserved' else None,
+        pnodes=nodes_file(tmp) if cfg['pnodes'] else None,
+        posterior=posterior_file(tmp) if cfg['prob'] == 'empirical' and cfg['post'] else None,
+        plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None).run()
 
 
 def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None, ref_cache=None, stop_on_fail=False,
@@ -262,7 +391,7 @@ def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=
                 problems, rc = compare(java, ref)
             ok = not problems
             results.append(dict(case=name, subset=sub, config=cfg, ok=ok, problems=problems, reference=rc,
-                                java={k: v for k, v in java[1].items() if k != 'relp'} if java else None, java_s=round(t1 - t0, 1), ref_s=round(t2 - t1, 1)))
+                                java={k: v for k, v in java[1].items() if k not in ('relp', 'pnodes', 'pexp')} if java else None, java_s=round(t1 - t0, 1), ref_s=round(t2 - t1, 1)))
             log(f'  {"PASS" if ok else "FAIL"}  {name:32s} {sub:10s} unique {rc.get("unique", "-"):>6}  '
                 f'tests {rc.get("tests", "-"):>7}  ({t1 - t0:.0f} s / {t2 - t1:.0f} s)' + ('' if ok else '  ' + '; '.join(problems)))
             if stop_on_fail and not ok:

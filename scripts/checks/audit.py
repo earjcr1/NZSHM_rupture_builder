@@ -15,6 +15,12 @@ C. Consistency: Stiff's constants (patch size, Lame constants, no cap) as caches
    FRICTION_MAX, the taper); the caches cover what the run needs (stiffness receivers, Kagan pairs); and how sharply
    MAPPING_TOL_KM separates the edge gaps the junction test reads.
 D. Margins: how many of the run's switch decisions lie close enough to the threshold for A to flip them.
+E. Position (2026-12-15): the stresses must not depend on where a pair of faults lies. Three synthetic pairs (a 2 km
+   collinear gap, a 1 km releasing step, a 3 km restraining step with a 2 km gap) are placed at nine points spread
+   over the fault model's extent, with two tiny pin faults at its corners so Stiff picks the run's UTM zone, and Stiff
+   is run on them: each receiver subsection's score (the pooled dCFF median, from its own pair's source only) must agree
+   across the nine to within 3% of the largest. Stiff without its grid-north correction spread them by 20-40% over
+   NZ; with it, under 1%.
 """
 import argparse
 import glob
@@ -33,7 +39,8 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
-from common import Work, cff01_score, friction_weights, receiver_sums, run_settings, shear_unclamp_medians
+from common import (Work, cff01_score, friction_weights, pooled_median, read_stiffness, receiver_sums, run_settings,
+                    shear_unclamp_medians)
 from checkup import read_flat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -329,6 +336,83 @@ def part_margins(a, st, say, flags, notes, out):
             + ('A larger SOURCE_RADIUS_KM would settle them.' if est > 0.01 * len(rq) else 'Small.'))
 
 
+POSITION_TOL = 0.03
+
+
+def part_position(a, st, say, flags, notes, out):
+    import math
+    fs = json.load(open(st['fault_sections']))['features']
+    lon = [p[0] for f in fs for p in f['geometry']['coordinates']]
+    lat = [p[1] for f in fs for p in f['geometry']['coordinates']]
+    (lo0, lo1), (la0, la1) = (min(lon), max(lon)), (min(lat), max(lat))
+    # vertical right-lateral faults, 0-20 km, 10 km subsections: an 80 km source ending at the origin heading east, a
+    # 40 km receiver starting x0 km ahead and w km to the side (south: releasing; north: restraining)
+    pairs = [('2 km collinear gap', 2.0, 0.0), ('1 km releasing step', 0.0, -1.0), ('3 km restraining step, 2 km gap', 2.0, 3.0)]
+    spots = [(lo0 + fx * (lo1 - lo0), la0 + fy * (la1 - la0)) for fx in (0.1, 0.5, 0.9) for fy in (0.1, 0.5, 0.9)]
+    feats, cfg = [], []
+
+    def fault(lon0, lat0, pts, name):
+        pid = len(cfg) * 2 + (1 if name.endswith('receiver') else 0)    # one parent per fault
+        ids = []
+        for k in range(len(pts) - 1):
+            (x0, y0), (x1, y1) = pts[k], pts[k + 1]
+            ll = lambda x, y: [lon0 + x / (111.32 * math.cos(math.radians(lat0))), lat0 + y / 111.32]
+            az = math.degrees(math.atan2(x1 - x0, y1 - y0)) % 360
+            i = len(feats)
+            feats.append(dict(type='Feature', id=i, properties=dict(
+                FaultID=i, FaultName=f'{name}, Subsection {k}', DipDeg=90.0, Rake=180.0, LowDepth=20.0, UpDepth=0.0,
+                DipDir=(az + 90) % 360, AseismicSlipFactor=0.0, CouplingCoeff=1.0, SlipRate=10.0, ParentID=pid,
+                ParentName=name, SubSectIndex=k, SubSectIndexAlong=k, SubSectIndexDown=-1, SlipRateStdDev=1.0,
+                Partition='CRUSTAL', Domain='0'), geometry=dict(type='LineString', coordinates=[ll(x0, y0), ll(x1, y1)])))
+            ids.append(i)
+        return ids
+    for name, x0, w in pairs:
+        for lo, la in spots:
+            src = fault(lo, la, [(-10.0 * (8 - k), 0.0) for k in range(9)], f'{name} at {lo:.1f} {la:.1f}, source')
+            rec = fault(lo, la, [(x0 + 10.0 * k, w) for k in range(5)], f'{name} at {lo:.1f} {la:.1f}, receiver')
+            cfg.append(dict(name=name, src=src, rec=rec))
+    for k, (x, y) in enumerate(((lo0, la0), (lo1, la1))):   # pins: the model's extent, so Stiff picks its UTM zone
+        i = len(feats)
+        feats.append(dict(type='Feature', id=i, properties=dict(
+            FaultID=i, FaultName=f'pin {k}, Subsection 0', DipDeg=90.0, Rake=180.0, LowDepth=2.0, UpDepth=0.0, DipDir=90.0,
+            AseismicSlipFactor=0.0, CouplingCoeff=1.0, SlipRate=1.0, ParentID=2 * len(cfg) + k, ParentName=f'pin {k}', SubSectIndex=0,
+            SubSectIndexAlong=0, SubSectIndexDown=-1, SlipRateStdDev=1.0, Partition='CRUSTAL', Domain='0'),
+            geometry=dict(type='LineString', coordinates=[[x, y], [x, y + 0.01 * (1 if k == 0 else -1)]])))
+    tmp = tempfile.mkdtemp(prefix='audit_position_')
+    try:
+        gj = os.path.join(tmp, 'sections.geojson')
+        json.dump(dict(type='FeatureCollection', features=feats), open(gj, 'w'))
+        with open(os.path.join(tmp, 'near.csv'), 'w') as f:
+            f.write('i,j,dist_km\n' + ''.join(f'{j},{j},0.0\n' for c in cfg for j in c['rec']))
+        t0 = time.time()
+        r = subprocess.run(java_cmd(a.jar, os.path.join(SCRIPTS, 'classes'), '4g') +
+                           ['Stiff', gj, tmp, '200', str(a.threads), '100', 'pos'], capture_output=True, text=True)
+        if r.returncode:
+            flags.append('E: Stiff on the position test failed: ' + (r.stdout + r.stderr).strip().splitlines()[-1])
+            return
+        zl = [l for l in r.stdout.splitlines() if l.startswith('UTM zone')]
+        S = read_stiffness(tmp)
+        say(f'  Stiff on {len(cfg)} synthetic pairs ({len(spots)} places in lon {lo0:.2f}..{lo1:.2f}, lat {la0:.2f}..{la1:.2f}): '
+            f'{time.time() - t0:.0f} s; ' + (zl[0] if zl else 'no grid-north line in its output (the correction is gone?)'))
+        worst = 0.0
+        for name, _, _ in pairs:
+            A = []
+            for c in (c for c in cfg if c['name'] == name):
+                A.append([pooled_median(S, j, c['src'], 101) for j in c['rec']])
+            A = np.array(A)
+            ref = np.median(A, axis=0)
+            dev = float(np.abs(A - ref).max() / np.abs(ref).max())
+            worst = max(worst, dev)
+            say(f'  {name}: best landing {A.max(1).min():.3f} to {A.max(1).max():.3f} per m over the {len(A)} places; '
+                f'largest departure {dev:.1%} of the largest score')
+        out['position_dev'] = worst
+        if worst > POSITION_TOL:
+            flags.append(f'E: the same pair of faults gets stresses differing by up to {worst:.0%} with where it lies in the '
+                         f'model (over {POSITION_TOL:.0%}): a projection problem in Stiff (its grid-north correction, 2026-12-15)')
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('run')
@@ -350,7 +434,7 @@ def main():
     say = lambda s: (lines.append(s), print(s, flush=True))
     t0 = time.time()
     parts = [('C. CONSISTENCY', part_consistency, False), ('A. FAR SOURCES', part_far, a.skip_far),
-             ('D. MARGINS', part_margins, False)]
+             ('D. MARGINS', part_margins, False), ('E. POSITION', part_position, False)]
     for title, fn, skip in parts:
         say(title + (' (skipped)' if skip else ''))
         if not skip:

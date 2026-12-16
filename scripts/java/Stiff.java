@@ -5,7 +5,16 @@
 // into the stored stresses; tested on the 387k fault model, leaving it out changed no rupture under either stress test
 // (the scores are medians over patches, which near-field patch pairs barely move). Record format: j, i, L, a flag byte
 // (always 0; 1 marked a capped pair in caches made before 2026-12-08), then L tau sums and L sigma sums.
+// Grid north (2026-12-15): OpenSHA's SubSectStiffnessCalculator puts every patch centre into one UTM zone (the one at the
+// centre of all the traces: 59 for NZ, central meridian 171 E) but orients each patch by its geographic strike, with no
+// correction for grid convergence (~ dlon x sin(lat)). Away from the central meridian every patch was turned against
+// the line joining it to its neighbours, by up to ~6 deg in NZ, and the same pair of faults gave stresses differing by
+// tens of percent depending on where it lay (a 2 km collinear gap: 0.47 to 0.61 per m across NZ's extent; now
+// 0.589 to 0.596). Stiff now gives each patch its grid strike (its upper edge's two corners projected into the same
+// zone), keeping OpenSHA's centre, size, dip and rake. Left as it was: UTM's scale factor (distances up to ~0.4% long
+// at NZ's edges). Checked by audit.py part E (the same pairs placed across the fault model's extent).
 import java.io.*; import java.util.*; import java.util.concurrent.*; import java.util.concurrent.atomic.*;
+import org.opensha.commons.geo.utm.*; import org.opensha.sha.earthquake.FocalMechanism;
 import org.opensha.sha.faultSurface.*;
 import org.opensha.sha.earthquake.faultSysSolution.ruptures.util.*;
 import org.opensha.sha.simulators.stiffness.*; import org.opensha.sha.simulators.stiffness.SubSectStiffnessCalculator.*;
@@ -16,9 +25,19 @@ public class Stiff {
     String tag = a[5];                                   // file name tag of this batch: stiff_<tag>_<thread>.bin
     int n = s.size();
     SubSectStiffnessCalculator calc = new SubSectStiffnessCalculator(s, 2d, 3e4, 3e4, 0.5, PatchAlignment.FILL_OVERLAP, 1d);
-    List<List<PatchLocation>> P = new ArrayList<>(); double[][] c = new double[n][3];
-    for (int i=0;i<n;i++) { List<PatchLocation> p = calc.getPatches(s.get(i)); P.add(p);
-      for (PatchLocation q : p) for (int k=0;k<3;k++) c[i][k]+=q.patch.center[k]/p.size(); }
+    int zone = calc.getUTMZone(); char letter = calc.getUTMLetter(); double maxTurn = 0;
+    List<List<StiffnessCalc.Patch>> P = new ArrayList<>(); double[][] c = new double[n][3];
+    for (int i=0;i<n;i++) { List<PatchLocation> p = calc.getPatches(s.get(i)); List<StiffnessCalc.Patch> pl = new ArrayList<>();
+      for (PatchLocation q : p) {
+        UTM u0 = new UTM(new WGS84(q.corners[0].getLatitude(), q.corners[0].getLongitude()), zone, letter);   // upper left
+        UTM u1 = new UTM(new WGS84(q.corners[1].getLatitude(), q.corners[1].getLongitude()), zone, letter);   // upper right
+        double gs = Math.toDegrees(Math.atan2(u1.getEasting()-u0.getEasting(), u1.getNorthing()-u0.getNorthing()));
+        maxTurn = Math.max(maxTurn, Math.abs(((gs - Math.toDegrees(q.patch.strike)) % 360 + 540) % 360 - 180));
+        pl.add(new StiffnessCalc.Patch(q.patch.center, q.patch.L, q.patch.W,
+            new FocalMechanism(gs, Math.toDegrees(q.patch.dip), Math.toDegrees(q.patch.rake))));
+        for (int k=0;k<3;k++) c[i][k]+=q.patch.center[k]/p.size(); }
+      P.add(pl); }
+    System.out.printf("UTM zone %d%c; patches turned to grid north by up to %.2f deg%n", zone, letter, maxTurn);
     // receivers: every subsection within 15 km of another fault's (near.csv)
     boolean[] isRec = new boolean[n];
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/near.csv"))) { br.readLine(); String l;
@@ -35,15 +54,15 @@ public class Stiff {
       try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(dir+"/stiff_"+tag+"_"+T+".bin"), 1<<20))) {
         int k;
         while ((k = next.getAndIncrement()) < recs.size()) {
-          int j = recs.get(k); List<PatchLocation> rp = P.get(j); int L = rp.size();
+          int j = recs.get(k); List<StiffnessCalc.Patch> rp = P.get(j); int L = rp.size();
           for (int i=0;i<n;i++) {
             if (i==j) continue;
             double d = Math.sqrt(Math.pow(c[i][0]-c[j][0],2)+Math.pow(c[i][1]-c[j][1],2)+Math.pow(c[i][2]-c[j][2],2))/1000;
             if (d > R) continue;
-            List<PatchLocation> sp = P.get(i); int K = sp.size();
+            List<StiffnessCalc.Patch> sp = P.get(i); int K = sp.size();
             double[] tau = new double[L], sig = new double[L];
             for (int l=0;l<L;l++) for (int q=0;q<K;q++) {
-              double[] st = StiffnessCalc.calcStiffness(3e4, 3e4, sp.get(q).patch, rp.get(l).patch);
+              double[] st = StiffnessCalc.calcStiffness(3e4, 3e4, sp.get(q), rp.get(l));
               if (st == null || Double.isNaN(st[0]) || Double.isNaN(st[1])) { nNull.incrementAndGet(); continue; }
               tau[l]+=st[1]; sig[l]+=st[0];
             }

@@ -36,6 +36,51 @@
 // the highest over the paths that build it (its stored order, its reverse and any other the walk takes). Written beside
 // the output, one big-endian double per rupture in its order (OUT with .bin replaced by _relp.bin). Paths whose P is
 // already 0 skip the options' scores (their extensions are 0 too).
+// CONSERVED PROBABILITY (2026-12-15, the user's request to try it; arg 28 'conserved', default 'relative' above; args 29-31:
+// the section areas file (section_areas.py: id,area_km2), M0 (MPa), the prestress dsig (MPa)). Written in place of
+// the relative P (the same _relp.bin), at the same steps, over the same options. Each option's passing probability
+// q = 1 - exp(-v slip / (M0 + dsig margin)) (0 where v slip <= 0): v its model 1 pooled dCFF median per metre of slip (the
+// score above), slip the rupture so far's average slip from its area (10^(1.5 M + 9.05) / (3e10 A), M = log10 A + 4.2),
+// margin how much less the departing subsection's prestress drives the receiver along its slip than it drives the departing
+// subsection itself: the prestress a single compression along the departing subsection's P axis, P = (n - u)/sqrt(2) (n its
+// normal, u its slip vector), with (sigma1 - sigma3)/2 = 1, so the shear it resolves on a plane (normal n', slip u') along
+// u' is -2 (P.n')(P.u'), 1 on the departing subsection's own plane: margin = 1 + 2 (P.n')(P.u'), 0 to 2 (0 along a fault:
+// one mechanism per fault section). (Phi 0, no sigma2, and friction 0, sigma1 on the P axis: the user's choice 2026-12-15;
+// phi 0.1 and mu 0.6 until then. The bends fit as well, AIC 610.5 against 609.6, and nothing is left to choose.)
+// A landing fault is one option, whichever direction the rupture takes
+// on it; continuing along the fault another, scored 1 on the rupture's first fault section, and 0 where it fails the
+// stress test. The options share the chance of going on, 1 - prod(1 - q), in proportion to q; stopping is free (the
+// inversion sets how far a rupture runs along a fault). Where the walk has no jump option, continuing counts 1 (0 where it
+// fails the test off the first fault section), as for the relative P. Calibrated 2026-12-15 on Biasi & Wesnousky's steps
+// and bends: M0 0.87 MPa (steps, margin 0); dsig 8.75 MPa (strike-slip bends: 7.5 MPa with sigma1 at friction 0.6's optimal
+// angle, whose strike-slip margins are sqrt(1 + 0.6^2) times these, so the strike-slip q are unchanged).
+// PARAMETER NODES (2026-12-15, the user's request to propagate the uncertainty of M0 and dsig): arg 30 a csv of
+// node,M0_MPa,dsig_MPa,weight (nodes 0, 1, ...; weights > 0, normalised to sum 1) in place of args 30-31. Each path then
+// carries one P per node (the same walk, each node's own q at every step), and its P is their weighted mean; a rupture's P
+// (the _relp.bin) the highest mean over the paths that build it. With more than one node, that path's P at each node is
+// written beside it (OUT with .bin replaced by _pnodes.bin: per rupture, in its order, one big-endian float per node,
+// log10 P, -Infinity for 0); among paths of equal mean, the larger node vector (as written, node 0 first) is kept. One
+// node (args 30-31, or a file of one row) gives the P above, to the bit.
+// EMPIRICAL PROBABILITY (2026-12-16, the user's choice: passing probabilities from Biasi & Wesnousky's (and Rodriguez
+// Padilla et al.'s) observations by curves fitted to them, no stress model; arg 28 'empirical', arg 29 the length scales'
+// posterior, a csv of param,lambda,weight (param lam_ss_km, lam_ds_km or lam_bend_deg; scripts/calibration/
+// empirical_posterior.py), or args 29-31 LAM_SS (km), LAM_DS (km), LAM_BEND (deg), one value each). Written in place of the
+// relative P (the same _relp.bin). Every step of the walk, each subsection boundary the rupture crosses, passes with
+//   q = exp(-w d/LAM_SS - (1 - w) d/LAM_DS - w A/LAM_BEND),
+// w = cos^2(rake) of the departing subsection (mech.csv; its strike-slip share), d the jump distance in km (near.csv's,
+// as the budget counts it: 0 along a fault and at a junction), A the turn (degrees) between the departing subsection's
+// direction of travel and the next one's: an oblique subsection's decay rates per km and per degree are its shares'
+// weighted means of the strike-slip and dip-slip rates (2026-12-16, the user's choice, in place of mixing the two q),
+// dip-slip bends passing. So a step along a fault is charged its bend, a jump its distance (a gap or a step alike) and its
+// turn; along the rupture's first fault section too. A path's P is the product over its steps (stopping is not modelled:
+// the inversion sets how far a rupture runs): exp(-X_SS/LAM_SS - X_DS/LAM_DS - X_BEND/LAM_BEND), its exposures X_SS =
+// sum w d, X_DS = sum (1 - w) d, X_BEND = sum w A (summed in path order). With the posterior, a path's P is its mean over
+// the three independent length scales, f_SS(X_SS) f_DS(X_DS) f_BEND(X_BEND), f(X) = sum over the posterior's rows of
+// weight exp(-X/lambda) (exact; ln f tabulated at 0.01 km and 0.1 deg to 400 km and 7200 deg, linear between, the sum
+// itself beyond). A rupture's P is the highest over the paths that build it; that path's exposures are written beside it
+// (OUT with .bin replaced by _pexp.bin: per rupture, in its order, three big-endian doubles X_SS km, X_DS km, X_BEND deg;
+// at equal P the smaller exposures, X_SS first), from which its P at any length scales follows. The connection rules
+// (stress test, ranking, budget) are unchanged; the scores are not used.
 // TOL (2026-12-07, the user's choice 0.15 km): one mapping tolerance for both the junction test and NOINDIRECT: closer than this,
 // two surfaces or edges are taken as continuous (exact distances from exact_geometry.py, not OpenSHA's 1 km grid).
 // CONNECTION 'beststress' (option 4): at each jump, per landing fault, only the subsection with the highest model 1 pooled
@@ -116,6 +161,15 @@ public class Build {
   static int[][] recSrc; static float[][][] recDat; static int[] recL;
   static int[][][] cand;            // cand[s][d] -> flattened (j, e, kind) triples; d: 0 = +1, 1 = -1; kind: 1 short path, 2 path tested
   static boolean[] inSubset;
+  static boolean PCONS = false; static double[] PM0 = {0.87}, PDSIG = {8.75}, PW = {1.0};   // the conserved probability (arg 28): its parameter nodes and their weights
+  static int PK = 1; static String PNODES = null;   // the number of parameter nodes; their file (null: args 30-31, one node)
+  static double[] AREA;                 // each subsection's area, km2 (the conserved probability's slip)
+  static double[][] PA, PN, PSV;        // per subsection: its P axis (the conserved probability's prestress), normal and slip vector
+  static boolean PEMP = false; static String PPOST = null;   // the empirical probability (arg 28), and its posterior file (null: one value each, args 29-31)
+  static double[][] ELAM = new double[3][], ELW = new double[3][];   // per length scale (SS km, DS km, BEND deg): the posterior's lambdas and ln weights (one row of ln weight 0 without a posterior)
+  static double[][] ETAB = new double[3][]; static final double[] EH = {0.01, 0.01, 0.1}, EXMAX = {400, 400, 7200};   // ln f tabulated, its spacing and range
+  static final String[] EPAR = {"lam_ss_km", "lam_ds_km", "lam_bend_deg"};
+  static double[] WSS;                  // the empirical probability: each subsection's strike-slip share, cos^2(rake)
   static AtomicLong nTests = new AtomicLong(), nPass = new AtomicLong(), nEmit = new AtomicLong(), nImproved = new AtomicLong();
   static long maxEmit; static long deadline;
 
@@ -128,7 +182,7 @@ public class Build {
   static double[] trail(int s, int d) { return d==0 ? Sx[s] : Ex[s]; }
 
   public static void main(String[] a) throws Exception {
-    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom] [cff|shear_or_unclamping|cff_01] [distance 0 0 none coulomb] [subsection|minimum] [widths.csv|none] [total|single]
+    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom] [cff|shear_or_unclamping|cff_01] [distance 0 0 none coulomb] [subsection|minimum] [widths.csv|none] [total|single] [relative|conserved areas.csv (M0 dsig | nodes.csv)|empirical (lamSS lamDS lamBend | posterior.csv)]
     // (args 20-24 are placeholders since 2026-12-14, JUMP_LIMIT 'stress' and 'cff_01_C' removed: distance 0 0 none coulomb)
     // taperFrom: the friction from which each value's weight in the pooled median falls linearly to 0 at muMax (0 or absent: no taper)
     // distKm: the farthest single jump (candidate landings); totalJumpKm: the most a rupture may jump in total (0 or absent: no limit)
@@ -144,6 +198,25 @@ public class Build {
     if (a.length > 26 && !a[26].equals("none")) {
       WIDM = readColumn(a[26], "widths", 1); for (int i=0;i<WIDM.length;i++) WIDM[i] *= 1000; LENW = readColumn(a[26], "widths", 2);
       if (a.length > 27) { if (a[27].equals("single")) WIDSINGLE = true; else if (!a[27].equals("total")) throw new IllegalArgumentException("width rule must be total or single: "+a[27]); } }
+    if (a.length > 28) { if (a[28].equals("conserved")) PCONS = true; else if (a[28].equals("empirical")) PEMP = true; else if (!a[28].equals("relative"))
+        throw new IllegalArgumentException("probability must be relative, conserved or empirical: "+a[28]);
+      if (PEMP) { if (a.length < 30 || (a.length < 32 && !a[29].endsWith(".csv")))
+          throw new IllegalArgumentException("empirical probability: arg 29 (the posterior, a .csv of param,lambda,weight) or args 29-31 (lamSS km, lamDS km, lamBend deg)");
+        if (!CONNECTION.equals("bestpair")) throw new IllegalArgumentException("the empirical probability needs CONNECTION bestpair");
+        if (a[29].endsWith(".csv")) { PPOST = a[29]; readPosterior(a[29]); }
+        else for (int p=0;p<3;p++) { double l = Double.parseDouble(a[29+p]);
+          if (!(l > 0) || Double.isInfinite(l)) throw new IllegalArgumentException("empirical probability: the length scales must be > 0: "+a[29+p]);
+          ELAM[p] = new double[]{l}; ELW[p] = new double[]{0.0}; } }
+      if (PCONS) { if (a.length < 31 || (a.length < 32 && !a[30].endsWith(".csv")))
+          throw new IllegalArgumentException("conserved probability: args 29-31 (areas file, M0, dsig) or 29-30 (areas file, nodes file .csv)");
+        if (!CONNECTION.equals("bestpair")) throw new IllegalArgumentException("the conserved probability needs CONNECTION bestpair");
+        AREA = readColumn(a[29], "areas", 1);
+        if (a[30].endsWith(".csv")) { PNODES = a[30]; PM0 = readColumn(a[30], "nodes", 1); PDSIG = readColumn(a[30], "nodes", 2);
+          double[] w = readColumn(a[30], "nodes", 3); PK = w.length; double sw = 0;
+          if (PK == 0) throw new IllegalArgumentException("nodes: no rows in "+a[30]);
+          for (int k=0;k<PK;k++) { if (!(w[k] > 0) || !(PM0[k] > 0) || !(PDSIG[k] >= 0)) throw new IllegalArgumentException("nodes: row "+k+" of "+a[30]+": M0 and the weight must be > 0, dsig >= 0"); sw += w[k]; }
+          PW = new double[PK]; for (int k=0;k<PK;k++) PW[k] = w[k] / sw; }
+        else { PM0 = new double[]{Double.parseDouble(a[30])}; PDSIG = new double[]{Double.parseDouble(a[31])}; } } }
     System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? "; no indirect paths (non-consecutive faults may not touch"+(CONNECTION.equals("bestpair") ? "; no detour: no landing on a fault that an earlier fault's plan crossed to directly in less jump distance" : "")+")" : "")+"; mapping tolerance "+TOL+" km (junctions, touching)"
         +(SELECTALL ? "; selectall: bestpair and beststress choose each fault's landing among all candidates, the jump budget then applied" : ""));
     System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km (a junction jump counts 0)" : "; no total jump limit"));
@@ -251,6 +324,19 @@ public class Build {
     // unit travel vectors, and Kagan angles between fault sections (GLOBAL checks)
     U = new double[n][]; for (int i=0;i<n;i++) { double[] v = sub(Ex[i], Sx[i]); double nv = norm(v); U[i] = new double[]{v[0]/nv, v[1]/nv, v[2]/nv}; }
     if (GLOBAL && MAXKAGAN < 180) setupKagan(dir);
+    if (PCONS) { if (AREA.length != n) throw new IllegalStateException("areas: "+AREA.length+" rows for "+n+" subsections");
+      setupPrestress(dir);
+      if (PNODES == null) System.out.println("probability: conserved: each option's q = 1 - exp(-score x slip / (M0 + dsig x margin)), M0 "+PM0[0]+" MPa, dsig "+PDSIG[0]
+          +" MPa, margin 1 + 2 (P.n)(P.u) (P the departing subsection's P axis; n, u the receiver's normal and slip vector); the options share 1 - prod(1 - q) in proportion to q");
+      else { System.out.println("probability: conserved: each option's q = 1 - exp(-score x slip / (M0 + dsig x margin)), at "+PK+" parameter nodes ("+new File(PNODES).getName()
+          +"), a path's P the nodes' weighted mean, margin 1 + 2 (P.n)(P.u) (P the departing subsection's P axis; n, u the receiver's normal and slip vector); the options share 1 - prod(1 - q) in proportion to q");
+        StringBuilder sb = new StringBuilder("parameter nodes (M0 MPa, dsig MPa, weight):");
+        for (int k=0;k<PK;k++) sb.append(String.format(" (%s, %s, %.6g)", PM0[k], PDSIG[k], PW[k])); System.out.println(sb); } }
+    if (PEMP) { setupEmpirical(dir);
+      String f = "each step's q = exp(-w d/lamSS - (1 - w) d/lamDS - w A/lamBend), w = cos^2(rake) of the departing subsection, d the jump distance (km; 0 along a fault and at a junction), A the turn between the directions of travel (deg); every subsection boundary, the first fault section's included; a path's P the product, exp(-X_SS/lamSS - X_DS/lamDS - X_BEND/lamBend)";
+      if (PPOST == null) System.out.println("probability: empirical: "+f+"; lamSS "+ELAM[0][0]+" km, lamDS "+ELAM[1][0]+" km, lamBend "+ELAM[2][0]+" deg");
+      else System.out.println("probability: empirical: "+f+"; its mean over the length scales' posterior ("+new File(PPOST).getName()+": "
+          +ELAM[0].length+", "+ELAM[1].length+", "+ELAM[2].length+" rows; medians "+String.format("%.4g km, %.4g km, %.4g deg", emedian(0), emedian(1), emedian(2))+")"); }
     // stiffness
     loadStiff(stiffDir);
     RUN = new int[n][2][]; RUNOK = new boolean[n][2]; long runShort = 0, runNoStiff = 0;
@@ -270,7 +356,7 @@ public class Build {
     // each set of subsections is stored once, by the path that builds it with the smallest total jump distance (the
     // highest P; 2026-12-09: the first path to arrive depended on the order of exploration and on thread timing). Paths are
     // written to a temporary file when their set is new or improves on its best so far, then one pass keeps each set's best.
-    LongMin seen = new LongMin(1<<24);
+    LongMin seen = new LongMin(1<<24, PCONS ? PK : 1, PEMP ? 3 : 0);
     File tmp = outFile.equals("none") ? null : new File(outFile+".paths.tmp");
     DataOutputStream out = tmp == null ? null : new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp), 1<<20));
     AtomicInteger nextStart = new AtomicInteger(); long t0 = System.currentTimeMillis();
@@ -291,16 +377,29 @@ public class Build {
     if (out != null) { out.close();
       boolean relp = CONNECTION.equals("bestpair");
       String pFile = (outFile.endsWith(".bin") ? outFile.substring(0, outFile.length()-4) : outFile) + "_relp.bin";
+      String nFile = (outFile.endsWith(".bin") ? outFile.substring(0, outFile.length()-4) : outFile) + "_pnodes.bin";
+      String xFile = (outFile.endsWith(".bin") ? outFile.substring(0, outFile.length()-4) : outFile) + "_pexp.bin";
+      boolean nodes = relp && PCONS && PK > 1; float[] fb = new float[PK]; double[] nSum = new double[PK];
+      boolean expo = relp && PEMP; double[] xb = new double[3]; double pMed = 0; double[] xMax = new double[3];
       try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(tmp), 1<<20));
            DataOutputStream fin = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(outFile), 1<<20));
-           DataOutputStream pout = relp ? new DataOutputStream(new BufferedOutputStream(new FileOutputStream(pFile), 1<<20)) : null) {
+           DataOutputStream pout = relp ? new DataOutputStream(new BufferedOutputStream(new FileOutputStream(pFile), 1<<20)) : null;
+           DataOutputStream nout = nodes ? new DataOutputStream(new BufferedOutputStream(new FileOutputStream(nFile), 1<<20)) : null;
+           DataOutputStream xout = expo ? new DataOutputStream(new BufferedOutputStream(new FileOutputStream(xFile), 1<<20)) : null) {
         short[] buf = new short[4096];
         while (true) { long key; try { key = in.readLong(); } catch (EOFException e) { break; }
           long cm = in.readLong(); int L = in.readShort(); for (int q=0;q<L;q++) buf[q] = in.readShort(); nPaths++;
           if (seen.take(key, cm)) { if (WIDM != null && !WIDSINGLE && cm > meanWidthM(buf, L)) { nWDrop++; continue; }   // WIDTH_RULE 'total'
             nKept++; fin.writeShort(L); for (int q=0;q<L;q++) fin.writeShort(buf[q]);
-            if (pout != null) { double pr = seen.pOf(key); pout.writeDouble(pr); pSum += pr; if (pr == 0) pZero++; } } } }
-      if (relp) System.out.printf("relative Coulomb P: sum %.4f over %d ruptures, %d with P = 0 (%s)%n", pSum, nKept, pZero, pFile);
+            if (pout != null) { double pr = seen.pOf(key); pout.writeDouble(pr); pSum += pr; if (pr == 0) pZero++; }
+            if (nout != null) { seen.nodesOf(key, fb); for (int k=0;k<PK;k++) { nout.writeFloat(fb[k]); nSum[k] += Math.pow(10, fb[k]); } }
+            if (xout != null) { seen.exposuresOf(key, xb); for (int k=0;k<3;k++) { xout.writeDouble(xb[k]); xMax[k] = Math.max(xMax[k], xb[k]); }
+              pMed += Math.exp(-xb[0]/emedian(0) - xb[1]/emedian(1) - xb[2]/emedian(2)); } } } }
+      if (relp) System.out.printf("%s P: sum %.4f over %d ruptures, %d with P = 0 (%s)%n", PCONS ? (nodes ? "conserved (the nodes' weighted mean)" : "conserved") : PEMP ? (PPOST != null ? "empirical (the posterior mean)" : "empirical") : "relative Coulomb", pSum, nKept, pZero, pFile);
+      if (expo) System.out.printf("empirical P at the posterior medians (lamSS %.4g km, lamDS %.4g km, lamBend %.4g deg): sum %.4f; the largest exposures X_SS %.2f km, X_DS %.2f km, X_BEND %.1f deg (%s)%n",
+          emedian(0), emedian(1), emedian(2), pMed, xMax[0], xMax[1], xMax[2], new File(xFile).getName());
+      if (nodes) { StringBuilder sb = new StringBuilder("conserved P at each node (from the float log10 values, "+new File(nFile).getName()+"): sums");
+        for (int k=0;k<PK;k++) sb.append(String.format(" %.4f", nSum[k])); System.out.println(sb); }
       if (!tmp.delete()) System.err.println("could not delete "+tmp);
       if (nKept + nWDrop != nUnique.get()) throw new IllegalStateException("best-path pass kept "+nKept+" and removed "+nWDrop+" of "+nUnique.get()+" ruptures"); }
     System.out.printf("starts done %d/%d; emitted %d, unique %d; jump tests %d, passed %d; %.0f s%n", Math.min(nextStart.get(),2*n), 2*n,
@@ -308,6 +407,10 @@ public class Build {
     System.out.println("best paths: "+nImproved.get()+" ruptures found again by a path with a smaller total jump"+(out != null ? " ("+nPaths+" paths written, "+nKept+" kept)" : ""));
     if (WIDM != null && !WIDSINGLE) System.out.println(out != null ? "width rule (total): "+nWDrop+" of "+nUnique.get()+" ruptures removed (total jump past their mean down-dip width)"
         : "width rule (total): not applied (no output file)");
+    long peak = 0;   // (2026-12-15) the heap's use: each pool's peak, summed (an upper bound on the whole heap's peak)
+    for (java.lang.management.MemoryPoolMXBean b : java.lang.management.ManagementFactory.getMemoryPoolMXBeans())
+      if (b.getType() == java.lang.management.MemoryType.HEAP) peak += b.getPeakUsage().getUsed();
+    System.out.printf("heap: peak at most %.1f GB of %.1f GB%n", peak/1e9, Runtime.getRuntime().maxMemory()/1e9);
   }
 
   static void setupKagan(String dir) throws IOException {
@@ -322,6 +425,69 @@ public class Build {
     int P = ax.size(); KP = new float[P][P];
     for (int x=0;x<P;x++) for (int y=x;y<P;y++) { float k = (float)kagan(ax.get(x), ax.get(y)); KP[x][y] = k; KP[y][x] = k; }
     System.out.println("Kagan angles between "+P+" fault sections computed"); }
+  // the conserved probability's prestress (2026-12-15): per subsection, from its own strike, dip and rake (mech.csv), its
+  // normal n and slip vector u (Aki & Richards, as axes) and its P axis (n - u)/sqrt(2), along which a single compression
+  // drives it
+  // the empirical probability (2026-12-16): each subsection's strike-slip share cos^2(rake), from mech.csv
+  static void setupEmpirical(String dir) throws IOException {
+    WSS = new double[n]; Arrays.fill(WSS, Double.NaN);
+    try (BufferedReader br = new BufferedReader(new FileReader(dir+"/mech.csv"))) { br.readLine(); String l;
+      while ((l=br.readLine())!=null) { String[] t=l.split(","); double c = Math.cos(Math.toRadians(Double.parseDouble(t[3]))); WSS[Integer.parseInt(t[0])] = c*c; } }
+    for (int i=0;i<n;i++) if (Double.isNaN(WSS[i])) throw new IllegalStateException("mech.csv has no mechanism for subsection "+i); }
+  // the turn (degrees) from s's direction of travel (d) to j's (e): travel() and ang() as the candidate tests compute them
+  static double turn(int s, int d, int j, int e) { return ang(travel(s, d), travel(j, e)); }
+  // the empirical probability's posterior (2026-12-16): rows param,lambda,weight (lambda > 0, weight > 0, per param
+  // normalised here), each of EPAR present; then ln f tabulated
+  static void readPosterior(String f) throws IOException {
+    List<List<double[]>> rows = new ArrayList<>(); for (int p=0;p<3;p++) rows.add(new ArrayList<>());
+    List<String> al = java.nio.file.Files.readAllLines(new File(f).toPath());
+    if (al.isEmpty() || !al.get(0).trim().equals("param,lambda,weight")) throw new IllegalArgumentException(f+": the header must be param,lambda,weight");
+    for (String l : al.subList(1, al.size())) { if (l.isBlank()) continue; String[] t = l.split(","); int p = Arrays.asList(EPAR).indexOf(t[0].trim());
+      if (p < 0) throw new IllegalArgumentException(f+": unknown param "+t[0]);
+      double lam = Double.parseDouble(t[1]), w = Double.parseDouble(t[2]);
+      if (!(lam > 0) || !(w > 0) || Double.isInfinite(lam) || Double.isInfinite(w)) throw new IllegalArgumentException(f+": lambda and weight must be > 0 and finite: "+l);
+      rows.get(p).add(new double[]{lam, w}); }
+    for (int p=0;p<3;p++) { List<double[]> r = rows.get(p); if (r.isEmpty()) throw new IllegalArgumentException(f+": no rows for "+EPAR[p]);
+      double sw = 0; for (double[] x : r) sw += x[1];
+      ELAM[p] = new double[r.size()]; ELW[p] = new double[r.size()];
+      for (int k=0;k<r.size();k++) { ELAM[p][k] = r.get(k)[0]; ELW[p][k] = Math.log(r.get(k)[1] / sw); }
+      int N = (int)Math.round(EXMAX[p] / EH[p]) + 1; double[] T = ETAB[p] = new double[N]; final int pp = p;
+      java.util.stream.IntStream.range(0, N).parallel().forEach(i -> T[i] = lnfSum(pp, i * EH[pp])); } }   // (each entry on its own: the same in any order)
+  // ln f_p(X): ln of the posterior mean of exp(-X/lambda), summed over the rows (log-sum-exp, in row order)
+  static double lnfSum(int p, double X) { double[] L = ELAM[p], W = ELW[p]; double m = Double.NEGATIVE_INFINITY;
+    for (int k=0;k<L.length;k++) m = Math.max(m, W[k] - X/L[k]);
+    double sm = 0; for (int k=0;k<L.length;k++) sm += Math.exp(W[k] - X/L[k] - m); return m + Math.log(sm); }
+  // ln f_p(X): one length scale, -X/lambda; the posterior, the table (linear between its points) up to EXMAX, the sum beyond
+  static double lnf(int p, double X) {
+    if (PPOST == null) return -X / ELAM[p][0];
+    double[] T = ETAB[p]; if (X > EXMAX[p]) return lnfSum(p, X);
+    double u = X / EH[p]; int i = (int)u; if (i >= T.length - 1) i = T.length - 2; double fr = u - i;
+    return T[i] + fr * (T[i+1] - T[i]); }
+  // a path's P from its exposures x[o..o+3)
+  static double pOfX(double[] x, int o) { return Math.exp(lnf(0, x[o]) + lnf(1, x[o+1]) + lnf(2, x[o+2])); }
+  // the posterior's median lambda of length scale p (the first row whose cumulative weight reaches 0.5; rows in file order)
+  static double emedian(int p) { double c = 0; for (int k=0;k<ELAM[p].length;k++) { c += Math.exp(ELW[p][k]); if (c >= 0.5) return ELAM[p][k]; } return ELAM[p][ELAM[p].length-1]; }
+  static void setupPrestress(String dir) throws IOException {
+    PA = new double[n][]; PN = new double[n][]; PSV = new double[n][];
+    double r2 = Math.sqrt(0.5);
+    try (BufferedReader br = new BufferedReader(new FileReader(dir+"/mech.csv"))) { br.readLine(); String l;
+      while ((l=br.readLine())!=null) { String[] t=l.split(","); int i = Integer.parseInt(t[0]);
+        double[][] nu = planeOf(Double.parseDouble(t[1]), Double.parseDouble(t[2]), Double.parseDouble(t[3])); PN[i] = nu[0]; PSV[i] = nu[1];
+        PA[i] = new double[]{r2*(nu[0][0] - nu[1][0]), r2*(nu[0][1] - nu[1][1]), r2*(nu[0][2] - nu[1][2])}; } }
+    for (int i=0;i<n;i++) if (PA[i] == null) throw new IllegalStateException("mech.csv has no mechanism for subsection "+i); }
+  static double[][] planeOf(double strike, double dip, double rake) {
+    double f = Math.toRadians(strike), d = Math.toRadians(dip), l = Math.toRadians(rake);
+    double[] nn = {-Math.sin(d)*Math.sin(f), Math.sin(d)*Math.cos(f), -Math.cos(d)};
+    double[] u = {Math.cos(l)*Math.cos(f)+Math.sin(l)*Math.cos(d)*Math.sin(f), Math.cos(l)*Math.sin(f)-Math.sin(l)*Math.cos(d)*Math.cos(f), -Math.sin(l)*Math.sin(d)};
+    return new double[][]{nn, u}; }
+  // how much less a compression along s's P axis drives j along its slip than it drives s, units of (sigma1 - sigma3)/2:
+  // 1 + 2 (P.n)(P.u), n and u j's normal and slip vector
+  static double margin(int s, int j) { double[] P = PA[s], nn = PN[j], u = PSV[j];
+    return 1 + 2*(P[0]*nn[0] + P[1]*nn[1] + P[2]*nn[2])*(P[0]*u[0] + P[1]*u[1] + P[2]*u[2]); }
+  // the average slip (m) of a rupture of area A km2: 10^(1.5 M + 9.05) / (3e10 A), M = log10 A + 4.2 (NZSHM22's scaling)
+  static double slipOf(double A) { return Math.pow(10, 1.5*(Math.log10(A) + 4.2) + 9.05) / (3e10 * A * 1e6); }
+  // an option's passing probability from its score v (MPa per metre of slip), the slip so far and its margin
+  static double qOf(double v, double slip, double mg, int k) { double S = v*slip; if (!(S > 0)) return 0; return 1 - Math.exp(-S/(PM0[k] + PDSIG[k]*mg)); }
   static double[][] axes(double[] m) {      // T, P, B axes (north, east, down) from strike, dip, rake (Aki & Richards)
     double phi = Math.toRadians(m[0]), dl = Math.toRadians(m[1]), lam = Math.toRadians(m[2]);
     double[] nn = {-Math.sin(dl)*Math.sin(phi), Math.sin(dl)*Math.cos(phi), -Math.cos(dl)};
@@ -500,9 +666,29 @@ public class Build {
     // the stamp at n-1 is unchanged only if no position before it was rewritten (that pops below it, then pushes it again)
     long[] pid = new long[4096]; long pidCtr = 0;
     long[] cumAt = new long[4096];   // the rupture's jump distance so far when each path position was pushed (NOINDIRECT's detour rule)
-    double[] pAt = new double[4096];  // relative P of path[0..q] (bestpair): set by the walk after each push
+    double[] pAt = new double[4096];  // P of path[0..q] (bestpair; relative, or the conserved nodes' weighted mean): set by the walk after each push
+    double[] pK = new double[4096*PK];   // the conserved probability: path[0..q]'s P at each parameter node, pK[q*PK + k]
+    double[] fcK = new double[PK]; float[] fv = new float[PK];   // continuing's factor at each node (used at once); a path's log10 P per node (emit)
+    double[] xAt = new double[4096*3];   // the empirical probability: path[0..q]'s exposures X_SS, X_DS, X_BEND at xAt[3q..3q+3)
+    // the empirical probability: path[0..len-1]'s exposures and P from path[0..len-2]'s and the step from s, dm metres (0
+    // along a fault, at a junction), turning A degrees
+    void expStep(int s, long dm, double A) { int o = (len-1)*3, b = (len-2)*3; double dk = dm / 1000.0, w = WSS[s];
+      xAt[o] = xAt[b] + w * dk; xAt[o+1] = xAt[b+1] + (1 - w) * dk; xAt[o+2] = xAt[b+2] + w * A; pAt[len-1] = pOfX(xAt, o); }
     final boolean relp = CONNECTION.equals("bestpair");
-    void push(int x) { path[len] = x; pid[len] = ++pidCtr; cumAt[len] = cumM; len++; }
+    double[] aAt = new double[4096];  // the conserved probability: the area of path[0..q], km2, summed in path order
+    int[] optJ = new int[256]; double[] optF = new double[256*PK];   // the conserved probability at a step: each landing option's subsection and factor (optF[q*PK + k], node k)
+    double[] optV = new double[256], optMg = new double[256];          // each landing option's score and margin
+    // the conserved probability: path[0..to]'s P at each node, path[0..from]'s times f[fo + k] (f null: times 1), and their mean
+    void setP(int to, int from, double[] f, int fo) {
+      double m = 0;
+      for (int k=0;k<PK;k++) { double x = f == null ? pK[from*PK+k] : pK[from*PK+k] * f[fo+k]; pK[to*PK+k] = x; m += PW[k]*x; }
+      pAt[to] = m; }
+    // a jump to j: path[0..len-1]'s P from path[0..len-2]'s and j's factor among the options (0 where not one, or not scored)
+    void jumpP(boolean scored, int j, int nOpt, int[] oj, double[] of) {
+      int qi = -1; if (scored) for (int q=0;q<nOpt;q++) if (oj[q] == j) qi = q;
+      if (qi < 0) { for (int k=0;k<PK;k++) pK[(len-1)*PK+k] = 0; pAt[len-1] = 0; }
+      else setP(len-1, len-2, of, qi*PK); }
+    void push(int x) { path[len] = x; pid[len] = ++pidCtr; cumAt[len] = cumM; if (AREA != null) aAt[len] = (len > 0 ? aAt[len-1] : 0) + AREA[x]; len++; }
     double[][] cT = new double[n][], cS = new double[n][], qT = new double[n][], qS = new double[n][];
     int[] cN = new int[n]; long[] cI = new long[n], qI = new long[n]; boolean[] qOK = new boolean[n];
     int recvSums(int j, int ns, double[] T, double[] S, int o) {
@@ -607,13 +793,15 @@ public class Build {
     Walker(LongMin seen, DataOutputStream out, AtomicLong nUnique) { this.seen = seen; this.out = out; this.nUnique = nUnique; }
     // the jump budget and the width rule: true where a jump of dm metres from subsection s may not be taken
     boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M || (WIDSINGLE && dm > WIDM[s]); }
-    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
+    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; xAt[0] = xAt[1] = xAt[2] = 0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
     void emit() {
       nEmit.incrementAndGet();
       int[] srt = Arrays.copyOf(path, len); Arrays.sort(srt);
       long h1 = 1469598103934665603L, h2 = 0x9E3779B97F4A7C15L;
       for (int v : srt) { h1 = (h1 ^ v) * 1099511628211L; h2 = Long.rotateLeft(h2 ^ (v * 0xC2B2AE3D27D4EB4FL), 31) * 0x165667B19E3779F9L; }
-      long key = h1 ^ Long.rotateLeft(h2, 17); int r = seen.offer(key, cumM, relp ? pAt[len-1] : 0);
+      long key = h1 ^ Long.rotateLeft(h2, 17); float[] f = null;
+      if (relp && PCONS && PK > 1) { f = fv; for (int k=0;k<PK;k++) f[k] = (float)Math.log10(pK[(len-1)*PK+k]); }
+      int r = seen.offer(key, cumM, relp ? pAt[len-1] : 0, f, relp && PEMP ? xAt : null, (len-1)*3);
       if (r == 1) nUnique.incrementAndGet(); else if (r == 2) nImproved.incrementAndGet();
       if (r != 0 && out != null) synchronized (out) { try { out.writeLong(key); out.writeLong(cumM); out.writeShort(len); for (int q=0;q<len;q++) out.writeShort(path[q]); } catch (IOException e) { throw new UncheckedIOException(e); } }
     }
@@ -696,15 +884,39 @@ public class Build {
       if (len >= 2 && clusterOK) emit();
       int nx = d==0 ? nextS[s] : prevS[s];
       // relative P: where a switch is allowed, the best of the options here (mx) and continuing's score where it passes (vc)
+      // (the empirical P scores nothing: each step's factor from its distance, turn and the departing rake, below)
       double pHere = relp ? pAt[len-1] : 0, mx = Double.NEGATIVE_INFINITY, vc = Double.NaN;
-      boolean scored = relp && pHere > 0 && clusterOK && len >= 2, onFirst = parent[s] == parent[path[0]];
+      boolean scored = relp && !PEMP && pHere > 0 && clusterOK && len >= 2, onFirst = parent[s] == parent[path[0]];
       if (scored) {
         List<double[]> js = plans.peek().get(s);
         if (js != null) for (double[] je : js) { int j = (int)je[0], e = (int)je[1];
           if (!visitedParent[parent[j]] && globalOK(j, e, len) && detourOK(j, (long)je[2], len) && !over(s, (long)je[2])) mx = Math.max(mx, je[4]); }
         if (nx >= 0 && inSubset[nx] && RUNOK[nx][d]) { double v = test(RUN[nx][d], len, true); if (ok(v)) { vc = v; mx = Math.max(mx, v); } } }
+      // the conserved probability (arg 28): at each parameter node k, each landing fault's factor (optF[q*PK + k], by its
+      // subsection optJ[q]) and continuing's (fcK[k])
+      int nOpt = 0;
+      if (scored && PCONS) {
+        List<double[]> js = plans.peek().get(s); double slip = slipOf(aAt[len-1]);
+        if (js != null) for (double[] je : js) { int j = (int)je[0], e = (int)je[1];
+          if (visitedParent[parent[j]] || !globalOK(j, e, len) || !detourOK(j, (long)je[2], len) || over(s, (long)je[2])) continue;
+          boolean dup = false; for (int q=0;q<nOpt;q++) if (optJ[q] == j) dup = true;
+          if (dup) continue;
+          if (nOpt == optJ.length) { optJ = Arrays.copyOf(optJ, 2*nOpt); optV = Arrays.copyOf(optV, 2*nOpt); optMg = Arrays.copyOf(optMg, 2*nOpt); optF = Arrays.copyOf(optF, 2*nOpt*PK); }
+          optJ[nOpt] = j; optV[nOpt] = je[4]; optMg[nOpt] = margin(s, j); nOpt++; }
+        boolean hasC = nx >= 0 && inSubset[nx]; double mgc = hasC && !onFirst && !Double.isNaN(vc) ? margin(s, nx) : 0;
+        for (int k=0;k<PK;k++) {
+          if (nOpt == 0) { fcK[k] = onFirst ? 1 : (Double.isNaN(vc) ? 0 : 1); continue; }
+          double qc = !hasC ? 0 : (onFirst ? 1 : (Double.isNaN(vc) ? 0 : qOf(vc, slip, mgc, k)));
+          double sum = hasC ? qc : 0, prod = hasC ? 1 - qc : 1;
+          for (int q=0;q<nOpt;q++) { double x = qOf(optV[q], slip, optMg[q], k); optF[q*PK+k] = x; sum += x; prod *= 1 - x; }
+          double go = 1 - prod;
+          fcK[k] = sum > 0 ? go * qc / sum : 0;
+          for (int q=0;q<nOpt;q++) optF[q*PK+k] = sum > 0 ? go * optF[q*PK+k] / sum : 0; } }
+      int nOptHere = nOpt; int[] optJHere = nOpt > 0 ? Arrays.copyOf(optJ, nOpt) : null; double[] optFHere = nOpt > 0 ? Arrays.copyOf(optF, nOpt*PK) : null;   // (the walk below reuses optJ, optF)
       if (nx >= 0 && inSubset[nx]) { pdir[len] = d; push(nx);
-        if (relp) pAt[len-1] = !scored || onFirst ? pHere : (Double.isNaN(vc) ? 0 : pHere * (vc / mx));
+        if (relp) { if (PEMP) expStep(s, 0, turn(s, d, nx, d));
+          else if (PCONS) setP(len-1, len-2, scored ? fcK : null, 0);
+          else pAt[len-1] = !scored || onFirst ? pHere : (Double.isNaN(vc) ? 0 : pHere * (vc / mx)); }
         explore(nx, d, clen+1); len--; }
       if (!clusterOK) return;                     // no switch before the cluster has its minimum
       int[] cl = cand[s][d];
@@ -712,7 +924,7 @@ public class Build {
         List<double[]> js = plans.peek().get(s); if (js == null) return;
         for (double[] je : js) { int j = (int)je[0], e = (int)je[1]; if (visitedParent[parent[j]] || !globalOK(j, e, len) || !detourOK(j, (long)je[2], len)) continue; nPass.incrementAndGet();
           long dm = (long)je[2]; if (over(s, dm)) continue; cumM += dm; pdir[len] = e; push(j);
-          if (relp) pAt[len-1] = scored ? pHere * (je[4] / mx) : 0;
+          if (relp) { if (PEMP) expStep(s, dm, turn(s, d, j, e)); else if (PCONS) jumpP(scored, j, nOptHere, optJHere, optFHere); else pAt[len-1] = !scored ? 0 : pHere * (je[4] / mx); }
           visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }
         return;
       }
@@ -743,15 +955,34 @@ public class Build {
     }
   }
   // open-addressing map from 64-bit hashes (0 reserved) to the smallest value offered (a set's smallest total jump), grows
-  static class LongMin { long[] t, v; double[] p; int size; LongMin(int cap) { t = new long[cap]; v = new long[cap]; p = new double[cap]; }
+  static class LongMin { long[] t, v; double[] p; int size; final int K, E; int[] id; float[][] nd = new float[64][]; double[][] xd = new double[64][]; static final int CH = 1<<20;
+    LongMin(int cap, int K, int E) { t = new long[cap]; v = new long[cap]; p = new double[cap]; this.K = K; this.E = E; if (K > 1 || E > 0) id = new int[cap]; }
+    // E > 0 (the empirical probability's exposures): each set's E doubles, of the path with the highest P (at equal P the
+    // smaller vector, element 0 first), stored by the set's order of arrival (id)
+    void putX(int d, double[] x, int xo) { int c = d / CH, r = (d % CH) * E; if (c >= xd.length) xd = Arrays.copyOf(xd, 2*xd.length);
+      if (xd[c] == null) xd[c] = new double[CH*E]; System.arraycopy(x, xo, xd[c], r, E); }
+    boolean smallerX(double[] x, int xo, int d) { double[] a = xd[d / CH]; int r = (d % CH) * E;
+      for (int k=0;k<E;k++) if (x[xo+k] != a[r+k]) return x[xo+k] < a[r+k]; return false; }
+    synchronized void exposuresOf(long h, double[] out) { if (h == 0) h = 1; int d = id[slot(h)]; System.arraycopy(xd[d / CH], (d % CH) * E, out, 0, E); }
+    // K > 1 (the conserved probability's parameter nodes): each set's log10 P per node, of the path with the highest mean P
+    // (at equal mean, the larger vector, node 0 first), stored by the set's order of arrival (id), CH sets per chunk
+    void put(int d, float[] f) { int c = d / CH, r = (d % CH) * K; if (c >= nd.length) nd = Arrays.copyOf(nd, 2*nd.length);
+      if (nd[c] == null) nd[c] = new float[CH*K]; System.arraycopy(f, 0, nd[c], r, K); }
+    boolean larger(float[] f, int d) { float[] a = nd[d / CH]; int r = (d % CH) * K;
+      for (int k=0;k<K;k++) if (f[k] != a[r+k]) return f[k] > a[r+k]; return false; }
+    synchronized void nodesOf(long h, float[] out) { if (h == 0) h = 1; int d = id[slot(h)]; System.arraycopy(nd[d / CH], (d % CH) * K, out, 0, K); }
     int slot(long h) { int m = t.length-1, i = (int)(h ^ (h>>>32)) & m; while (t[i] != 0 && t[i] != h) i = (i+1) & m; return i; }
     // 1: new; 2: smaller than the best so far (stored); 0: not smaller
     // and p: each set's highest relative P over the paths offered
-    synchronized int offer(long h, long x, double q) { if (h == 0) h = 1; if (size*2 > t.length) grow();
-      int i = slot(h); if (t[i] == 0) { t[i] = h; v[i] = x; p[i] = q; size++; return 1; } if (q > p[i]) p[i] = q; if (x < v[i]) { v[i] = x; return 2; } return 0; }
+    synchronized int offer(long h, long x, double q, float[] f, double[] xv, int xo) { if (h == 0) h = 1; if (size*2 > t.length) grow();
+      int i = slot(h); if (t[i] == 0) { t[i] = h; v[i] = x; p[i] = q; if (f != null || xv != null) { id[i] = size; if (f != null) put(size, f); if (xv != null) putX(size, xv, xo); } size++; return 1; }
+      if (q > p[i]) { p[i] = q; if (f != null) put(id[i], f); if (xv != null) putX(id[i], xv, xo); }
+      else if (q == p[i]) { if (f != null && larger(f, id[i])) put(id[i], f); if (xv != null && smallerX(xv, xo, id[i])) putX(id[i], xv, xo); }
+      if (x < v[i]) { v[i] = x; return 2; } return 0; }
     synchronized double pOf(long h) { if (h == 0) h = 1; return p[slot(h)]; }
     // the best-path pass: true the first time h comes with its smallest value (then marked taken)
     synchronized boolean take(long h, long x) { if (h == 0) h = 1; int i = slot(h); if (t[i] == 0 || v[i] != x) return false; v[i] = Long.MIN_VALUE; return true; }
-    void grow() { long[] o = t, ov = v; double[] op = p; t = new long[o.length*2]; v = new long[o.length*2]; p = new double[o.length*2];
-      for (int k=0;k<o.length;k++) if (o[k] != 0) { int i = slot(o[k]); t[i] = o[k]; v[i] = ov[k]; p[i] = op[k]; } } }
+    void grow() { long[] o = t, ov = v; double[] op = p; int[] oi = id; t = new long[o.length*2]; v = new long[o.length*2]; p = new double[o.length*2];
+      if (oi != null) id = new int[o.length*2];
+      for (int k=0;k<o.length;k++) if (o[k] != 0) { int i = slot(o[k]); t[i] = o[k]; v[i] = ov[k]; p[i] = op[k]; if (oi != null) id[i] = oi[k]; } } }
 }

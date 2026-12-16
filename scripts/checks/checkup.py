@@ -32,13 +32,20 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
 6. The thinning (scripts/thinning.py; runs with ruptures_all.bin and thinning.npz): parts 1-3 then check the build's own
    set, ruptures_all.bin, and part 2 the thinned ruptures.bin too; here: the relative Coulomb P (2026-12-14), which Build
    writes as ruptures_all_relp.bin: the jump-to-length filter (thinning.npz max_jump_ratio: total jump at most that times
-   the on-fault length; 0 or absent: none), then N = round(sum of P), P_cut (the N-th highest P) and the kept set (every
-   passing rupture with P >= P_cut) over the passing ruptures recomputed; ruptures.bin the kept rows of ruptures_all.bin; the P of 50 sampled ruptures (20 with the small sample) recomputed, to
-   the bit, by the reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of: the best P
-   over every path that builds it); the total jumps thinning.py computed (scalars_all.npz) against the reference's at
-   part 3's sample; M against log10(area) + 4.2 and the on-fault length against the subsection lengths on 20,000 ruptures. A run thinned by a retired thinning (Jaccard,
-   2026-12-10 to 12-11; jump distance, 12-11 to 12-14; relative_p.py, 12-14) is flagged: check it with the code of its
-   own commit.
+   the on-fault length; 0 or absent: none) recomputed; then the Jaccard thinning by P (2026-12-15, check_jaccard): the
+   candidates kept or pruned once each; the decision order by P, then R cell; stand-ins kept, decided earlier, above the
+   J edge (magnitudes within 0.1); no two kept ruptures neighbours, on samples; under thinning.npz's method 'sample'
+   (2026-12-16, check_sample) that for the Jaccard thinning's kept set (greedy_kept), then the sampling: each one's
+   chance 1 - (1 - P)^K recomputed, its uniform draw recomputed from its subsections and the seed at a sample, the kept
+   set (draw below chance), the weights 1 / chance, and the kept count and the draws against their distributions;
+   ruptures.bin the kept rows of ruptures_all.bin; the P of 50 sampled ruptures (20 with the small sample) recomputed, to
+   the bit (the conserved P within 1e-9; with parameter nodes, each node's log10 P in _pnodes.bin within 1e-6; the
+   empirical P (2026-12-16) within 1e-6, its exposures in _pexp.bin giving that P, at those and 20,000 more), by the
+   reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of: the best P over every path
+   that builds it); the total jumps thinning.py computed (scalars_all.npz) against the reference's at part 3's sample; M
+   against log10(area) + 4.2 and the on-fault length against the subsection lengths on 20,000 ruptures. A run thinned by
+   a retired thinning (Jaccard by total jump, 2026-12-10 to 12-11; jump distance, 12-11 to 12-14; relative_p.py, 12-14;
+   the count cut, 12-14 to 12-16, commit f42d480) is flagged: check it with the code of its own commit.
 Selectall (2026-12-10) and the width rule (2026-12-11): the reference builds with them as settings.json records them. A run with the length rule (2026-12-08
 to 2026-12-11, retired) is refused: check it with the code of its own commit. So is a run with JUMP_LIMIT 'stress' or
 STRESS_TEST 'cff_01_C' (both removed 2026-12-14), and a 'bestpair' or 'beststress' run ranked before 2026-12-14 (by
@@ -58,7 +65,7 @@ from collections import Counter
 import numpy as np
 import numba as nb
 
-from common import build_counts, run_settings
+from common import build_counts, read_csv_rows, run_settings
 from reference_build import Reference
 
 FULL_SAMPLE, QUICK_SAMPLE = 1000, 300   # part 3's sample: new code or settings, and a repeat of a fully checked pair
@@ -81,8 +88,10 @@ def _switch_job(q):
 
 
 def _pmax_job(x):
-    """Part 6 for one sampled rupture: its relative P by the reference's walk kept within its subsections."""
-    return _G['ref'].pmax_of(rupture(_G['buf'], _G['off'], x))
+    """Part 6 for one sampled rupture: its P by the reference's walk kept within its subsections, and (conserved, with
+    parameter nodes) that path's float32 log10 P at each node, or (empirical) its exposures."""
+    p = _G['ref'].pmax_of(rupture(_G['buf'], _G['off'], x))
+    return p, (_G['ref'].last_pexp if getattr(_G['ref'], 'pemp', False) else _G['ref'].last_pnodes)
 
 
 def code_fingerprint():
@@ -101,8 +110,13 @@ def settings_key(raw):
         sys.path.insert(0, SCRIPTS)
         from caches import file_sha
         sub = [os.path.basename(sub), file_sha(sub)[:12] if os.path.isfile(sub) else None]
-    return dict(knobs=raw['knobs'], fixed_rules={k: v for k, v in raw['fixed_rules'].items() if k != 'THINNING'},
-                subset=sub, caches=raw.get('caches'))
+    # the thinning's knobs are not rules of the build; DCFF_MIN_MPA (a knob until 2026-12-16, then a fixed rule) is
+    # compared wherever it is recorded
+    fixed = {k: v for k, v in raw['fixed_rules'].items() if k not in ('THINNING', 'DCFF_MIN_MPA')}
+    knobs = {k: v for k, v in raw['knobs'].items() if k not in ('THINNING', 'SAMPLE_RUNS')}
+    if 'DCFF_MIN_MPA' in raw['fixed_rules']:
+        knobs['DCFF_MIN_MPA'] = raw['fixed_rules']['DCFF_MIN_MPA']
+    return dict(knobs=knobs, fixed_rules=fixed, subset=sub, caches=raw.get('caches'))
 
 
 def choose_sample(run, code, skey):
@@ -418,11 +432,49 @@ def check_export(run, st, flat, lens, say, flags):
                        if not miss and not bad else 'see the flags'))
 
 
+def prob_args(st):
+    """Reference's arguments for the run's probability (run_settings: PROBABILITY and PROB_CONSERVED, 2026-12-15;
+    PROB_EMPIRICAL, 2026-12-16: the posterior the notebook wrote in the run folder, which Build read)."""
+    if st['prob'] == 'empirical':
+        return dict(prob='empirical', posterior=st['posterior'])
+    if st['prob'] != 'conserved':
+        return dict(prob='relative')
+    pp = st['prob_params']
+    if 'PHI' in pp or 'MU' in pp:
+        sys.exit('a conserved-P run with PHI and MU (2026-12-15, before the P-axis margin): check it with the code of its own '
+                 'commit')
+    if 'NODES' in pp:   # parameter nodes (2026-12-15): the csv the notebook wrote in the run folder, which Build read
+        return dict(prob='conserved', areas=st['areas'], pnodes=st['pnodes'])
+    return dict(prob='conserved', areas=st['areas'], pm0=float(pp['M0_MPA']), pdsig=float(pp['DSIG_MPA']))
+
+
+def nodes_match(st):
+    """With parameter nodes: does the run folder's prob_nodes.csv hold settings.json's NODES (M0, dsig, weight), in order?"""
+    want = [tuple(float(v) for v in x) for x in st['prob_params']['NODES']]
+    try:
+        rows = read_csv_rows(st['pnodes'])[1]
+    except OSError:
+        return False
+    return [int(t[0]) for t in rows] == list(range(len(want))) and [tuple(float(v) for v in t[1:4]) for t in rows] == want
+
+
+def p_differs(x, w, tol):
+    """Build's P against the reference's: to the bit for the relative P (tol None); the conserved P within 1e-9 (Java's
+    and Python's sin, cos, exp, log10 and pow may differ in the last bit), the empirical within 1e-6 (Build tabulates ln f),
+    and 0 exactly where the reference's is 0."""
+    if w is None:
+        return True
+    if tol is None:
+        return x != w
+    return (x == 0) != (w == 0) or abs(x - w) > tol * max(abs(x), abs(w))
+
+
 def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1, R=None, Lt=None):
-    """The relative-P thinning: the jump-to-length filter (thinning.npz max_jump_ratio, 0 or absent: none; total jump R_m
-    at most that times length_km, from scalars_all.npz), then N, P_cut and the kept set over the ruptures that pass,
-    recomputed (plain numpy) from Build's P (ruptures_all_relp.bin); then the P of n_relp sampled ruptures recomputed by
-    the reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of), to the bit."""
+    """The thinning by P: the jump-to-length filter (thinning.npz max_jump_ratio, 0 or absent: none; total jump R_m
+    at most that times length_km, from scalars_all.npz) recomputed, then the Jaccard thinning over the ruptures that pass
+    (check_jaccard), from Build's P (ruptures_all_relp.bin), and under 'sample' the sampling (check_sample); then the P of n_relp sampled ruptures recomputed by the
+    reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of): to the bit for the relative
+    P, within 1e-9 for the conserved P (p_differs)."""
     f = os.path.join(run, 'ruptures_all_relp.bin')
     if not os.path.exists(f):
         bad.append('ruptures_all_relp.bin (Build\'s relative P) not found')
@@ -438,34 +490,211 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
         if 'n_over_ratio' in t.files and int(t['n_over_ratio']) != int((~ok).sum()):
             bad.append(f'{int((~ok).sum()):,} ruptures over the jump-to-length ratio recomputed; thinning.npz '
                        f'{int(t["n_over_ratio"]):,}')
-    Po = P[ok]
-    P_sum = math.fsum(Po.tolist())
-    N = int(round(P_sum))
-    cut = float(np.sort(Po)[::-1][N - 1]) if N else math.inf
-    want = np.flatnonzero(ok & (P >= cut))
-    say(f'  relative Coulomb P (Build): sum {P_sum:,.3f} over {len(Po):,} ruptures, N = {N:,}, '
-        f'{int((Po == cut).sum()):,} at P_cut {cut:.4g}; kept {len(kept):,} of {n:,}; P = 0 for {int((P == 0).sum()):,}')
-    if abs(P_sum - float(t['P_sum'])) > 1e-6 * max(1.0, P_sum) or N != int(t['N']) or cut != float(t['P_cut']):
-        bad.append(f'sum of P, N, P_cut recomputed {P_sum:.6f}, {N}, {cut}; thinning.npz {float(t["P_sum"]):.6f}, '
-                   f'{int(t["N"])}, {float(t["P_cut"])}')
-    if not np.array_equal(want, kept):
-        bad.append(f'the kept set is not every passing rupture with P >= P_cut: {len(np.setdiff1d(want, kept)):,} missing, '
-                   f'{len(np.setdiff1d(kept, want)):,} extra')
+    if str(t['method']) == 'sample':
+        g = t['greedy_kept'].astype(np.int64)
+        check_jaccard(run, t, g, n, P, ok, R, buf, off, say, bad, seed)
+        check_sample(t, kept, g, P, R, buf, off, say, bad, seed)
+    else:
+        check_jaccard(run, t, kept, n, P, ok, R, buf, off, say, bad, seed)
+    K = len(getattr(ref, 'pw', ())) if getattr(ref, 'pcons', False) else 0
+    PN = None
+    if K > 1:   # parameter nodes (2026-12-15): each rupture's best path's log10 P at each node
+        fn = os.path.join(run, 'ruptures_all_pnodes.bin')
+        if not os.path.exists(fn) or os.path.getsize(fn) != 4 * K * n:
+            bad.append(f'ruptures_all_pnodes.bin missing, or not {K} floats per rupture')
+        else:
+            PN = np.fromfile(fn, dtype='>f4').reshape(n, K)
+            sums = (10.0 ** PN.astype(np.float64)).sum(0)
+            mean = (10.0 ** PN.astype(np.float64)) @ np.array(ref.pw)
+            err = float(np.max(np.abs(mean - P) / np.maximum(P, 1e-300)))
+            say(f'  conserved P at {K} parameter nodes: sums {", ".join(f"{x:,.1f}" for x in sums)}; the nodes\' weighted '
+                f'mean from the float32 values against Build\'s P: largest relative difference {err:.1e}')
+            if err > 1e-5:
+                bad.append(f'the nodes\' weighted mean (ruptures_all_pnodes.bin) is not Build\'s P: largest relative difference {err:.1e}')
     if ref is None or ref.connection != 'bestpair':
         return
+    cons, emp = getattr(ref, 'pcons', False), getattr(ref, 'pemp', False)
+    tol = 1e-9 if cons else ((1e-9 if ref.plam is not None else 1e-6) if emp else None)
+    X = None
+    if emp:   # the empirical P's exposures (2026-12-16): each rupture's best path's X_SS km, X_DS km, X_BEND deg
+        fx = os.path.join(run, 'ruptures_all_pexp.bin')
+        if not os.path.exists(fx) or os.path.getsize(fx) != 24 * n:
+            bad.append('ruptures_all_pexp.bin missing, or not 3 doubles per rupture')
+        else:
+            X = np.fromfile(fx, dtype='>f8').reshape(n, 3).astype(np.float64)
+            sx = np.sort(np.random.default_rng(seed + 11).choice(n, min(20000, n), replace=False))
+            nx = sum(p_differs(ref.p_exp(tuple(X[x])), float(P[x]), tol) for x in sx)
+            say(f'  empirical exposures: the largest X_SS {X[:, 0].max():.2f} km, X_DS {X[:, 1].max():.2f} km, X_BEND '
+                f'{X[:, 2].max():.1f} deg; Build\'s P from them (the reference\'s f) at {len(sx):,} sampled ruptures: {nx} differ')
+            if nx or (X < 0).any():
+                bad.append(f'empirical exposures: {nx} of {len(sx):,} sampled do not give Build\'s P' + ('; some negative' if (X < 0).any() else ''))
     rng = np.random.default_rng(seed + 7)
     smp = np.sort(rng.choice(n, min(n_relp, n), replace=False))
     _G.update(ref=ref, buf=buf, off=off)
-    mis = [(int(x), float(P[x]), w) for x, w in zip(smp, pmap(_pmax_job, smp, threads)) if w is None or P[x] != w]
-    say(f'  relative P against the reference builder\'s walk within each of {len(smp):,} sampled ruptures: '
+    lab = 'conserved P' if cons else ('empirical P' if emp else 'relative P')
+    res = pmap(_pmax_job, smp, threads)
+    mis = [(int(x), float(P[x]), w) for x, (w, _) in zip(smp, res) if p_differs(float(P[x]), w, tol)]
+    say(f'  {lab} against the reference builder\'s walk within each of {len(smp):,} sampled ruptures: '
         f'{len(mis)} differ' + (f'; e.g. {mis[:3]}' if mis else ''))
     if mis:
-        bad.append(f'{len(mis)} relative P values differ from the reference\'s ({len(smp):,} ruptures sampled)')
+        bad.append(f'{len(mis)} {lab} values differ from the reference\'s ({len(smp):,} ruptures sampled)')
+    if emp and X is not None:   # the reference's best path's exposures give Build's P (another path of equal P may be stored)
+        xm = sum(1 for x, (w, xe) in zip(smp, res) if xe is None or p_differs(ref.p_exp(tuple(X[x])), ref.p_exp(xe), tol))
+        say(f'  empirical exposures against the reference\'s best path\'s at the same {len(smp):,} ruptures: {xm} give another P')
+        if xm:
+            bad.append(f'{xm} ruptures\' exposures give another P than the reference\'s best path\'s ({len(smp):,} sampled)')
+    if PN is not None:
+        nmis = 0
+        for x, (_, wn) in zip(smp, res):
+            w = np.array(wn if wn is not None else [np.nan] * K, np.float32); row = PN[x]
+            fin = np.isfinite(w)
+            if not (np.array_equal(np.isinf(row), np.isinf(w)) and np.all(np.abs(row[fin] - w[fin]) <= 1e-6 * np.maximum(1, np.abs(w[fin])))):
+                nmis += 1
+        say(f'  conserved P at each node (log10, float32) against the reference\'s at the same {len(smp):,} ruptures: {nmis} differ')
+        if nmis:
+            bad.append(f'{nmis} ruptures\' P at the parameter nodes differ from the reference\'s ({len(smp):,} sampled)')
+
+
+M64 = (1 << 64) - 1
+
+
+def _mix64(x):
+    x = ((x ^ (x >> 30)) * 0xbf58476d1ce4e5b9) & M64
+    x = ((x ^ (x >> 27)) * 0x94d049bb133111eb) & M64
+    return x ^ (x >> 31)
+
+
+def sample_draw(subs, seed):
+    """thinning.py's uniform draw for a rupture (its subsections, any order) and seed, in plain Python integers: the
+    FNV-1a hash of the sorted subsections (x ^= x >> 29 at each step), mixed with the seed by splitmix64's finaliser,
+    its top 53 bits."""
+    h = 1469598103934665603
+    for x in sorted(set(subs)):
+        h = ((h ^ (x + 1)) * 1099511628211) & M64
+        h ^= h >> 29
+    return (_mix64(h ^ _mix64((seed + 0x9e3779b97f4a7c15) & M64)) >> 11) / 2.0 ** 53
+
+
+def check_sample(t, kept, g, P, R, buf, off, say, bad, seed, n_draw=20000):
+    """The sampling of thinning.py --method sample (2026-12-16): of the Jaccard thinning's kept set g, each row kept again
+    when its uniform draw u is below its chance pi = 1 - (1 - P)^K (P capped at 1). pi recomputed (numpy); u recomputed
+    from the subsections and the seed (plain Python) at n_draw sampled rows; the kept set g[u < pi], the weights
+    1 / pi, the expected count; the kept count within 5 sd of its expected value, and the draws uniform (Kolmogorov-Smirnov
+    at 0.1%)."""
+    K, sd = int(t['runs']), int(t['seed'])
+    pi_t, u_t = t['pi'].astype(float), t['u'].astype(float)
+    if len(pi_t) != len(g) or len(u_t) != len(g) or np.any(np.diff(g) <= 0):
+        bad.append('sampling: pi or u is not one per greedy_kept row, or greedy_kept is not ascending')
+        return
+    with np.errstate(divide='ignore'):
+        pi = -np.expm1(K * np.log1p(-np.minimum(P[g], 1.0)))
+    perr = float(np.max(np.abs(pi - pi_t) / np.maximum(pi, 1e-300))) if len(g) else 0.0
+    rng = np.random.default_rng(seed + 13)
+    smp = rng.choice(len(g), min(n_draw, len(g)), replace=False) if len(g) else []
+    umis = sum(sample_draw([int(x) for x in rupture(buf, off, g[i])], sd) != u_t[i] for i in smp)
+    want = g[u_t < pi_t]
+    w = t['weight'].astype(float)
+    same = np.array_equal(want, kept)
+    werr = float(np.max(np.abs(w * pi_t[np.searchsorted(g, kept)] - 1))) if same and len(w) == len(kept) and len(kept) else 0.0
+    ex, var = float(pi.sum()), float((pi * (1 - pi)).sum())
+    z = (len(kept) - ex) / math.sqrt(var) if var > 0 else 0.0
+    us = np.sort(u_t); m = len(us)
+    D = float(max((np.arange(1, m + 1) / m - us).max(), (us - np.arange(m) / m).max())) if m else 0.0
+    Dc = 1.949 / math.sqrt(m) if m else 1.0
+    say(f'  sampling ({K} runs, seed {sd}): {len(g):,} kept by the Jaccard thinning, chance 1 - (1 - P)^{K} recomputed '
+        f'(largest relative difference {perr:.1e}); draws recomputed from the subsections at {len(smp):,} rows: {umis} differ; '
+        f'kept {len(kept):,}, expected {ex:,.1f} (sd {math.sqrt(var):.1f}, z {z:+.2f}); draws against uniform: '
+        f'Kolmogorov-Smirnov D {D:.5f} (0.1% critical {Dc:.5f})')
+    if perr > 1e-12:
+        bad.append(f'sampling: the chance 1 - (1 - P)^K recomputed differs by {perr:.1e} (relative)')
+    if umis:
+        bad.append(f'sampling: {umis} of {len(smp):,} draws recomputed from the subsections and seed differ')
+    if not same:
+        bad.append(f'sampling: the kept set is not the greedy_kept rows with draw below chance: '
+                   f'{len(np.setdiff1d(want, kept)):,} missing, {len(np.setdiff1d(kept, want)):,} extra')
+    elif len(w) != len(kept) or werr > 1e-12:
+        bad.append('sampling: the weights are not 1 / chance of the kept rows')
+    if abs(float(t['expected']) - ex) > 1e-9 * max(1.0, ex):
+        bad.append(f'sampling: expected count recomputed {ex:,.3f}, thinning.npz {float(t["expected"]):,.3f}')
+    if abs(z) > 5:
+        bad.append(f'sampling: kept {len(kept):,} is {z:+.1f} sd from the expected {ex:,.1f}')
+    if D > Dc:
+        bad.append(f'sampling: the draws are not uniform (Kolmogorov-Smirnov D {D:.5f} above {Dc:.5f})')
+
+
+J_EDGE = 10 ** -0.1      # thinning.py's Jaccard edge: area-weighted J above it (magnitudes within 0.1)
+
+
+def check_jaccard(run, t, kept, n, P, ok, R, buf, off, say, bad, seed, n_pruned=20000, n_kept=200):
+    """The Jaccard thinning by P (thinning.py, 2026-12-15): the candidates (passing the jump-to-length
+    filter; P > 0 unless zero_p 'last') are kept or pruned, each once; the decision order is P highest first, then the
+    R cell (sqrt(2) x MAPPING_TOL_KM) lowest first (the tie order inside a group, by centrality, is not rechecked); each
+    pruned rupture's stand-in was decided before it and kept; on samples, J to the stand-in recomputed from the
+    subsection areas (above the edge, so magnitudes within 0.1) and no two kept ruptures neighbours (brute force over
+    the kept set)."""
+    pr, si = (t[k].astype(np.int64) for k in ('pruned', 'stand_in'))
+    J = t['J'].astype(float)
+    pos = t['order'].astype(np.int64)
+    cell = int(t['cell_m'])
+    zero = str(t['zero_p'])
+    cand = ok & (P > 0) if zero == 'exclude' else ok
+    ci = np.flatnonzero(cand)
+    say(f'  Jaccard thinning by P: {len(ci):,} candidates (P = 0 {"left out" if zero == "exclude" else "taken last"}), '
+        f'kept {len(kept):,}, pruned {len(pr):,}; R cells of {cell} m; edge {J_EDGE:.4f}')
+    if not np.array_equal(np.sort(np.concatenate([kept, pr])), ci):
+        bad.append('kept and pruned are not the candidates, once each')
+        return
+    if not (np.array_equal(np.sort(pos[ci]), np.arange(len(ci))) and (pos[~cand] == -1).all()):
+        bad.append('the decision order is not a permutation of the candidates')
+        return
+    seq = np.empty(len(ci), np.int64); seq[pos[ci]] = ci
+    Ps, Rs = P[seq], R[seq] // cell
+    badord = int(np.sum((Ps[1:] > Ps[:-1]) | ((Ps[1:] == Ps[:-1]) & (Rs[1:] < Rs[:-1]))))
+    if badord:
+        bad.append(f'{badord:,} steps of the decision order go up in P, or down in the R cell at equal P')
+    alive = np.zeros(n, bool); alive[kept] = True
+    if not alive[si].all() or np.any(pos[si] >= pos[pr]):
+        bad.append(f'{int((~alive[si]).sum()):,} stand-ins not kept, {int((pos[si] >= pos[pr]).sum()):,} decided after the rupture they stand in for')
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+    from section_areas import section_areas
+    area = np.array(section_areas(run_settings(run)['fault_sections']))
+    rng = np.random.default_rng(seed + 11)
+    jerr = dmax = 0.0
+    low = 0
+    smp = rng.choice(len(pr), min(n_pruned, len(pr)), replace=False) if len(pr) else []
+    for i in smp:
+        x, y = set(rupture(buf, off, pr[i])), set(rupture(buf, off, si[i]))
+        ax, ay, sh = (float(area[sorted(v)].sum()) for v in (x, y, x & y))
+        Jx = sh / (ax + ay - sh)
+        jerr = max(jerr, abs(Jx - J[i]))
+        low += not Jx > J_EDGE * (1 - 1e-9)
+        dmax = max(dmax, abs(math.log10(ax) - math.log10(ay)))
+    say(f'  {len(smp):,} pruned ruptures: J to the stand-in recomputed, largest difference {jerr:.1e}; {low} at or below '
+        f'{J_EDGE:.4f}; largest magnitude difference {dmax:.3f}')
+    if jerr > 1e-6 or low or dmax >= 0.1 + 1e-9:
+        bad.append(f'stand-ins: J recomputed differs by {jerr:.1e}, {low} at or below the edge, magnitudes {dmax:.3f} apart')
+    # no two kept ruptures neighbours: brute force over the kept set for a sample of kept ruptures
+    subs = [np.array(sorted(set(rupture(buf, off, k))), np.int64) for k in kept]
+    lens = np.array([len(v) for v in subs]); flat = np.concatenate(subs); rid = np.repeat(np.arange(len(kept)), lens)
+    o = np.argsort(flat, kind='stable'); ptr = np.searchsorted(flat[o], np.arange(len(area) + 1))
+    Ak = np.bincount(rid, weights=area[flat], minlength=len(kept))
+    jmax, nbad = 0.0, 0
+    for k in rng.choice(len(kept), min(n_kept, len(kept)), replace=False):
+        ent = np.concatenate([o[ptr[x]:ptr[x + 1]] for x in subs[k]])
+        cnd, inv = np.unique(rid[ent], return_inverse=True)
+        I = np.bincount(inv, weights=area[flat[ent]])
+        Jk = I / (Ak[k] + Ak[cnd] - I); Jk[cnd == k] = 0
+        jmax = max(jmax, float(Jk.max()) if len(Jk) else 0.0)
+        nbad += int(np.sum(Jk > J_EDGE * (1 + 1e-9)))
+    say(f'  {min(n_kept, len(kept)):,} kept ruptures against every kept rupture: the most similar other kept rupture J {jmax:.4f}; '
+        f'{nbad} neighbours')
+    if nbad:
+        bad.append(f'{nbad} pairs of kept ruptures are neighbours (J above {J_EDGE:.4f})')
 
 
 def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=20000, ref=None, n_relp=200, threads=1):
-    """6. The thinning: the jump-to-length filter, then Build's relative P, N = round(sum of P), every passing rupture
-    with P at least the N-th highest kept; recomputed here, plain numpy; ruptures.bin the kept rows; P against the
+    """6. The thinning: the jump-to-length filter, then the Jaccard thinning (check_jaccard) by Build's P, and under
+    'sample' the sampling (check_sample), plain numpy; ruptures.bin the kept rows; P against the
     reference's at a sample; thinning.py's total jumps against the reference's; M against log10(area) + 4.2 and the
     on-fault length against the subsection lengths on a sample."""
     say('6. THE THINNING (thinning.npz, scripts/thinning.py)')
@@ -474,9 +703,11 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=
     kept = t['kept'].astype(np.int64)
     n = len(off)
     bad = []
-    if 'source' not in t.files or str(t['source']) != 'build':
-        flags.append('thinning: thinning.npz is from a retired thinning (Jaccard, 2026-12-10 to 12-11; jump distance, '
-                     '12-11 to 12-14; relative_p.py, 12-14): check it with the code of its own commit')
+    method = str(t['method']) if 'method' in t.files else ('count' if 'N' in t.files else None)   # (count runs of 12-14 to 12-15 have no method)
+    if 'source' not in t.files or str(t['source']) != 'build' or method not in ('jaccard', 'sample'):
+        flags.append('thinning: thinning.npz is from a retired thinning (Jaccard by total jump, 2026-12-10 to 12-11; jump distance, '
+                     '12-11 to 12-14; relative_p.py, 12-14; the count cut, 12-14 to 12-16, commit f42d480): check it with the '
+                     'code of its own commit')
         return
     if np.any(np.diff(kept) <= 0) or (len(kept) and (kept[0] < 0 or kept[-1] >= n)):
         bad.append('kept is not ascending rows of ruptures_all.bin, each once')
@@ -605,6 +836,31 @@ def main():
             flags.append('the width rule: the run folder has no section_widths.csv')
     elif 'width rule' in log:
         flags.append('the build used the width rule, which settings.json does not record')
+    if st['prob'] == 'conserved':   # the conserved probability (2026-12-15): Build's line, its parameters as Java prints them
+        pa = prob_args(st)
+        if 'pnodes' in pa:   # parameter nodes (2026-12-15)
+            K = len(st['prob_params']['NODES'])
+            expect.append(f'probability: conserved: each option\'s q = 1 - exp(-score x slip / (M0 + dsig x margin)), at {K} '
+                          f'parameter nodes (prob_nodes.csv), a path\'s P the nodes\' weighted mean, margin 1 + 2 (P.n)(P.u) (P '
+                          f'the departing subsection\'s P axis; n, u the receiver\'s normal and slip vector)')
+            if not nodes_match(st):
+                flags.append('the conserved probability: the run folder\'s prob_nodes.csv is not settings.json\'s NODES')
+        else:
+            expect.append(f'probability: conserved: each option\'s q = 1 - exp(-score x slip / (M0 + dsig x margin)), M0 {pa["pm0"]} '
+                          f'MPa, dsig {pa["pdsig"]} MPa, margin 1 + 2 (P.n)(P.u) (P the departing subsection\'s P axis; n, u the '
+                          f'receiver\'s normal and slip vector)')
+        if not os.path.isfile(st['areas']):
+            flags.append('the conserved probability: the run folder has no section_areas.csv')
+    elif 'probability: conserved' in log:
+        flags.append('the build used the conserved probability, which settings.json does not record')
+    if st['prob'] == 'empirical':   # the empirical probability (2026-12-16): Build's line, with the posterior's file
+        expect.append('probability: empirical: each step\'s q = exp(-w d/lamSS - (1 - w) d/lamDS - w A/lamBend), w = cos^2(rake) '
+                      'of the departing subsection')
+        expect.append('its mean over the length scales\' posterior (prob_posterior.csv:')
+        if not os.path.isfile(st['posterior']):
+            flags.append('the empirical probability: the run folder has no prob_posterior.csv')
+    elif 'probability: empirical' in log:
+        flags.append('the build used the empirical probability, which settings.json does not record')
     if 'length rule:' in log:
         flags.append('the build used the length rule (retired 2026-12-11), which settings.json does not record')
     miss = [e for e in expect if e not in log]
@@ -632,7 +888,7 @@ def main():
     ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
                     cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], landing=st['landing'],
-                    selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'])
+                    selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'], **prob_args(st))
     # the caches read here against those the build read: its own counts of what it loaded
     say(f'  caches: {os.path.basename(st["work"])}, {os.path.basename(st["stiff"])}' if st['caches_known'] else
         '  caches: not recorded (a run from before labeled caches): checked against WORK_DIR as it is now')

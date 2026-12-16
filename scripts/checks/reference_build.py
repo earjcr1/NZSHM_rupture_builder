@@ -9,18 +9,21 @@ Build.java's documented order: candidates in near.csv's order, the first of equa
     python reference_build.py WORK_DIR SUBSET OUT.json [--dist 15] [--thr 0.1] [--turn 135] [--connection bestpair]
         [--minper 2] [--kagan 180] [--global 1] [--noindirect 1] [--tol 0.15] [--mumax 1.0]
         [--rule cff|shear_or_unclamping|cff_01] [--landing subsection|minimum]
+        [--prob relative|conserved --areas AREAS.csv [--pm0 0.87] [--pdsig 8.75] [--pnodes NODES.csv]]
+        [--prob empirical (--posterior POSTERIOR.csv | --plam LAM_SS LAM_DS LAM_BEND)]
 
 Writes OUT.json: the ruptures (each as its subsections in order of travel), and the counters.
 """
 import argparse
 import json
 import math
+import os
 import sys
 import time
 
 import numpy as np
 
-from common import Work, angle, cff01_score, dc_axes, friction_weights, pooled_median, shear_unclamp_medians
+from common import Work, read_csv_rows, angle, cff01_score, dc_axes, friction_weights, pooled_median, shear_unclamp_medians
 
 sys.setrecursionlimit(100000)
 
@@ -38,7 +41,8 @@ class Reference:
     def __init__(self, work, subset, dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0,
                  glob=True, noindirect=True, tol=0.15, mumax=1.0, stiff=None, stiff_dir=None, cumjump=None, taper=None,
                  rule='cff', landing='subsection',
-                 selectall=False, widths=None, width_mode='total'):
+                 selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
+                 pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None):
         W = self.W = Work(work, subset, stiff_dir)
         if rule not in ('cff', 'shear_or_unclamping', 'cff_01'):
             raise ValueError(f'rule {rule!r}: cff, shear_or_unclamping or cff_01 (cff_01_C removed 2026-12-14)')
@@ -147,6 +151,207 @@ class Reference:
         self.pmax = {}   # set of subsections -> its relative Coulomb P ('bestpair'): the highest over the paths that build it
         self.only = None   # pmax_of: the walk kept within these subsections
         self.only_run = None   # pmax_of: per fault, its subsections in them
+        # the conserved probability (Build's args 28-31, 2026-12-15; 'bestpair'): at each step where a switch is allowed,
+        # each option (continuing; each landing fault) has its own chance q = 1 - exp(-v slip / (M0 + dsig margin)), v its
+        # score (model 1's pooled median, MPa per metre of slip), slip the average slip of the rupture so far (its area,
+        # NZSHM22's scaling), margin how much less a compression along the departing subsection's P axis drives the landing
+        # along its slip than it drives the departing subsection (phi 0, friction 0: the user's choice, 2026-12-15);
+        # continuing on the first fault has q = 1, continuing that fails the stress test 0. The options
+        # share 1 - prod(1 - q) in proportion to q; stopping takes the rest. With no landing option, continuing keeps P
+        # (0 where it fails off the first fault), as the relative P does.
+        # Parameter nodes (Build's arg 30 a csv, 2026-12-15): pnodes a csv of node,M0_MPa,dsig_MPa,weight (or a list of
+        # (M0, dsig, weight)); a path carries one P per node (a tuple), its P their weighted mean (weights normalised to
+        # sum 1); a set's P the highest mean over its paths, and its nodes' P that path's, as float32 log10 (at equal mean
+        # the larger vector, node 0 first). Without pnodes, one node (pm0, pdsig) of weight 1.
+        # the empirical probability (Build's arg 28 'empirical', 2026-12-16; 'bestpair'): each step (every subsection
+        # boundary the path crosses, along its first fault too) adds to the path's exposures X_SS += w d, X_DS += (1 - w) d,
+        # X_BEND += w A (w = cos^2 of the departing subsection's rake, d the jump distance in km as the budget counts it,
+        # 0 along a fault and at a junction; A the turn between the directions of travel, degrees); the path's P is
+        # exp(-X_SS/LAM_SS - X_DS/LAM_DS - X_BEND/LAM_BEND) at plam, or with posterior (a csv of param,lambda,weight, or a
+        # dict param -> (lambdas, weights)) its mean over the three independent posteriors, the product of
+        # sum weight exp(-X/lambda) per length scale, here summed outright (Build tabulates ln f: within 1e-7). A set's P
+        # the highest over its paths, and its exposures that path's (at equal P the smaller, X_SS first).
+        if prob not in ('relative', 'conserved', 'empirical'):
+            raise ValueError(f'prob {prob!r}: relative, conserved or empirical')
+        self.pcons = prob == 'conserved'
+        self.pemp = prob == 'empirical'
+        if self.pemp:
+            if connection != 'bestpair':
+                raise ValueError("the empirical probability needs connection 'bestpair'")
+            self.epar = ('lam_ss_km', 'lam_ds_km', 'lam_bend_deg')
+            if posterior is not None:
+                if isinstance(posterior, str):
+                    hdr, rows = read_csv_rows(posterior)
+                    if hdr != ['param', 'lambda', 'weight']:
+                        raise ValueError(f'{posterior}: the header must be param,lambda,weight')
+                    post = {}
+                    for t in rows:
+                        post.setdefault(t[0], ([], []))
+                        post[t[0]][0].append(float(t[1])); post[t[0]][1].append(float(t[2]))
+                else:
+                    post = posterior
+                if set(post) != set(self.epar):
+                    raise ValueError(f'posterior: params {sorted(post)}, not {sorted(self.epar)}')
+                self.elam = [np.asarray(post[k][0], float) for k in self.epar]
+                ew = [np.asarray(post[k][1], float) for k in self.epar]
+                if any((l <= 0).any() or (w <= 0).any() for l, w in zip(self.elam, ew)):
+                    raise ValueError('posterior: lambda and weight must be > 0')
+                self.elw = [np.log(w / w.sum()) for w in ew]
+                self.plam = None
+            else:
+                if plam is None or len(plam) != 3 or not all(x > 0 for x in plam):
+                    raise ValueError('the empirical probability needs posterior or plam (three length scales > 0)')
+                self.plam = tuple(float(x) for x in plam)
+            self.lnf_cache = [{}, {}, {}]
+            self.wss = [None] * W.n
+            for t in read_csv_rows(os.path.join(W.work, 'mech.csv'))[1]:
+                c = math.cos(math.radians(float(t[3])))
+                self.wss[int(t[0])] = c * c
+            if any(x is None for x in self.wss):
+                raise ValueError('mech.csv lacks a mechanism for some subsection')
+        if self.pcons:
+            if connection != 'bestpair':
+                raise ValueError("the conserved probability needs connection 'bestpair'")
+            if areas is None:
+                raise ValueError('the conserved probability needs the areas file (section_areas.write_areas)')
+            with open(areas) as f:
+                f.readline()
+                rows = [l.split(',') for l in f if l.strip()]
+            self.area = [float(t[1]) for t in rows]
+            if len(self.area) != W.n:
+                raise ValueError(f'areas: {len(self.area)} rows for {W.n} subsections')
+            if pnodes is None:
+                nodes = [(pm0, pdsig, 1.0)]
+            elif isinstance(pnodes, str):
+                rows = read_csv_rows(pnodes)[1]
+                if [int(t[0]) for t in rows] != list(range(len(rows))):
+                    raise ValueError(f'{pnodes}: nodes out of order')
+                nodes = [(float(t[1]), float(t[2]), float(t[3])) for t in rows]
+            else:
+                nodes = [tuple(map(float, x)) for x in pnodes]
+            if not nodes or any(not (m > 0 and w > 0 and ds >= 0) for m, ds, w in nodes):
+                raise ValueError('pnodes: M0 and the weight must be > 0, dsig >= 0')
+            sw = 0.0
+            for x in nodes:
+                sw += x[2]
+            self.pm0s = [x[0] for x in nodes]; self.pdsigs = [x[1] for x in nodes]; self.pw = [x[2] / sw for x in nodes]
+            self.setup_prestress()
+        self.pbest = {}   # conserved, more than one node: set of subsections -> (its highest mean P, that path's float32 log10 P per node); empirical: (its P, that path's exposures)
+        self.last_pnodes = None   # pmax_of: the nodes' log10 P of the path whose mean it returns (more than one node)
+        self.last_pexp = None     # pmax_of, empirical: the exposures of the path whose P it returns
+
+    # ---- the conserved probability (Build's setupPrestress, planeOf, margin, slipOf, qOf; same operations) ----
+    @staticmethod
+    def plane_of(strike, dip, rake):
+        f, d, l = math.radians(strike), math.radians(dip), math.radians(rake)
+        nn = [-math.sin(d) * math.sin(f), math.sin(d) * math.cos(f), -math.cos(d)]
+        u = [math.cos(l) * math.cos(f) + math.sin(l) * math.cos(d) * math.sin(f),
+             math.cos(l) * math.sin(f) - math.sin(l) * math.cos(d) * math.cos(f), -math.sin(l) * math.sin(d)]
+        return nn, u
+
+    def setup_prestress(self):
+        """Per subsection: its normal, slip vector and P axis (n - u)/sqrt(2)."""
+        n = self.W.n
+        self.pa, self.pn, self.psv = [None] * n, [None] * n, [None] * n
+        r2 = math.sqrt(0.5)
+        for t in read_csv_rows(os.path.join(self.W.work, 'mech.csv'))[1]:
+            i = int(t[0])
+            nn, u = self.plane_of(float(t[1]), float(t[2]), float(t[3]))
+            self.pn[i], self.psv[i] = nn, u
+            self.pa[i] = [r2 * (nn[0] - u[0]), r2 * (nn[1] - u[1]), r2 * (nn[2] - u[2])]
+        if any(x is None for x in self.pa):
+            raise ValueError('mech.csv lacks a mechanism for some subsection')
+
+    def margin(self, s, j):
+        """1 + 2 (P.n)(P.u): P s's P axis, n and u j's normal and slip vector (0 for j's mechanism the same as s's)."""
+        P, nn, u = self.pa[s], self.pn[j], self.psv[j]
+        return 1 + 2 * (P[0] * nn[0] + P[1] * nn[1] + P[2] * nn[2]) * (P[0] * u[0] + P[1] * u[1] + P[2] * u[2])
+
+    @staticmethod
+    def slip_of(A):
+        return math.pow(10, 1.5 * (math.log10(A) + 4.2) + 9.05) / (3e10 * A * 1e6)
+
+    def q_of(self, v, slip, mg, k):
+        S = v * slip
+        if not S > 0:
+            return 0.0
+        return 1 - math.exp(-S / (self.pm0s[k] + self.pdsigs[k] * mg))
+
+    def p_one(self):
+        """A path's P at its first subsection: 1 (each node's, conserved); empirical: its exposures, (0, 0, 0)."""
+        if self.pemp:
+            return (0.0, 0.0, 0.0)
+        return (1.0,) * len(self.pw) if self.pcons else 1.0
+
+    # ---- the empirical probability (2026-12-16) ----
+    def lnf(self, k, X):
+        """ln of the mean over length scale k's posterior of exp(-X/lambda) (log-sum-exp); -X/lambda at plam."""
+        if self.plam is not None:
+            return -X / self.plam[k]
+        c = self.lnf_cache[k]
+        v = c.get(X)
+        if v is None:
+            a = self.elw[k] - X / self.elam[k]
+            m = float(a.max())
+            v = c[X] = m + math.log(float(np.exp(a - m).sum()))
+        return v
+
+    def p_exp(self, x):
+        """A path's empirical P from its exposures."""
+        return math.exp(self.lnf(0, x[0]) + self.lnf(1, x[1]) + self.lnf(2, x[2]))
+
+    def exp_step(self, x, s, dm, A):
+        """The exposures after a step from s of dm metres (0 along a fault, at a junction), turning A degrees."""
+        dk, w = dm / 1000.0, self.wss[s]
+        return (x[0] + w * dk, x[1] + (1 - w) * dk, x[2] + w * A)
+
+    def p_mean(self, pc):
+        """A path's P: the relative P, the conserved nodes' weighted mean (Build's setP, in its order), or the empirical
+        P from the exposures."""
+        if self.pemp:
+            return self.p_exp(pc)
+        if not self.pcons:
+            return pc
+        m = 0.0
+        for w, x in zip(self.pw, pc):
+            m += w * x
+        return m
+
+    @staticmethod
+    def log10f(x):
+        """As Build writes a node's P: (float) Math.log10(x)."""
+        return np.float32(-np.inf) if x == 0 else np.float32(math.log10(x))
+
+    def conserved_shares(self, path, s, d, jl, vc):
+        """The conserved probability at s: continuing's factor and {landing fault: factor}. jl: {landing fault: (its
+        landing subsection, its score)} in the plan's order; vc: continuing's score (None where it fails)."""
+        W = self.W
+        A = 0.0
+        for x in path:
+            A += self.area[x]
+        slip = self.slip_of(A)
+        on_first = W.parent[s] == W.parent[path[0]]
+        K = len(self.pw)
+        if not jl:
+            return (1.0 if on_first else (0.0 if vc is None else 1.0),) * K, {}
+        nx = W.next[s] if d == 0 else W.prev[s]
+        has_c = nx >= 0 and W.ins[nx]
+        mg = {p: self.margin(s, j) for p, (j, v) in jl.items()}
+        mgc = self.margin(s, nx) if has_c and not on_first and vc is not None else 0.0
+        fc, fj = [], {p: [] for p in jl}
+        for k in range(K):                                   # each parameter node
+            qj = {p: self.q_of(v, slip, mg[p], k) for p, (j, v) in jl.items()}
+            qc = 0.0 if not has_c else (1.0 if on_first else (0.0 if vc is None else self.q_of(vc, slip, mgc, k)))
+            sm = qc if has_c else 0.0
+            prod = 1 - qc if has_c else 1.0
+            for q in qj.values():
+                sm += q
+                prod *= 1 - q
+            go = 1 - prod
+            fc.append(go * qc / sm if sm > 0 else 0.0)
+            for p, q in qj.items():
+                fj[p].append(go * q / sm if sm > 0 else 0.0)
+        return tuple(fc), {p: tuple(v) for p, v in fj.items()}
 
     # ---- the rules at a switch ----
     def elem_ok(self, p, dp, j, e, cur):
@@ -299,7 +504,17 @@ class Reference:
     def emit(self, path, cum=0, pc=0.0):
         self.counts['emitted'] += 1
         key = tuple(sorted(path))
-        self.pmax[key] = max(self.pmax.get(key, pc), pc)
+        m = self.p_mean(pc)
+        self.pmax[key] = max(self.pmax.get(key, m), m)
+        if self.pcons and len(self.pw) > 1:
+            f = tuple(self.log10f(x) for x in pc)
+            b = self.pbest.get(key)
+            if b is None or m > b[0] or (m == b[0] and f > b[1]):
+                self.pbest[key] = (m, f)
+        if self.pemp:
+            b = self.pbest.get(key)
+            if b is None or m > b[0] or (m == b[0] and tuple(pc) < b[1]):
+                self.pbest[key] = (m, tuple(pc))
         c = cum   # Build keys a path by its total jump in metres
         if key not in self.seen:
             self.seen.add(key)
@@ -318,7 +533,7 @@ class Reference:
             if not W.ins[s0]:
                 continue
             for d0 in (0, 1):
-                self.explore([s0], [d0], {W.parent[s0]}, s0, d0, 1, None, 0, (), 1.0)
+                self.explore([s0], [d0], {W.parent[s0]}, s0, d0, 1, None, 0, (), self.p_one())
         if self.width_m is not None and not self.width_single:   # the width rule 'total', on each complete rupture
             keep = [p for p in self.out if self.best[tuple(sorted(p))][0] <= self.meanwidth_m(p)]
             self.counts['width_removed'] = len(self.out) - len(keep)
@@ -334,8 +549,8 @@ class Reference:
         starts at an end of a run, heading into it, lands on a fault only at an end of its run, heading into it
         (entry_ok), and jumps off a fault only once it has covered the run."""
         key = tuple(sorted(int(x) for x in subs))
-        saved = (self.seen, self.out, self.best, self.pmax, dict(self.counts))
-        self.seen, self.out, self.best, self.pmax, self.only = set(), [], {}, {}, set(key)
+        saved = (self.seen, self.out, self.best, self.pmax, self.pbest, dict(self.counts))
+        self.seen, self.out, self.best, self.pmax, self.pbest, self.only = set(), [], {}, {}, {}, set(key)
         self.only_run = {}
         for x in key:
             self.only_run.setdefault(self.W.parent[x], set()).add(x)
@@ -343,10 +558,12 @@ class Reference:
             for s0 in key:
                 for d0 in (0, 1):
                     if self.entry_ok(s0, d0):
-                        self.explore([s0], [d0], {self.W.parent[s0]}, s0, d0, 1, None, 0, (), 1.0)
+                        self.explore([s0], [d0], {self.W.parent[s0]}, s0, d0, 1, None, 0, (), self.p_one())
+            self.last_pnodes = self.pbest[key][1] if key in self.pbest and self.pcons else None
+            self.last_pexp = self.pbest[key][1] if key in self.pbest and self.pemp else None
             return self.pmax.get(key)
         finally:
-            self.seen, self.out, self.best, self.pmax, self.counts = saved
+            self.seen, self.out, self.best, self.pmax, self.pbest, self.counts = saved
             self.only = self.only_run = None
 
     def entry_ok(self, j, e):
@@ -427,11 +644,12 @@ class Reference:
         """The relative Coulomb probability's options at s (2026-12-14; 'bestpair', where a switch is allowed): {landing
         fault: its plan's score} for the jumps the walk takes from s, and continuing's score (the next subsection's model 1
         pooled median, where it passes the stress test; else None)."""
-        W, jv = self.W, {}
+        W, jv, jl = self.W, {}, {}
         for j, e, dm, _ in plan.get(s, []):
             if W.parent[j] in visited or not self.whole_ok(path, dirs, j, e) or not self.detour_ok(hist, cum, j, dm) \
                     or not self.fits(cum, dm, s):
                 continue
+            jl.setdefault(W.parent[j], j)
             jv[W.parent[j]] = max(pooled_median(self.stiff, self.run_of(j, ee), path, self.nmu, self.wt)
                                   for jj, ee, _, _ in plan[s] if jj == j)
         vc = None
@@ -441,7 +659,7 @@ class Reference:
             p = self.pair_score(r, path)
             if p is not None and p >= self.thr:
                 vc = pooled_median(self.stiff, r, path, self.nmu, self.wt)
-        return jv, vc
+        return jv, vc, {p: (j, jv[p]) for p, j in jl.items()}
 
     def explore(self, path, dirs, visited, s, d, clen, plan, cum, hist=(), pc=1.0):
         W = self.W
@@ -452,12 +670,19 @@ class Reference:
             self.emit(path, cum, pc)
         nx = W.next[s] if d == 0 else W.prev[s]
         # relative P: where a switch is allowed (and the path's P is not already 0), the options here
-        scored = self.connection == 'bestpair' and pc > 0 and ok and len(path) >= 2
+        scored = self.connection == 'bestpair' and not self.pemp and self.p_mean(pc) > 0 and ok and len(path) >= 2
         if scored:
-            jv, vc = self.step_options(path, dirs, visited, s, d, plan, cum, hist)
+            jv, vc, jl = self.step_options(path, dirs, visited, s, d, plan, cum, hist)
             mx = max(list(jv.values()) + ([vc] if vc is not None else []), default=-math.inf)
+            if self.pcons:
+                fc, fj = self.conserved_shares(path, s, d, jl, vc)
         if nx >= 0 and W.ins[nx] and (self.only is None or nx in self.only):
-            pn = pc if not scored or W.parent[s] == W.parent[path[0]] else (0.0 if vc is None else pc * (vc / mx))
+            if self.pemp:
+                pn = self.exp_step(pc, s, 0, angle(W.travel(s, d), W.travel(nx, d)))
+            elif self.pcons:
+                pn = tuple(p * f for p, f in zip(pc, fc)) if scored else pc
+            else:
+                pn = pc if not scored or W.parent[s] == W.parent[path[0]] else (0.0 if vc is None else pc * (vc / mx))
             self.explore(path + [nx], dirs + [d], visited, nx, d, clen + 1, plan, cum, hist, pn)
         if not ok:
             return
@@ -519,7 +744,14 @@ class Reference:
         for j, e, dm in jumps:
             if self.only is not None and (j not in self.only or clen < len(self.only_run[W.parent[s]]) or not self.entry_ok(j, e)):
                 continue
-            pj = (pc * (jv[W.parent[j]] / mx) if scored else 0.0) if self.connection == 'bestpair' else 0.0
+            if self.pemp:
+                pj = self.exp_step(pc, s, dm, angle(W.travel(s, d), W.travel(j, e)))
+            elif self.pcons:
+                pj = tuple(p * f for p, f in zip(pc, fj[W.parent[j]])) if scored and W.parent[j] in fj else (0.0,) * len(self.pw)
+            elif self.connection != 'bestpair' or not scored:
+                pj = 0.0
+            else:
+                pj = pc * (jv[W.parent[j]] / mx)
             self.explore(path + [j], dirs + [e], visited | {W.parent[j]}, j, e, 1, plan, cum + dm,
                          hist + ((s, cum, self.plan_dm(plan)),), pj)
 
@@ -540,12 +772,19 @@ def main():
     ap.add_argument('--selectall', type=int, default=0, help="1: Build's -Dselectall=true")
     ap.add_argument('--widths', default=None, help='the width rule: a csv of id,width_km (section_areas.write_widths)')
     ap.add_argument('--width-mode', default='total', help='the width rule: total (default) or single')
+    ap.add_argument('--prob', default='relative', help="the probability: relative (default) or conserved (Build's arg 28)")
+    ap.add_argument('--areas', default=None, help='conserved: a csv of id,area_km2 (section_areas.write_areas)')
+    ap.add_argument('--pm0', type=float, default=0.87); ap.add_argument('--pdsig', type=float, default=8.75)
+    ap.add_argument('--pnodes', default=None, help='conserved: a csv of node,M0_MPa,dsig_MPa,weight (in place of --pm0, --pdsig)')
+    ap.add_argument('--posterior', default=None, help='empirical: a csv of param,lambda,weight (empirical_posterior.py)')
+    ap.add_argument('--plam', type=float, nargs=3, default=None, help='empirical: LAM_SS km, LAM_DS km, LAM_BEND deg (in place of --posterior)')
     a = ap.parse_args()
     t0 = time.time()
     R = Reference(a.work, a.subset, a.dist, a.thr, a.turn, a.connection, a.minper, a.kagan, bool(a.glob),
                   bool(a.noindirect), a.tol, a.mumax, stiff_dir=a.stiff, cumjump=a.cumjump, taper=a.taper,
                   rule=a.rule,
-                  landing=a.landing, selectall=a.selectall, widths=a.widths, width_mode=a.width_mode).run()
+                  landing=a.landing, selectall=a.selectall, widths=a.widths, width_mode=a.width_mode,
+                  prob=a.prob, areas=a.areas, pm0=a.pm0, pdsig=a.pdsig, pnodes=a.pnodes, posterior=a.posterior, plam=a.plam).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

@@ -134,22 +134,28 @@ class Work:
         """{receiver: {source: (values float64: L tau sums then L sigma sums, L)}} for receivers and sources in the
         subset. A cache with capped pairs (made before 2026-12-08) is refused, as Build refuses it."""
         if self._stiff is None:
-            rec = defaultdict(dict)
-            for f in sorted(glob.glob(os.path.join(self.stiff_dir, 'stiff_*.bin'))):
-                b = open(f, 'rb').read()
-                p = 0
-                while p < len(b):
-                    j, i, L = struct.unpack_from('>iii', b, p)
-                    if b[p + 12] == 1:
-                        raise ValueError(f'{self.stiff_dir} has patch pairs stored capped (made before 2026-12-08): '
-                                         'build a new stiffness cache')
-                    p += 13
-                    k = 2 * L
-                    if self.ins[j] and self.ins[i]:
-                        rec[j][i] = (np.frombuffer(b, dtype='>f4', count=k, offset=p).astype(np.float64), L)
-                    p += 4 * k
-            self._stiff = dict(rec)
+            self._stiff = read_stiffness(self.stiff_dir, self.ins)
         return self._stiff
+
+
+def read_stiffness(stiff_dir, ins=None):
+    """A stiffness folder's stiff_*.bin as {receiver: {source: (L tau sums then L sigma sums, float64; L)}}, for
+    receivers and sources with ins[] True (all if None). Capped pairs (caches before 2026-12-08) are refused."""
+    rec = defaultdict(dict)
+    for f in sorted(glob.glob(os.path.join(stiff_dir, 'stiff_*.bin'))):
+        b = open(f, 'rb').read()
+        p = 0
+        while p < len(b):
+            j, i, L = struct.unpack_from('>iii', b, p)
+            if b[p + 12] == 1:
+                raise ValueError(f'{stiff_dir} has patch pairs stored capped (made before 2026-12-08): '
+                                 'build a new stiffness cache')
+            p += 13
+            k = 2 * L
+            if ins is None or (ins[j] and ins[i]):
+                rec[j][i] = (np.frombuffer(b, dtype='>f4', count=k, offset=p).astype(np.float64), L)
+            p += 4 * k
+    return dict(rec)
 
 
 def friction_weights(nmu, taper_from):
@@ -304,7 +310,8 @@ def run_settings(run_dir):
     rule = k.get('STRESS_TEST') or f.get('STRESS_TEST') or 'cff'   # a knob until 2026-12-11, then a fixed rule ('cff_01')
     return dict(dist=k.get('DIST_KM', tj), cumjump=None if stress else tj, jump_limit=jl,
                 landing=k.get('LANDING_RECEIVER', 'subsection'),
-                taper=f.get('FRICTION_TAPER_FROM'), thr=k['DCFF_MIN_MPA'],
+                taper=f.get('FRICTION_TAPER_FROM'),
+                thr=k['DCFF_MIN_MPA'] if 'DCFF_MIN_MPA' in k else f['DCFF_MIN_MPA'],   # (a fixed rule at 0 since 2026-12-16)
                 rule=rule, turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],
@@ -314,7 +321,17 @@ def run_settings(run_dir):
                 selectall=bool(f.get('SELECTALL', False)), length_rule=f.get('LENGTH_RULE'),
                 widths=os.path.join(run_dir, 'section_widths.csv') if (k.get('WIDTH_RULE') or f.get('WIDTH_RULE')) else None,
                 # (WIDTH_RULE: 'departure' the first day, = 'total'; a knob since 2026-12-11: 'total' or 'single')
-                width_mode=k.get('WIDTH_RULE') or f.get('WIDTH_RULE') or 'total', raw=s)
+                width_mode=k.get('WIDTH_RULE') or f.get('WIDTH_RULE') or 'total',
+                # the probability (2026-12-15): 'relative' (before then, the only one), 'conserved' or (2026-12-16) 'empirical', with its parameters
+                # (fixed rules) and the subsection areas the notebook writes in the run folder
+                prob=k.get('PROBABILITY') or 'relative',
+                prob_params=dict(f.get('PROB_CONSERVED') or {}, **({'PHI': k['PRESTRESS_PHI']} if k.get('PRESTRESS_PHI') is not None else {})),
+                areas=os.path.join(run_dir, 'section_areas.csv') if k.get('PROBABILITY') == 'conserved' else None,
+                # parameter nodes (2026-12-15): PROB_CONSERVED's NODES, which the notebook writes as prob_nodes.csv
+                pnodes=os.path.join(run_dir, 'prob_nodes.csv') if k.get('PROBABILITY') == 'conserved' and 'NODES' in (f.get('PROB_CONSERVED') or {}) else None,
+                # the empirical probability (2026-12-16): the length scales' posterior, which the notebook writes as prob_posterior.csv
+                posterior=os.path.join(run_dir, 'prob_posterior.csv') if k.get('PROBABILITY') == 'empirical' else None,
+                raw=s)
 
 
 def build_counts(log_path):
