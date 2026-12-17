@@ -16,8 +16,8 @@ run folder. Run them from this folder (`scripts/checks/`) with the notebook's Py
 the checks read the same ones.
 
 The checkup's sample (2026-12-14): it writes `checkup.json` in the run folder: a fingerprint of the code that makes
-or re-derives the rules (`Build.java`, `reference_build.py`, `common.py`, `checkup.py`, `thinning.py`,
-`section_areas.py`; comments aside, as the caches' code labels; Geom and Stiff through the cache labels), the rule
+or re-derives the rules (`Build.java`, `reference_build.py`, `common.py`, `checkup.py`, `thinning.py`, `sampling.py`,
+`cost_cut.py`, `section_areas.py`; comments aside, as the caches' code labels; Geom and Stiff through the cache labels), the rule
 settings (`settings.json`'s knobs and fixed rules, the subset, the caches), the sample and the flags. A later checkup with
 the same fingerprint and settings as an earlier full one that flagged nothing samples 300 ruptures for part 3, not 1,000;
 any change to the code or a rule setting brings back the full sample. The report says which, and why.
@@ -44,13 +44,19 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    `indices.csv` the same ruptures as `ruptures.bin`, in order of travel; the build's own fault sections; average slips
    as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9). The same for `rupture_set_jaccard/`
    against `ruptures_jaccard.bin` (the Jaccard thinning's set, exported since 2026-12-16), when the run has them.
-6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`, and since 2026-12-16 `sampling.npz`, from
-   `scripts/sampling.py`, the thinning's second step), from Build's P (`ruptures_all_relp.bin`: the
+6. The thinning (runs with `thinning.npz`: since 2026-12-18 from `scripts/cost_cut.py`, method 'cost_cut'; or from
+   `scripts/thinning.py`, with since 2026-12-16 `sampling.npz` from `scripts/sampling.py`), from Build's P (`ruptures_all_relp.bin`: the
    relative Coulomb P, or the conserved P under `PROBABILITY` 'conserved'; the build log must state the conserved P's
    parameters as settings.json records them; with parameter nodes, the run folder's `prob_nodes.csv` must hold
    settings.json's NODES, `ruptures_all_pnodes.bin` one float per node per rupture, and the nodes' weighted mean of its
    values Build's P to 1e-5). The jump-to-length filter (`thinning.npz` `max_jump_ratio`; 0 or absent: none)
-   recomputed from `scalars_all.npz` (R_m ≤ ratio × length_km × 1000). Then the Jaccard thinning by P (2026-12-15): the
+   recomputed from `scalars_all.npz` (R_m ≤ ratio × length_km × 1000). The cost cut (`COST_CUT`, 2026-12-18): of the
+   ruptures passing the filter, those with P ≤ x cut (their count against `n_low`) and those with P > x kept or cut for
+   a near-copy (`near`), each once; P kept against `P_kept`; for 200 kept and 200 cut ones, the largest area-weighted J
+   to any other rupture passing the filter recomputed by brute force (a plain pass over every rupture, no area window
+   or prefix filter), below t = 1 − x / P for the kept and at or above it for the cut (J within 1e-12 of t left
+   unjudged); for 200 cut ones (half of them flagged), the largest J to a kept rupture against `orphan`. Or the Jaccard
+   thinning by P (2026-12-15): the
    candidates (passing the filter; P > 0, or, before 2026-12-16, all of them under `zero_p` 'last') kept or pruned, each once; the decision order a
    permutation of them, P never rising and, at equal P, the 0.212 km R cell never falling (the centrality order inside
    a tie group is not rechecked); every stand-in kept and decided before the rupture it stands in for; on up to 20,000

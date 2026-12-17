@@ -50,6 +50,11 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    against log10(area) + 4.2 and the on-fault length against the subsection lengths on 20,000 ruptures. A run thinned by
    a retired thinning (Jaccard by total jump, 2026-12-10 to 12-11; jump distance, 12-11 to 12-14; relative_p.py, 12-14;
    the count cut, 12-14 to 12-16, commit f42d480) is flagged: check it with the code of its own commit.
+   The cost cut (scripts/cost_cut.py, thinning.npz method 'cost_cut', 2026-12-18; check_cost_cut) in place of the Jaccard
+   thinning and the sampling: the ruptures passing the filter with P > x are kept or cut for a near-copy, once each;
+   for 200 kept and 200 cut ones, the largest J to any other rupture passing the filter recomputed by brute force (a
+   plain pass over every rupture), below t = 1 - x / P for the kept, at or above it for the cut; and for 200 cut ones
+   whether a kept rupture reaches t, against thinning.npz's orphan.
 Selectall (2026-12-10) and the width rule (2026-12-11): the reference builds with them as settings.json records them. A run with the length rule (2026-12-08
 to 2026-12-11, retired) is refused: check it with the code of its own commit. So is a run with JUMP_LIMIT 'stress' or
 STRESS_TEST 'cff_01_C' (both removed 2026-12-14), and a 'bestpair' or 'beststress' run ranked before 2026-12-14 (by
@@ -76,7 +81,7 @@ FULL_SAMPLE, QUICK_SAMPLE = 1000, 300   # part 3's sample: new code or settings,
 RELP_FULL, RELP_QUICK = 50, 20           # part 6's relative-P sample, with them (a re-walk per rupture: ~10 s each at 70 km)
 SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 CODE_FILES = ('java/Build.java', 'checks/reference_build.py', 'checks/common.py', 'checks/checkup.py', 'thinning.py',
-              'sampling.py', 'section_areas.py')   # relative to scripts/
+              'sampling.py', 'cost_cut.py', 'section_areas.py')   # relative to scripts/
 BIG_SET = 5_000_000           # flag: more ruptures than this
 BIG_FAULTS = 20               # flag: ruptures with more faults than this
 
@@ -117,7 +122,7 @@ def settings_key(raw):
     # the thinning's knobs are not rules of the build; DCFF_MIN_MPA (a knob until 2026-12-16, then a fixed rule) is
     # compared wherever it is recorded
     fixed = {k: v for k, v in raw['fixed_rules'].items() if k not in ('THINNING', 'DCFF_MIN_MPA')}
-    knobs = {k: v for k, v in raw['knobs'].items() if k not in ('THINNING', 'SAMPLE_RUNS')}
+    knobs = {k: v for k, v in raw['knobs'].items() if k not in ('THINNING', 'SAMPLE_RUNS', 'COST_CUT')}
     if 'DCFF_MIN_MPA' in raw['fixed_rules']:
         knobs['DCFF_MIN_MPA'] = raw['fixed_rules']['DCFF_MIN_MPA']
     return dict(knobs=knobs, fixed_rules=fixed, subset=sub, caches=raw.get('caches'))
@@ -497,7 +502,9 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
         if 'n_over_ratio' in t.files and int(t['n_over_ratio']) != int((~ok).sum()):
             bad.append(f'{int((~ok).sum()):,} ruptures over the jump-to-length ratio recomputed; thinning.npz '
                        f'{int(t["n_over_ratio"]):,}')
-    if samp is not None:
+    if str(t['method']) == 'cost_cut':
+        check_cost_cut(run, t, kept, n, P, ok, buf, off, say, bad, seed)
+    elif samp is not None:
         check_jaccard(run, t, jac, n, P, ok, R, buf, off, say, bad, seed)
         check_sample(samp, kept, jac, P, R, buf, off, say, bad, seed)
     else:
@@ -700,13 +707,119 @@ def check_jaccard(run, t, kept, n, P, ok, R, buf, off, say, bad, seed, n_pruned=
         bad.append(f'{nbad} pairs of kept ruptures are neighbours (J above {J_EDGE:.4f})')
 
 
+@nb.njit(parallel=True, cache=True)
+def _nn_brute(buf, off, ok, area, tptr, tg, tid, tA, nth):
+    """For K target ruptures (rows tid, areas tA; tptr and tg: per subsection, the targets holding it), each one's
+    largest area-weighted J to any other rupture of buf with ok: a plain pass over every rupture, no area window and no
+    prefix filter (cost_cut.py's search uses both)."""
+    K = len(tid)
+    best = np.zeros((nth, K))
+    n = len(off)
+    for th in nb.prange(nth):
+        I = np.zeros(K)
+        stamp = np.full(K, -1, np.int64)
+        touched = np.empty(K, np.int64)
+        for r in range(th, n, nth):
+            if not ok[r]:
+                continue
+            k0 = off[r]
+            Ar = 0.0
+            nt = 0
+            for k in range(k0 + 1, k0 + 1 + buf[k0]):
+                s = buf[k]
+                a = area[s]
+                Ar += a
+                for p in range(tptr[s], tptr[s + 1]):
+                    g = tg[p]
+                    if stamp[g] != r:
+                        stamp[g] = r
+                        I[g] = 0.0
+                        touched[nt] = g
+                        nt += 1
+                    I[g] += a
+            for i in range(nt):
+                g = touched[i]
+                if r != tid[g]:
+                    J = I[g] / (tA[g] + Ar - I[g])
+                    if J > best[th, g]:
+                        best[th, g] = J
+    out = np.zeros(K)
+    for th in range(nth):
+        for g in range(K):
+            out[g] = max(out[g], best[th, g])
+    return out
+
+
+def nn_brute(buf, off, ok, area, rows):
+    """_nn_brute for the ruptures rows: their largest J to any other rupture with ok."""
+    subs = [np.array(sorted(set(rupture(buf, off, x))), np.int64) for x in rows]
+    flat = np.concatenate(subs)
+    tgt = np.repeat(np.arange(len(rows)), [len(v) for v in subs])
+    o = np.argsort(flat, kind='stable')
+    tptr = np.searchsorted(flat[o], np.arange(len(area) + 1))
+    tA = np.array([float(area[v].sum()) for v in subs])
+    return _nn_brute(buf, off, ok, area, tptr, tgt[o], np.asarray(rows, np.int64), tA, nb.get_num_threads())
+
+
+def check_cost_cut(run, t, kept, n, P, ok, buf, off, say, bad, seed, n_kept=200, n_near=200, n_orphan=200, tie=1e-12):
+    """The cost cut (cost_cut.py, 2026-12-18): of the ruptures passing the jump-to-length filter, those with P <= x cut;
+    those with P > x kept or cut for a near-copy (thinning.npz near), once each; for samples, the largest J to any
+    other rupture passing the filter (J_nn) recomputed by brute force (nn_brute): below t = 1 - x / P for the kept, at
+    or above it for the cut; and for cut ones, the largest J to a kept rupture against thinning.npz's orphan (no kept
+    rupture reaches t). Within tie of t, J is left unjudged (the areas summed in another order)."""
+    x = float(t['cut'])
+    near, orphan = t['near'].astype(np.int64), t['orphan'].astype(bool)
+    cand = ok & (P > x)
+    low = int((ok & ~(P > x)).sum())
+    say(f'  cost cut, P x (1 - J_nn) > {x:g}: {int(ok.sum()):,} ruptures pass the filter, {low:,} of them with P <= {x:g} (cut); '
+        f'of the {int(cand.sum()):,} with P > {x:g}, kept {len(kept):,}, cut for a near-copy {len(near):,}, '
+        f'{int(orphan.sum()):,} of those with no kept rupture within J >= t')
+    if 'n_low' in t.files and int(t['n_low']) != low:
+        bad.append(f'cost cut: {low:,} ruptures with P <= x recomputed, thinning.npz n_low {int(t["n_low"]):,}')
+    if len(orphan) != len(near) or not np.array_equal(np.sort(np.concatenate([kept, near])), np.flatnonzero(cand)):
+        bad.append('cost cut: kept and near are not the ruptures passing the filter with P > x, once each (or orphan is not one per near)')
+        return
+    pk = math.fsum(P[kept].tolist())
+    if abs(pk - float(t['P_kept'])) > 1e-9 * max(pk, 1):
+        bad.append(f'cost cut: P kept recomputed {pk:,.6f}, thinning.npz {float(t["P_kept"]):,.6f}')
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+    from section_areas import section_areas
+    area = np.array(section_areas(run_settings(run)['fault_sections']))
+    rng = np.random.default_rng(seed + 13)
+    t0 = time.time()
+    sk = np.sort(rng.choice(kept, min(n_kept, len(kept)), replace=False))
+    sn = np.sort(rng.choice(near, min(n_near, len(near)), replace=False))
+    rows = np.concatenate([sk, sn])
+    J = nn_brute(buf, off, ok, area, rows)
+    d = J - (1.0 - x / P[rows])
+    wk = int(np.sum(d[:len(sk)] > tie)); wn = int(np.sum(d[len(sk):] < -tie)); ties = int(np.sum(np.abs(d) <= tie))
+    say(f'  {len(sk):,} kept and {len(sn):,} cut ruptures: J_nn recomputed by brute force over the {int(ok.sum()):,} passing the '
+        f'filter: {wk} kept with J_nn >= t, {wn} cut with J_nn < t, {ties} within {tie:g} of t; the kept\'s J_nn median '
+        f'{np.median(J[:len(sk)]) if len(sk) else 0:.4f}; {time.time() - t0:.0f} s')
+    if wk or wn:
+        bad.append(f'cost cut: {wk} sampled kept ruptures have a near-copy within J >= t, {wn} sampled cut ones none')
+    # orphans: cut ones with no kept rupture within J >= t (half the sample from them, if there are enough)
+    io, ino = np.flatnonzero(orphan), np.flatnonzero(~orphan)
+    ho = min(len(io), n_orphan // 2)
+    sel = np.concatenate([rng.choice(io, ho, replace=False), rng.choice(ino, min(len(ino), n_orphan - ho), replace=False)]).astype(np.int64)
+    if len(sel):
+        okk = np.zeros(n, bool); okk[kept] = True
+        Jk = nn_brute(buf, off, okk, area, near[sel])
+        dk = Jk - (1.0 - x / P[near[sel]])
+        wo = int(np.sum(orphan[sel] & (dk > tie))) + int(np.sum(~orphan[sel] & (dk < -tie)))   # orphan: J to the kept < t
+        say(f'  {len(sel):,} cut ruptures ({int(orphan[sel].sum())} recorded with no kept near-copy): the largest J to a kept rupture '
+            f'recomputed: {wo} disagree with thinning.npz orphan')
+        if wo:
+            bad.append(f'cost cut: {wo} of {len(sel):,} sampled cut ruptures\' orphan flag is wrong')
+
+
 def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=20000, ref=None, n_relp=200, threads=1):
     """6. The thinning: the jump-to-length filter, then the Jaccard thinning (check_jaccard) by Build's P, and with a
     sampling (sampling.npz; or thinning.npz's method 'sample', before 2026-12-16's split) the sampling (check_sample),
     plain numpy; ruptures.bin the final set's rows, ruptures_jaccard.bin the Jaccard thinning's; P against the
     reference's at a sample; thinning.py's total jumps against the reference's; M against log10(area) + 4.2 and the
     on-fault length against the subsection lengths on a sample."""
-    say('6. THE THINNING (thinning.npz and sampling.npz: scripts/thinning.py and sampling.py)')
+    say('6. THE THINNING (thinning.npz and sampling.npz: scripts/thinning.py and sampling.py; or scripts/cost_cut.py)')
     t = np.load(os.path.join(run, 'thinning.npz'))
     sf = os.path.join(run, 'sampling.npz')
     sc = np.load(os.path.join(run, 'scalars_all.npz'))
@@ -723,7 +836,9 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=
         say(f'  the Jaccard thinning kept {len(jac):,}, the sampling {len(kept):,}' + ('' if samp is not t else ' (both in thinning.npz)'))
     elif method == 'jaccard':
         say(f'  the Jaccard thinning kept {len(kept):,}; no sampling')
-    if 'source' not in t.files or str(t['source']) != 'build' or method not in ('jaccard', 'sample'):
+    elif method == 'cost_cut':
+        say(f'  the cost cut (cost_cut.py, P x (1 - J_nn) > {float(t["cut"]):g}) kept {len(kept):,}')
+    if 'source' not in t.files or str(t['source']) != 'build' or method not in ('jaccard', 'sample', 'cost_cut'):
         flags.append('thinning: thinning.npz is from a retired thinning (Jaccard by total jump, 2026-12-10 to 12-11; jump distance, '
                      '12-11 to 12-14; relative_p.py, 12-14; the count cut, 12-14 to 12-16, commit f42d480): check it with the '
                      'code of its own commit')

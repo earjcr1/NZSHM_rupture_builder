@@ -1,6 +1,7 @@
 """Ruptures per 0.1-magnitude bin (2026-12-10): the thinned set (blue bars, on top) against the NZSHM22 387k set (red
 bars), and the build's set before thinning (grey line); since 2026-12-16 (the user's request) also the set after the
-thinning's first step, the Jaccard thinning (dark blue line), when the sampling (its second step) followed it. M =
+thinning's first step, the Jaccard thinning (dark blue line), when the sampling (its second step) followed it; since
+2026-12-18 the cost cut (scripts/cost_cut.py, thinning.npz method 'cost_cut') is named in the legend. M =
 log10(area) + 4.2 (scripts/thinning.py's scalars_all.npz); the 387k set's magnitudes from its properties.csv. Bins at
 x.x0, as NZSHM22's.
 
@@ -29,6 +30,16 @@ def kept_sets(run_dir):
     return None, t['kept']
 
 
+def final_label(run_dir, jac, n):
+    """The legend's name for the final set of n ruptures (jac: kept_sets' first value)."""
+    if jac is not None:
+        return f'After the sampling (step 2): {n:,}'
+    t = np.load(os.path.join(run_dir, 'thinning.npz'))
+    if 'method' in t.files and str(t['method']) == 'cost_cut':
+        return f'After the cost cut, P(1 - J_nn) > {float(t["cut"]):g}: {n:,}'
+    return f'Thinned: {n:,}'
+
+
 def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6):
     import matplotlib
     matplotlib.use('Agg')
@@ -51,7 +62,7 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6):
         ax.step(xb, np.r_[yj, yj[-1]], where='post', color='#002f6c', lw=1.6, zorder=4,
                 label=f'After the Jaccard thinning (step 1): {len(jac):,}')
     ax.bar(x[n_kept > 0], n_kept[n_kept > 0], width=w, color='#0060c0', alpha=0.6, linewidth=0, zorder=3,
-           label=f'After the sampling (step 2): {len(kept):,}' if jac is not None else f'Thinned: {len(kept):,}')
+           label=final_label(run_dir, jac, len(kept)))
     ax.bar(x[n_ref > 0], n_ref[n_ref > 0], width=w, color='#e40f0f', alpha=0.4, linewidth=0, zorder=2,
            label=f'NZSHM22 387k rupture set: {len(Mref):,}')
     ax.set_yscale('log')

@@ -9,7 +9,7 @@ import os, sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from plot_mfd import kept_sets
+from plot_mfd import kept_sets, final_label
 
 
 def plot_jump_hist(run_dir, out=None, title=None, bw=1.0):
@@ -31,7 +31,7 @@ def plot_jump_hist(run_dir, out=None, title=None, bw=1.0):
         ax.stairs(np.where(nj > 0, nj, np.nan), xb, color='#002f6c', lw=1.6, zorder=4,
                   label=f'After the Jaccard thinning (step 1): {len(jac):,}')
     ax.bar(x[m], nk[m], width=w, color='#0060c0', alpha=0.6, linewidth=0, zorder=3,
-           label=f'After the sampling (step 2): {len(kept):,}' if jac is not None else f'Thinned: {len(kept):,}')
+           label=final_label(run_dir, jac, len(kept)))
     ax.set_yscale('log')
     ax.set_ylabel('Ruptures per bin', fontsize=12)
     ax.grid(color='0.9', linewidth=0.8)
