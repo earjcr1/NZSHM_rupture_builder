@@ -185,8 +185,9 @@ def geometry(out):
     jump(ax, (5, 3), (7.8, 2.4), MUTED)
     ax.plot([6.0, 6.8], [2.35, 3.15], color='#B00000', lw=2.4, zorder=6); ax.plot([6.0, 6.8], [3.15, 2.35], color='#B00000', lw=2.4, zorder=6)
     label(ax, 2.5, 1.4, 'strike-slip', col=MUTED, ha='center', fontsize=9); label(ax, 9.9, 0.6, 'normal', col=MUTED, ha='right', fontsize=9)
-    caption(ax, [('not in P: no switch where the mechanisms', TXT, True), ('differ by more than 90° (Kagan angle,', TXT, True),
-                 ('MAX_KAGAN_DEG). Within it, a jump is', MUTED, False), ('charged by the departing subsection\'s w', MUTED, False)])
+    caption(ax, [('not in P: no switch where the mechanisms', TXT, True), ('differ by more than 90° (Kagan angle, MAX_KAGAN_DEG)', TXT, True),
+                 ('Within it, the jump is charged by the departing', MUTED, False),
+                 ('subsection\'s w, and the turn as a bend: A / λ_BEND', MUTED, False)])
 
     # 9. a whole path
     ax = axs[8]; panel(ax, '9. A rupture: P is the product of its steps')
