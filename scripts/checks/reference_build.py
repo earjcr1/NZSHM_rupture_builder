@@ -10,7 +10,7 @@ Build.java's documented order: candidates in near.csv's order, the first of equa
         [--minper 2] [--kagan 180] [--global 1] [--noindirect 1] [--tol 0.15] [--mumax 1.0]
         [--rule cff|shear_or_unclamping|cff_01] [--landing subsection|minimum]
         [--prob relative|conserved --areas AREAS.csv [--pm0 0.87] [--pdsig 8.75] [--pnodes NODES.csv]]
-        [--prob empirical (--posterior POSTERIOR.csv | --plam LAM_SS LAM_DS LAM_BEND)]
+        [--prob empirical (--posterior POSTERIOR.csv | --plam LAM_SS LAM_DS LAM_BEND LAM_GAP)]
 
 Writes OUT.json: the ruptures (each as its subsections in order of travel), and the counters.
 """
@@ -164,13 +164,16 @@ class Reference:
         # sum 1); a set's P the highest mean over its paths, and its nodes' P that path's, as float32 log10 (at equal mean
         # the larger vector, node 0 first). Without pnodes, one node (pm0, pdsig) of weight 1.
         # the empirical probability (Build's arg 28 'empirical', 2026-12-16; 'bestpair'): each step (every subsection
-        # boundary the path crosses, along its first fault too) adds to the path's exposures X_SS += w d, X_DS += (1 - w) d,
-        # X_BEND += w A (w = cos^2 of the departing subsection's rake, d the jump distance in km as the budget counts it,
-        # 0 along a fault and at a junction; A the turn between the directions of travel, degrees); the path's P is
-        # exp(-X_SS/LAM_SS - X_DS/LAM_DS - X_BEND/LAM_BEND) at plam, or with posterior (a csv of param,lambda,weight, or a
-        # dict param -> (lambdas, weights)) its mean over the three independent posteriors, the product of
-        # sum weight exp(-X/lambda) per length scale, here summed outright (Build tabulates ln f: within 1e-7). A set's P
-        # the highest over its paths, and its exposures that path's (at equal P the smaller, X_SS first).
+        # boundary the path crosses, along its first fault too) adds to the path's exposures X_SS += w (1 - g) d,
+        # X_DS += (1 - w) d, X_BEND += A (every mechanism's bends, 2026-12-17), X_GAP += w g d (w = cos^2 of the
+        # departing subsection's rake, d the jump distance in km as the budget counts it, 0 along a fault and at a
+        # junction; A the turn between the directions of travel, degrees; g the jump's gap share, 2026-12-17: cos^2 of the
+        # angle between the departing direction of travel and the jump path, the candidate test's, 0 from 90 deg); the
+        # path's P is exp(-X_SS/LAM_SS - X_DS/LAM_DS - X_BEND/LAM_BEND - X_GAP/LAM_GAP) at plam, or with posterior (a csv
+        # of param,lambda,weight, or a dict param -> (lambdas, weights)) its mean over the four independent posteriors, the
+        # product of sum weight exp(-X/lambda) per length scale, here summed outright (Build tabulates ln f: within
+        # 1e-7). A set's P the highest over its paths, and its exposures that path's (at equal P the smaller, X_SS first).
+        # Three length scales (no lam_gap_km): the model from 2026-12-16 to 12-17, g = 0 and X_BEND += w A.
         if prob not in ('relative', 'conserved', 'empirical'):
             raise ValueError(f'prob {prob!r}: relative, conserved or empirical')
         self.pcons = prob == 'conserved'
@@ -178,7 +181,7 @@ class Reference:
         if self.pemp:
             if connection != 'bestpair':
                 raise ValueError("the empirical probability needs connection 'bestpair'")
-            self.epar = ('lam_ss_km', 'lam_ds_km', 'lam_bend_deg')
+            self.epar = ('lam_ss_km', 'lam_ds_km', 'lam_bend_deg', 'lam_gap_km')
             if posterior is not None:
                 if isinstance(posterior, str):
                     hdr, rows = read_csv_rows(posterior)
@@ -190,7 +193,9 @@ class Reference:
                         post[t[0]][0].append(float(t[1])); post[t[0]][1].append(float(t[2]))
                 else:
                     post = posterior
-                if set(post) != set(self.epar):
+                if set(post) == set(self.epar[:3]):   # a posterior from before 2026-12-17: gaps charged as steps
+                    self.epar = self.epar[:3]
+                elif set(post) != set(self.epar):
                     raise ValueError(f'posterior: params {sorted(post)}, not {sorted(self.epar)}')
                 self.elam = [np.asarray(post[k][0], float) for k in self.epar]
                 ew = [np.asarray(post[k][1], float) for k in self.epar]
@@ -199,10 +204,12 @@ class Reference:
                 self.elw = [np.log(w / w.sum()) for w in ew]
                 self.plam = None
             else:
-                if plam is None or len(plam) != 3 or not all(x > 0 for x in plam):
-                    raise ValueError('the empirical probability needs posterior or plam (three length scales > 0)')
+                if plam is None or len(plam) not in (3, 4) or not all(x > 0 for x in plam):
+                    raise ValueError('the empirical probability needs posterior or plam (four length scales > 0; three before 2026-12-17)')
                 self.plam = tuple(float(x) for x in plam)
-            self.lnf_cache = [{}, {}, {}]
+                self.epar = self.epar[:len(self.plam)]
+            self.gaps = len(self.epar) == 4   # False: the model from 2026-12-16 to 12-17: gaps charged as steps, X_BEND += w A (dip-slip bends passing)
+            self.lnf_cache = [{}, {}, {}, {}]
             self.wss = [None] * W.n
             for t in read_csv_rows(os.path.join(W.work, 'mech.csv'))[1]:
                 c = math.cos(math.radians(float(t[3])))
@@ -278,9 +285,9 @@ class Reference:
         return 1 - math.exp(-S / (self.pm0s[k] + self.pdsigs[k] * mg))
 
     def p_one(self):
-        """A path's P at its first subsection: 1 (each node's, conserved); empirical: its exposures, (0, 0, 0)."""
+        """A path's P at its first subsection: 1 (each node's, conserved); empirical: its exposures, (0, 0, 0, 0)."""
         if self.pemp:
-            return (0.0, 0.0, 0.0)
+            return (0.0, 0.0, 0.0, 0.0)
         return (1.0,) * len(self.pw) if self.pcons else 1.0
 
     # ---- the empirical probability (2026-12-16) ----
@@ -298,12 +305,21 @@ class Reference:
 
     def p_exp(self, x):
         """A path's empirical P from its exposures."""
-        return math.exp(self.lnf(0, x[0]) + self.lnf(1, x[1]) + self.lnf(2, x[2]))
+        return math.exp(sum(self.lnf(k, x[k]) for k in range(len(self.epar))))
 
-    def exp_step(self, x, s, dm, A):
-        """The exposures after a step from s of dm metres (0 along a fault, at a junction), turning A degrees."""
+    def exp_step(self, x, s, dm, A, g=0.0):
+        """The exposures after a step from s of dm metres (0 along a fault, at a junction), turning A degrees, gap share g."""
         dk, w = dm / 1000.0, self.wss[s]
-        return (x[0] + w * dk, x[1] + (1 - w) * dk, x[2] + w * A)
+        return (x[0] + w * (1 - g) * dk, x[1] + (1 - w) * dk, x[2] + (A if self.gaps else w * A), x[3] + w * g * dk)
+
+    def gap_share(self, s, d, j, e):
+        """A jump's gap share (2026-12-17): cos^2 of the angle between s's direction of travel and the jump path (s's
+        leading edge midpoint to j's trailing edge midpoint), 0 at 90 deg or more."""
+        if not self.gaps:
+            return 0.0
+        W = self.W
+        a = angle(W.travel(s, d), W.trail(j, e) - W.lead(s, d))
+        return math.cos(math.radians(a)) ** 2 if a < 90 else 0.0
 
     def p_mean(self, pc):
         """A path's P: the relative P, the conserved nodes' weighted mean (Build's setP, in its order), or the empirical
@@ -745,7 +761,7 @@ class Reference:
             if self.only is not None and (j not in self.only or clen < len(self.only_run[W.parent[s]]) or not self.entry_ok(j, e)):
                 continue
             if self.pemp:
-                pj = self.exp_step(pc, s, dm, angle(W.travel(s, d), W.travel(j, e)))
+                pj = self.exp_step(pc, s, dm, angle(W.travel(s, d), W.travel(j, e)), self.gap_share(s, d, j, e) if dm > 0 else 0.0)
             elif self.pcons:
                 pj = tuple(p * f for p, f in zip(pc, fj[W.parent[j]])) if scored and W.parent[j] in fj else (0.0,) * len(self.pw)
             elif self.connection != 'bestpair' or not scored:
@@ -777,7 +793,7 @@ def main():
     ap.add_argument('--pm0', type=float, default=0.87); ap.add_argument('--pdsig', type=float, default=8.75)
     ap.add_argument('--pnodes', default=None, help='conserved: a csv of node,M0_MPa,dsig_MPa,weight (in place of --pm0, --pdsig)')
     ap.add_argument('--posterior', default=None, help='empirical: a csv of param,lambda,weight (empirical_posterior.py)')
-    ap.add_argument('--plam', type=float, nargs=3, default=None, help='empirical: LAM_SS km, LAM_DS km, LAM_BEND deg (in place of --posterior)')
+    ap.add_argument('--plam', type=float, nargs=4, default=None, help='empirical: LAM_SS km, LAM_DS km, LAM_BEND deg, LAM_GAP km (in place of --posterior)')
     a = ap.parse_args()
     t0 = time.time()
     R = Reference(a.work, a.subset, a.dist, a.thr, a.turn, a.connection, a.minper, a.kagan, bool(a.glob),

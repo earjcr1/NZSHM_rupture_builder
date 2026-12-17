@@ -1,58 +1,92 @@
 """The empirical probability's length scales and their uncertainty (2026-12-16, the user's choice: passing probabilities
-taken straight from Biasi & Wesnousky's observations, by simple curves fitted to them, the tails extrapolated, the
-uncertainty propagated; no stress model).
+taken straight from Biasi & Wesnousky's (and Rodriguez Padilla et al.'s) observations, by simple curves fitted to them,
+the tails extrapolated, the uncertainty propagated; no stress model).
 
 The model (Build.java's EMPIRICAL PROBABILITY): each step of a rupture passes with
-    q = exp(-w d / LAM_SS - (1 - w) d / LAM_DS - w A / LAM_BEND),
+    q = exp(-w (1 - g) d / LAM_SS - w g d / LAM_GAP - (1 - w) d / LAM_DS - A / LAM_BEND),
 w = cos^2(rake) of the departing subsection (its strike-slip share), d the jump distance (km; 0 along a fault and at a
-junction), A the turn between the travel directions (degrees): an oblique subsection's decay rates are its shares'
-weighted means of the strike-slip and dip-slip rates (2026-12-16, the user's choice). Dip-slip bends pass (B&W 2017: no
-trend with angle). Gaps are steps (d is the end-to-end distance). Mechanism changes are left to the Kagan limit. A path's
-P is exp(-X_SS / LAM_SS - X_DS / LAM_DS - X_BEND / LAM_BEND), its exposures summed over its steps; its mean over the
-posterior below, f_SS(X_SS) f_DS(X_DS) f_BEND(X_BEND), f(X) = E[exp(-X / lambda)], exactly.
+junction), g the jump's gap share (2026-12-17, the user's choice: steps and gaps apart, blended by angle): cos^2 of the
+angle between the departing subsection's direction of travel and the jump path (its leading edge midpoint to the
+landing's trailing edge midpoint, mid-depth), 0 at 90 deg or more; so a jump straight ahead, between faults end to end,
+is a gap, one sideways or back, between overlapping faults, a step, and one between faults offset and apart is split.
+A the turn between the travel directions (degrees), charged whatever the mechanism (2026-12-17, the user's choice:
+dip-slip bends as strike-slip ones; before, w A, dip-slip bends passing, as B&W 2017 find no trend with angle for them:
+LAM_BEND is fitted to strike-slip bends alone). An oblique subsection's decay rates per km are its shares' weighted means
+of the strike-slip and dip-slip rates (2026-12-16, the user's choice); dip-slip jumps are steps and gaps alike (no
+dip-slip gap data: LAM_DS on the whole distance, 2026-12-17, the user's choice). Mechanism changes are left to the Kagan
+limit. A path's P is
+exp(-X_SS / LAM_SS - X_GAP / LAM_GAP - X_DS / LAM_DS - X_BEND / LAM_BEND), its exposures summed over its steps; its mean
+over the posterior below, f_SS(X_SS) f_GAP(X_GAP) f_DS(X_DS) f_BEND(X_BEND), f(X) = E[exp(-X / lambda)], exactly.
 
 Data (B&W's convention: logit of the raw pass rate = logit q + ln(N_pass / N_stop), each class weighing equally; each
 data set its own offset):
-  strike-slip distances (2026-12-16, the user's choice: B&W's steps pooled with Rodriguez Padilla et al.'s gaps and
-      step-overs, for the narrower posterior; each data set its own offset, all three sharing LAM_SS):
+  strike-slip steps (2026-12-17, the user's choice: steps and gaps apart; B&W's steps pooled with Rodriguez Padilla et
+      al.'s step-overs, each data set its own offset, both sharing LAM_SS; the posterior half that with the step-overs
+      of 1 km or more, half that with all, as the gaps):
     B&W 2016 steps: Table 5, whole-km widths 1-6 (62 passed, 26 stopped) and the five ending steps over 6 km (8, 9, 10,
-      10, 10 km, from the per-event Table 1);
-    Rodriguez Padilla et al. (2024, GRL; their geometries.csv) strike-slip gaps and step-overs of 1 km or more (B&W's
-      cut): gaps 45 breached (to 15.4 km), 4 not; step-overs 3 breached (to 1.9 km), 27 not (to 85 km).
-    --no-pool-rp: B&W's steps alone, LAM_SS 3.32 km (2.57-4.41; ln sd 0.163 against the pooled 0.142);
+      10, 10 km, from the per-event Table 1); measured at right angles to the trace or its continuation;
+    Rodriguez Padilla et al. (2024, GRL; rp2024_stepovers.csv, from their geometries.csv) strike-slip step-overs
+      (spaces between parallel, overlapping faults, by width): of 1 km or more (B&W's cut), 3 breached (to 1.9 km) and
+      27 not (to 85 km); all 71, 41 breached (from 0.06 km) and 30 not (from 0.70 km; 38 of the 41 under 1 km
+      breached).
+    The half with the step-overs of 1 km or more: 3.44 km (2.67-4.52); with all, 2.87 km (2.32-3.60). B&W's steps,
+      from 1 km, are in both halves (none smaller). Rodriguez Padilla's step-overs alone: from 1 km 5.05 km (1.99-11.8),
+      all 1.85 km (1.24-2.87).
+    --no-pool-rp: B&W's steps alone, LAM_SS 3.32 km (2.57-4.41).
+    Before 2026-12-17 Rodriguez Padilla et al.'s gaps of 1 km or more were pooled in too, gaps charged as steps:
+      LAM_SS 3.85 km (3.09-4.91).
+  strike-slip gaps (2026-12-17, the user's choice): Rodriguez Padilla et al.'s (rp2024_gaps.csv, from their
+      geometries.csv; spaces between coplanar faults, by length), the posterior half that from the gaps of 1 km or more
+      (B&W's cut: 45 breached, to 15.4 km; 4 not, 2.1-4.0 km; alone 6.05 km, 3.57-13.4) and half that from all 130
+      (125 breached, from 0.15 km; 5 not, 0.73-4.0 km; alone 3.96 km, 2.57-7.36). In B&W's convention the fit depends
+      on the cut (from 2 km, 8.16 km): each data set's offset is its own pass/stop ratio, and the small gaps are nearly
+      all breached. Rodriguez Padilla et al.'s gaps and step-overs differ most in their raw breach rates (45 of 49
+      against 3 of 30 from 1 km), which the offsets absorb: from 1 km their length scales nearly agree (6.05 and 5.05 km).
+    --no-pool-rp: no gap data; gaps as B&W's steps (LAM_GAP's posterior LAM_SS's).
   dip-slip steps: B&W 2016 Tables 1-2, per event (normal and reverse pooled: 32 passed, to 12 km; 7 stopped, to 5 km;
-      too few to fit apart: normal 6.0 km, reverse 12.9 km (5.6-54));
+      too few to fit apart: normal 6.0 km, reverse 12.9 km (5.6-54)). One length scale for all steps, strike-slip
+      and dip-slip (each data set its own offset), would be 4.39 km (3.55-5.53); apart they fit better by 2.9 in log
+      likelihood (a likelihood-ratio p of about 0.016).
   strike-slip bends (2026-12-17, the user's choice: B&W's pooled with Rodriguez Padilla et al.'s, as the steps; each
-      data set its own offset, both sharing LAM_BEND):
-    B&W 2017 Table 1 (bw2017_table1.csv, parse_bw2017.py): interior bends of 5 deg or more passed, end bends of 5 deg
-      or more stopped (140 and 51);
-    Rodriguez Padilla et al. (2024; rp2024_bends.csv, from their geometries.csv): bends of 5 deg or more (B&W's cut),
-      breached passed, unbreached stopped (313, to 46.6 deg, and 76, 6.6-66.7 deg); a double bend (out and back, median
-      0.8 km long) as one angle.
-    --no-pool-rp: B&W's alone, LAM_BEND 27.1 deg (22.5-33.2; ln sd 0.118 against the pooled 0.071). Rodriguez Padilla's
-      alone: 25.2 deg (21.9-29.3); their releasing and restraining double bends 31.2 and 26.9 deg (overlapping: not
-      split); their single and double bends 23.1 and 28.9 deg as one angle, one length scale fitting both (log
-      likelihood 0.6 better split). Charging a double bend's two turns each, as Build does along a path, would need
-      57.7 deg: Build over-penalises out-and-back wiggles in the traces (charging the net change in direction over a
-      few km instead: the user, 2026-12-17, "we can wait").
-Each length scale's posterior: flat prior on ln lambda, on a grid (0.1 to 3000). The three are independent (separate data).
+      data set its own offset, both sharing LAM_BEND; the posterior half that from the bends of 5 deg or more, half that
+      from all, both data sets cut alike, as the gaps):
+    B&W 2017 Table 1 (bw2017_table1.csv, parse_bw2017.py): interior bends passed, end bends stopped: from 5 deg 140 and
+      51; all, 151 (11 of 2-4 deg) and 51 (their stopping bends all of 5 deg or more; ends of 0, -1 or -2, their codes for
+      ends at something other than a bend, left out);
+    Rodriguez Padilla et al. (2024; rp2024_bends.csv, from their geometries.csv): breached passed, unbreached stopped:
+      from 5 deg 313 (to 46.6 deg) and 76 (6.6-66.7 deg); all, 373 and 76 (the 60 under 5 deg all breached); a double
+      bend (out and back, median 0.8 km long) as one angle.
+    The half from 5 deg: 25.8 deg (23.1-29.2); from all, 23.9 deg (21.4-26.8). As for the gaps, the small features,
+      nearly all breached, raise each data set's offset and so shorten the length scale; B&W 2017 analysed bends from 5
+      deg. Cutting Rodriguez Padilla's alone (B&W's from 5 deg in both halves): the half from all 24.3 deg, the mixture
+      25.0.
+    --no-pool-rp: B&W's alone, from 5 deg, LAM_BEND 27.1 deg (22.5-33.2; ln sd 0.118 against the mixture's 0.080).
+      Rodriguez Padilla's alone (from 5 deg): 25.2 deg (21.9-29.3); their releasing and restraining double bends 31.2
+      and 26.9 deg (overlapping: not split); their single and double bends 23.1 and 28.9 deg as one angle, one length
+      scale fitting both (log likelihood 0.6 better split). Charging a double bend's two turns each, as Build does
+      along a path, would need 57.7 deg: Build over-penalises out-and-back wiggles in the traces (charging the net
+      change in direction over a few km instead: the user, 2026-12-17, "we can wait").
+Each length scale's posterior: flat prior on ln lambda, on a grid (0.1 to 3000); a mixture's components each normalised
+before they are added. The four are independent (separate data).
 
-Result: LAM_SS 3.85 km (90% 3.09-4.91), LAM_DS 7.51 km (4.80-13.7), LAM_BEND 25.8 deg (23.1-29.2). A stretched
-exponential exp(-(x/lam)^k) was tried (2026-12-16): strike-slip steps' maximum likelihood k is 1.00; bends' k 1.24
-(0.88-1.62), log likelihood 1.0 better than k = 1; the dip-slip steps leave k to the prior. So k = 1.
+Result: LAM_SS 3.11 km (90% 2.41-4.26), LAM_GAP 4.85 km (2.78-11.1), LAM_DS 7.51 km (4.80-13.7), LAM_BEND 24.8 deg
+(21.8-28.4). A stretched exponential exp(-(x/lam)^k) was tried (2026-12-16): strike-slip steps' maximum likelihood k is
+1.00 (then pooled with the gaps); bends' k 1.24 (0.88-1.62), log likelihood 1.0 better than k = 1; the dip-slip steps
+leave k to the prior. So k = 1.
 
-Gaps fitted alone agree with the steps (2026-12-16): Rodriguez Padilla et al.'s 130 strike-slip gaps (125 breached), in
-B&W's convention, lambda 4.0 km (2.6-7.4); with Maduo's two (Yuan et al. 2022: 20 and 38 km, breached) 8.7 km. As raw
-pass rates instead, 36 km: the convention, not the data, decides. With Maduo too, LAM_SS would be 4.95 km (3.97-6.32):
-one event, 1.1 km (left out: an event published for being extreme).
+Maduo's two surface gaps (Yuan et al. 2022: 20 and 38 km, breached, over slip at depth) are left out: one event,
+published for being extreme, which would double LAM_GAP (10.3 km, 5.9-22.9). As raw pass rates instead of B&W's
+convention, the gaps alone give 36 km: the convention, not the data, decides.
 
-The posterior mean of P at long jumps is set by the upper tail of the length scales' posteriors: for a strike-slip
-exposure of 50 km it is 4.0 times the P at the median lambda, at 75 km 19 times (B&W's steps alone: 10 and 126 times); for
-bends, 1.22 times at 240 deg and 2.25 at 480 deg (B&W's bends alone: 1.61 and 6.33).
+The posterior mean of P at long jumps is set by the upper tail of the length scales' posteriors: for a strike-slip step
+exposure of 50 km it is 19 times the P at the median lambda, at 75 km 385 times (B&W's steps alone: 10 and 126 times;
+the step-overs from 1 km, unmixed, until 2026-12-17: 7.9 and 76);
+for gaps, 85 and 3600 times (its posterior is wide: few unbreached gaps); for bends, 1.31 times at 240 deg and 2.9 at
+480 deg (B&W's bends alone: 1.61 and 6.33; bends from 5 deg, unmixed, until 2026-12-17: 1.22 and 2.25).
 Gauss-Hermite nodes (3 per length scale, 2026-12-16) missed that by up to 46% per rupture (Wellington, against 125
-nodes); hence the exposures, and the posterior itself, written whole: rows param,lambda,weight (param lam_ss_km, lam_ds_km,
-lam_bend_deg), the grid's points whose weight is at least 1e-30 of the largest, weights normalised per param (Build's arg
-29; the notebook writes it in the run folder as prob_posterior.csv).
+nodes); hence the exposures, and the posterior itself, written whole: rows param,lambda,weight (param lam_ss_km,
+lam_gap_km, lam_ds_km, lam_bend_deg), the grid's points whose weight is at least 1e-30 of the largest, weights normalised
+per param (Build's arg 29; the notebook writes it in the run folder as prob_posterior.csv).
 
     python empirical_posterior.py [--no-pool-rp] [--out prob_posterior.csv]
 prints the posteriors (and the mean P's inflation) and writes the posterior."""
@@ -72,23 +106,19 @@ SS_STEP_STOP = rep(1, 6) + rep(2, 10) + rep(3, 4) + rep(4, 2) + rep(5, 2) + rep(
 NORMAL_PASS = [1, 1, 1, 1, 1.5, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 7, 7, 10]
 REVERSE_PASS = [1, 2, 2, 6, 8, 10, 10, 12]
 NORMAL_STOP, REVERSE_STOP = [1.5, 2, 2, 3, 5], [1, 3.4]
-RP_GAP_PASS = [1.051, 1.052, 1.089, 1.143, 1.152, 1.17, 1.266, 1.278, 1.33, 1.33, 1.35, 1.395, 1.416, 1.468, 1.505, 1.594,
-               1.595, 1.754, 1.805, 1.862, 1.878, 1.914, 1.922, 1.948, 1.983, 2.041, 2.058, 2.068, 2.077, 2.285, 2.516,
-               2.577, 2.694, 2.731, 2.812, 2.874, 2.919, 3.236, 4.462, 5.404, 6.413, 6.802, 7.325, 7.41, 15.449]
-RP_GAP_STOP = [2.072, 3.018, 3.763, 3.981]
-RP_STEPOVER_PASS = [1.008, 1.116, 1.868]
-RP_STEPOVER_STOP = [1.446, 1.593, 1.814, 1.85, 2.47, 2.538, 3.179, 3.186, 3.217, 5.842, 6.031, 6.702, 8.885, 8.969, 9.235,
-                    11.663, 13.904, 16.241, 18.376, 19.774, 21.915, 25.083, 27.607, 35.997, 38.384, 45.755, 84.784]
 
 
 def bends(amin=5.0):
+    """B&W 2017's strike-slip bends of amin degrees or more (bw2017_table1.csv): passed (interior) and stopped (end)
+    angles, and the number of events. Ends of 0, -1 or -2 are their codes for ends at something other than a bend, and
+    left out; their stopping bends are all of 5 deg or more, 11 of their interior bends 2-4 deg."""
     t = pd.read_csv(os.path.join(HERE, 'bw2017_table1.csv'), dtype=str).fillna('')
     t = t[t.mech == 'S']
     nums = lambda s: [float(x) for x in s.split(';') if x not in ('', '0')]
     xp, xs = [], []
     for _, r in t.iterrows():
-        xp += [a for a in nums(r.interior) if a >= amin]
-        xs += [float(v) for v in (r.end1, r.end2) if v not in ('', 'ND') and float(v) >= amin]
+        xp += [a for a in nums(r.interior) if a >= amin and a > 0]
+        xs += [float(v) for v in (r.end1, r.end2) if v not in ('', 'ND') and float(v) >= amin and float(v) > 0]
     return xp, xs, len(t)
 
 
@@ -100,16 +130,52 @@ def rp_bends(amin=5.0):
     return t.angle_deg[t.breached == 1].tolist(), t.angle_deg[t.breached == 0].tolist()
 
 
+def rp_stepovers(amin=0.0):
+    """Rodriguez Padilla et al.'s strike-slip step-overs of amin km or more (rp2024_stepovers.csv): passed (breached) and
+    stopped (unbreached) widths."""
+    t = pd.read_csv(os.path.join(HERE, 'rp2024_stepovers.csv'), comment='#')
+    t = t[t.width_km >= amin]
+    return t.width_km[t.breached == 1].tolist(), t.width_km[t.breached == 0].tolist()
+
+
+def rp_gaps(amin=0.0):
+    """Rodriguez Padilla et al.'s strike-slip gaps of amin km or more (rp2024_gaps.csv): passed (breached) and stopped
+    (unbreached) lengths."""
+    t = pd.read_csv(os.path.join(HERE, 'rp2024_gaps.csv'), comment='#')
+    t = t[t.length_km >= amin]
+    return t.length_km[t.breached == 1].tolist(), t.length_km[t.breached == 0].tolist()
+
+
 def data(pool_rp=True):
-    """per length scale: its data sets, (passed, stopped, what) each, and its unit"""
+    """per length scale: its posterior's components, (weight, data sets) each, a data set (passed, stopped, what); and its
+    unit. A component's posterior is its data sets' likelihoods multiplied (flat prior on ln lambda), normalised; the
+    length scale's, its components' posteriors in proportion to their weights (one component: that posterior)."""
     bp, bs, ne = bends()
-    rbp, rbs = rp_bends()
-    rp = [(RP_GAP_PASS, RP_GAP_STOP, 'strike-slip gaps of 1 km or more (Rodriguez Padilla et al. 2024)'),
-          (RP_STEPOVER_PASS, RP_STEPOVER_STOP, 'strike-slip step-overs of 1 km or more (Rodriguez Padilla et al. 2024)')]
-    return {'lam_ss_step_km': ([(SS_STEP_PASS, SS_STEP_STOP, 'strike-slip steps (B&W 2016)')] + (rp if pool_rp else []), 'km'),
-            'lam_ds_step_km': ([(NORMAL_PASS + REVERSE_PASS, NORMAL_STOP + REVERSE_STOP, 'dip-slip steps (B&W 2016)')], 'km'),
-            'lam_ss_bend_deg': ([(bp, bs, f'strike-slip bends of 5 deg or more (B&W 2017, {ne} events)')]
-                                + ([(rbp, rbs, 'strike-slip bends of 5 deg or more (Rodriguez Padilla et al. 2024)')] if pool_rp else []), 'deg')}
+    bw = (SS_STEP_PASS, SS_STEP_STOP, 'strike-slip steps (B&W 2016)')
+    if pool_rp:   # steps: half the posterior with the step-overs of 1 km or more, half with all (2026-12-17, the user's
+        #           choice: as the gaps; B&W's steps, from 1 km, in both halves)
+        steps = [(0.5, [bw, (*rp_stepovers(1.0), 'strike-slip step-overs of 1 km or more (Rodriguez Padilla et al. 2024)')]),
+                 (0.5, [bw, (*rp_stepovers(), 'strike-slip step-overs, all (Rodriguez Padilla et al. 2024)')])]
+    else:
+        steps = [(1.0, [bw])]
+    if pool_rp:   # gaps: half the posterior from the gaps of 1 km or more, half from all (2026-12-17, the user's choice)
+        gaps = [(0.5, [(*rp_gaps(1.0), 'strike-slip gaps of 1 km or more (Rodriguez Padilla et al. 2024)')]),
+                (0.5, [(*rp_gaps(), 'strike-slip gaps, all (Rodriguez Padilla et al. 2024)')])]
+    else:         # no gap data: gaps as B&W's steps
+        gaps = [(1.0, [bw])]
+    bw5 = (bp, bs, f'strike-slip bends of 5 deg or more (B&W 2017, {ne} events)')
+    if pool_rp:   # bends: half the posterior from the bends of 5 deg or more, half from all, both data sets cut alike
+        #           (2026-12-17, the user's choice: as the gaps)
+        ap, as_, _ = bends(0.0)
+        bend = [(0.5, [bw5, (*rp_bends(5.0), 'strike-slip bends of 5 deg or more (Rodriguez Padilla et al. 2024)')]),
+                (0.5, [(ap, as_, f'strike-slip bends, all (B&W 2017, {ne} events)'),
+                       (*rp_bends(0.0), 'strike-slip bends, all (Rodriguez Padilla et al. 2024)')])]
+    else:         # B&W's bends alone, from 5 deg
+        bend = [(1.0, [bw5])]
+    return {'lam_ss_step_km': (steps, 'km'),
+            'lam_ss_gap_km': (gaps, 'km'),
+            'lam_ds_step_km': ([(1.0, [(NORMAL_PASS + REVERSE_PASS, NORMAL_STOP + REVERSE_STOP, 'dip-slip steps (B&W 2016)')])], 'km'),
+            'lam_ss_bend_deg': (bend, 'deg')}
 
 
 GRID = np.linspace(math.log(0.1), math.log(3000), 4001)
@@ -127,16 +193,27 @@ def loglik(P, S, grid=GRID):
     return l(P, 1).sum(1) + l(S, -1).sum(1)
 
 
-PARAMS = {'lam_ss_step_km': 'lam_ss_km', 'lam_ds_step_km': 'lam_ds_km', 'lam_ss_bend_deg': 'lam_bend_deg'}   # data() -> Build's param names
+PARAMS = {'lam_ss_step_km': 'lam_ss_km', 'lam_ss_gap_km': 'lam_gap_km', 'lam_ds_step_km': 'lam_ds_km',
+          'lam_ss_bend_deg': 'lam_bend_deg'}   # data() -> Build's param names
+
+
+def density(comps, grid=GRID):
+    """a length scale's posterior on the grid (weights summing to 1): its components' posteriors, each normalised,
+    in proportion to their weights"""
+    W = 0
+    for wt, sets in comps:
+        L = sum(loglik(P, S, grid) for P, S, _ in sets)
+        w = np.exp(L - L.max())
+        W = W + wt * w / w.sum()
+    return W / W.sum()
 
 
 def posterior(pool_rp=True, floor=1e-30, grid=GRID):
     """{Build's param: (lambdas, weights)}: each length scale's posterior on the grid, the points with weight >= floor x
     the largest, weights normalised"""
     out = {}
-    for name, (sets, unit) in data(pool_rp).items():
-        L = sum(loglik(P, S, grid) for P, S, _ in sets)
-        W = np.exp(L - L.max()); keep = W >= floor
+    for name, (comps, unit) in data(pool_rp).items():
+        W = density(comps, grid); keep = W >= floor * W.max()
         out[PARAMS[name]] = (np.exp(grid[keep]), W[keep] / W[keep].sum())
     return out
 
@@ -150,28 +227,31 @@ def write_posterior(path, pool_rp=True):
     return path
 
 
-def quantile(L, p, grid=GRID):
-    W = np.exp(L - L.max()); W /= W.sum()
+def quantile(W, p, grid=GRID):
+    """the p quantile of a posterior on the grid (weights summing to 1)"""
     return math.exp(grid[np.searchsorted(np.cumsum(W), p)])
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--pool-rp', action=argparse.BooleanOptionalAction, default=True,
-                    help="pool Rodriguez Padilla et al.'s gaps and step-overs into LAM_SS and their bends into LAM_BEND "
-                         "(default; --no-pool-rp: B&W's alone)")
+                    help="use Rodriguez Padilla et al.'s step-overs (pooled into LAM_SS), gaps (LAM_GAP) and bends (pooled "
+                         "into LAM_BEND) (default; --no-pool-rp: B&W's alone, gaps as B&W's steps)")
     ap.add_argument('--out', default=None)
     a = ap.parse_args()
     post = posterior(a.pool_rp)
-    for name, (sets, unit) in data(a.pool_rp).items():
-        L = 0
-        for P, S, what in sets:
-            L = L + loglik(P, S)
-            print(f'{what}: {len(P)} passed, {len(S)} stopped')
+    for name, (comps, unit) in data(a.pool_rp).items():
+        for wt, sets in comps:
+            for P, S, what in sets:
+                print(f'{what}: {len(P)} passed, {len(S)} stopped' + (f' (weight {wt:g})' if len(comps) > 1 else ''))
+            if len(comps) > 1:
+                W = density([(1.0, sets)])
+                print(f'  this component alone: lambda {quantile(W, .5):.3g} {unit} (90% {quantile(W, .05):.3g}-{quantile(W, .95):.3g})')
+        W = density(comps)
         lam, w = post[PARAMS[name]]
         med = lam[np.searchsorted(np.cumsum(w), 0.5)]
         xs = (5, 10, 20, 50, 75) if unit == 'km' else (30, 60, 120, 240, 480)
-        print(f'  lambda {quantile(L, .5):.3g} {unit} (90% {quantile(L, .05):.3g}-{quantile(L, .95):.3g}); {len(lam)} rows written; '
+        print(f'  {PARAMS[name]}: lambda {quantile(W, .5):.3g} {unit} (90% {quantile(W, .05):.3g}-{quantile(W, .95):.3g}); {len(lam)} rows written; '
               'mean P / P at the median: ' + ', '.join(f'{x:g} {unit} {(w @ np.exp(-x / lam)) / math.exp(-x / med):.3g}' for x in xs))
     if a.out:
         write_posterior(a.out, a.pool_rp)

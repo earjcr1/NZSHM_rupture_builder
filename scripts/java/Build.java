@@ -63,24 +63,32 @@
 // node (args 30-31, or a file of one row) gives the P above, to the bit.
 // EMPIRICAL PROBABILITY (2026-12-16, the user's choice: passing probabilities from Biasi & Wesnousky's (and Rodriguez
 // Padilla et al.'s) observations by curves fitted to them, no stress model; arg 28 'empirical', arg 29 the length scales'
-// posterior, a csv of param,lambda,weight (param lam_ss_km, lam_ds_km or lam_bend_deg; scripts/calibration/
-// empirical_posterior.py), or args 29-31 LAM_SS (km), LAM_DS (km), LAM_BEND (deg), one value each). Written in place of the
-// relative P (the same _relp.bin). Every step of the walk, each subsection boundary the rupture crosses, passes with
-//   q = exp(-w d/LAM_SS - (1 - w) d/LAM_DS - w A/LAM_BEND),
+// posterior, a csv of param,lambda,weight (param lam_ss_km, lam_ds_km, lam_bend_deg or lam_gap_km; scripts/calibration/
+// empirical_posterior.py), or args 29-32 LAM_SS (km), LAM_DS (km), LAM_BEND (deg), LAM_GAP (km), one value each). Written
+// in place of the relative P (the same _relp.bin). Every step of the walk, each subsection boundary the rupture crosses,
+// passes with
+//   q = exp(-w (1 - g) d/LAM_SS - w g d/LAM_GAP - (1 - w) d/LAM_DS - A/LAM_BEND),
 // w = cos^2(rake) of the departing subsection (mech.csv; its strike-slip share), d the jump distance in km (near.csv's,
-// as the budget counts it: 0 along a fault and at a junction), A the turn (degrees) between the departing subsection's
-// direction of travel and the next one's: an oblique subsection's decay rates per km and per degree are its shares'
-// weighted means of the strike-slip and dip-slip rates (2026-12-16, the user's choice, in place of mixing the two q),
-// dip-slip bends passing. So a step along a fault is charged its bend, a jump its distance (a gap or a step alike) and its
-// turn; along the rupture's first fault section too. A path's P is the product over its steps (stopping is not modelled:
-// the inversion sets how far a rupture runs): exp(-X_SS/LAM_SS - X_DS/LAM_DS - X_BEND/LAM_BEND), its exposures X_SS =
-// sum w d, X_DS = sum (1 - w) d, X_BEND = sum w A (summed in path order). With the posterior, a path's P is its mean over
-// the three independent length scales, f_SS(X_SS) f_DS(X_DS) f_BEND(X_BEND), f(X) = sum over the posterior's rows of
-// weight exp(-X/lambda) (exact; ln f tabulated at 0.01 km and 0.1 deg to 400 km and 7200 deg, linear between, the sum
-// itself beyond). A rupture's P is the highest over the paths that build it; that path's exposures are written beside it
-// (OUT with .bin replaced by _pexp.bin: per rupture, in its order, three big-endian doubles X_SS km, X_DS km, X_BEND deg;
-// at equal P the smaller exposures, X_SS first), from which its P at any length scales follows. The connection rules
-// (stress test, ranking, budget) are unchanged; the scores are not used.
+// as the budget counts it: 0 along a fault and at a junction), g the jump's gap share (2026-12-17, the user's choice:
+// strike-slip steps and gaps apart, blended by angle): cos^2 of the angle between the departing subsection's direction of
+// travel and the jump path (its leading edge midpoint to the landing's trailing edge midpoint, mid-depth: the candidate
+// test's), 0 at 90 deg or more (a jump straight ahead, between faults end to end, a gap; sideways or back, between
+// overlapping faults, a step); A the turn (degrees) between the departing subsection's direction of travel and the next
+// one's, charged whatever the mechanism (2026-12-17, the user's choice: dip-slip bends as strike-slip ones; before, w A,
+// dip-slip bends passing, as B&W 2017 find no trend with angle for them). An oblique subsection's decay rates per km are
+// its shares' weighted means of the strike-slip and dip-slip rates (2026-12-16, the user's choice, in place of mixing the
+// two q); dip-slip jumps are charged LAM_DS whole, gap or step (no dip-slip gap data). So a step along a fault is charged
+// its bend, a jump its distance and its turn; along the rupture's first fault section too. A path's P is the product over its steps
+// (stopping is not modelled: the inversion sets how far a rupture runs): exp(-X_SS/LAM_SS - X_DS/LAM_DS -
+// X_BEND/LAM_BEND - X_GAP/LAM_GAP), its exposures X_SS = sum w (1 - g) d, X_DS = sum (1 - w) d, X_BEND = sum A, X_GAP =
+// sum w g d (summed in path order). With the posterior, a path's P is its mean over the four independent length scales,
+// f_SS(X_SS) f_DS(X_DS) f_BEND(X_BEND) f_GAP(X_GAP), f(X) = sum over the posterior's rows of weight exp(-X/lambda) (exact;
+// ln f tabulated at 0.01 km and 0.1 deg to 400 km and 7200 deg, linear between, the sum itself beyond). A rupture's P is
+// the highest over the paths that build it; that path's exposures are written beside it (OUT with .bin replaced by
+// _pexp.bin: per rupture, in its order, four big-endian doubles X_SS km, X_DS km, X_BEND deg, X_GAP km; three, without
+// X_GAP, from 2026-12-16 to 12-17, when gaps were charged as steps and X_BEND was sum w A; at equal P the smaller exposures, X_SS first), from
+// which its P at any length scales follows. The connection rules (stress test, ranking, budget) are unchanged; the
+// scores are not used.
 // TOL (2026-12-07, the user's choice 0.15 km): one mapping tolerance for both the junction test and NOINDIRECT: closer than this,
 // two surfaces or edges are taken as continuous (exact distances from exact_geometry.py, not OpenSHA's 1 km grid).
 // CONNECTION 'beststress' (option 4): at each jump, per landing fault, only the subsection with the highest model 1 pooled
@@ -166,9 +174,10 @@ public class Build {
   static double[] AREA;                 // each subsection's area, km2 (the conserved probability's slip)
   static double[][] PA, PN, PSV;        // per subsection: its P axis (the conserved probability's prestress), normal and slip vector
   static boolean PEMP = false; static String PPOST = null;   // the empirical probability (arg 28), and its posterior file (null: one value each, args 29-31)
-  static double[][] ELAM = new double[3][], ELW = new double[3][];   // per length scale (SS km, DS km, BEND deg): the posterior's lambdas and ln weights (one row of ln weight 0 without a posterior)
-  static double[][] ETAB = new double[3][]; static final double[] EH = {0.01, 0.01, 0.1}, EXMAX = {400, 400, 7200};   // ln f tabulated, its spacing and range
-  static final String[] EPAR = {"lam_ss_km", "lam_ds_km", "lam_bend_deg"};
+  static final int NE = 4;              // the empirical probability's length scales and exposures: SS km, DS km, BEND deg, GAP km
+  static double[][] ELAM = new double[NE][], ELW = new double[NE][];   // per length scale: the posterior's lambdas and ln weights (one row of ln weight 0 without a posterior)
+  static double[][] ETAB = new double[NE][]; static final double[] EH = {0.01, 0.01, 0.1, 0.01}, EXMAX = {400, 400, 7200, 400};   // ln f tabulated, its spacing and range
+  static final String[] EPAR = {"lam_ss_km", "lam_ds_km", "lam_bend_deg", "lam_gap_km"};
   static double[] WSS;                  // the empirical probability: each subsection's strike-slip share, cos^2(rake)
   static AtomicLong nTests = new AtomicLong(), nPass = new AtomicLong(), nEmit = new AtomicLong(), nImproved = new AtomicLong();
   static long maxEmit; static long deadline;
@@ -200,11 +209,11 @@ public class Build {
       if (a.length > 27) { if (a[27].equals("single")) WIDSINGLE = true; else if (!a[27].equals("total")) throw new IllegalArgumentException("width rule must be total or single: "+a[27]); } }
     if (a.length > 28) { if (a[28].equals("conserved")) PCONS = true; else if (a[28].equals("empirical")) PEMP = true; else if (!a[28].equals("relative"))
         throw new IllegalArgumentException("probability must be relative, conserved or empirical: "+a[28]);
-      if (PEMP) { if (a.length < 30 || (a.length < 32 && !a[29].endsWith(".csv")))
-          throw new IllegalArgumentException("empirical probability: arg 29 (the posterior, a .csv of param,lambda,weight) or args 29-31 (lamSS km, lamDS km, lamBend deg)");
+      if (PEMP) { if (a.length < 30 || (a.length < 33 && !a[29].endsWith(".csv")))
+          throw new IllegalArgumentException("empirical probability: arg 29 (the posterior, a .csv of param,lambda,weight) or args 29-32 (lamSS km, lamDS km, lamBend deg, lamGap km)");
         if (!CONNECTION.equals("bestpair")) throw new IllegalArgumentException("the empirical probability needs CONNECTION bestpair");
         if (a[29].endsWith(".csv")) { PPOST = a[29]; readPosterior(a[29]); }
-        else for (int p=0;p<3;p++) { double l = Double.parseDouble(a[29+p]);
+        else for (int p=0;p<NE;p++) { double l = Double.parseDouble(a[29+p]);
           if (!(l > 0) || Double.isInfinite(l)) throw new IllegalArgumentException("empirical probability: the length scales must be > 0: "+a[29+p]);
           ELAM[p] = new double[]{l}; ELW[p] = new double[]{0.0}; } }
       if (PCONS) { if (a.length < 31 || (a.length < 32 && !a[30].endsWith(".csv")))
@@ -333,10 +342,10 @@ public class Build {
         StringBuilder sb = new StringBuilder("parameter nodes (M0 MPa, dsig MPa, weight):");
         for (int k=0;k<PK;k++) sb.append(String.format(" (%s, %s, %.6g)", PM0[k], PDSIG[k], PW[k])); System.out.println(sb); } }
     if (PEMP) { setupEmpirical(dir);
-      String f = "each step's q = exp(-w d/lamSS - (1 - w) d/lamDS - w A/lamBend), w = cos^2(rake) of the departing subsection, d the jump distance (km; 0 along a fault and at a junction), A the turn between the directions of travel (deg); every subsection boundary, the first fault section's included; a path's P the product, exp(-X_SS/lamSS - X_DS/lamDS - X_BEND/lamBend)";
-      if (PPOST == null) System.out.println("probability: empirical: "+f+"; lamSS "+ELAM[0][0]+" km, lamDS "+ELAM[1][0]+" km, lamBend "+ELAM[2][0]+" deg");
+      String f = "each step's q = exp(-w (1 - g) d/lamSS - w g d/lamGap - (1 - w) d/lamDS - A/lamBend), w = cos^2(rake) of the departing subsection, d the jump distance (km; 0 along a fault and at a junction), g its gap share (cos^2 of the jump path's angle from the direction of travel, 0 from 90 deg), A the turn between the directions of travel (deg); every subsection boundary, the first fault section's included; a path's P the product, exp(-X_SS/lamSS - X_DS/lamDS - X_BEND/lamBend - X_GAP/lamGap)";
+      if (PPOST == null) System.out.println("probability: empirical: "+f+"; lamSS "+ELAM[0][0]+" km, lamDS "+ELAM[1][0]+" km, lamBend "+ELAM[2][0]+" deg, lamGap "+ELAM[3][0]+" km");
       else System.out.println("probability: empirical: "+f+"; its mean over the length scales' posterior ("+new File(PPOST).getName()+": "
-          +ELAM[0].length+", "+ELAM[1].length+", "+ELAM[2].length+" rows; medians "+String.format("%.4g km, %.4g km, %.4g deg", emedian(0), emedian(1), emedian(2))+")"); }
+          +ELAM[0].length+", "+ELAM[1].length+", "+ELAM[2].length+", "+ELAM[3].length+" rows; medians "+String.format("%.4g km, %.4g km, %.4g deg, %.4g km", emedian(0), emedian(1), emedian(2), emedian(3))+")"); }
     // stiffness
     loadStiff(stiffDir);
     RUN = new int[n][2][]; RUNOK = new boolean[n][2]; long runShort = 0, runNoStiff = 0;
@@ -356,7 +365,7 @@ public class Build {
     // each set of subsections is stored once, by the path that builds it with the smallest total jump distance (the
     // highest P; 2026-12-09: the first path to arrive depended on the order of exploration and on thread timing). Paths are
     // written to a temporary file when their set is new or improves on its best so far, then one pass keeps each set's best.
-    LongMin seen = new LongMin(1<<24, PCONS ? PK : 1, PEMP ? 3 : 0);
+    LongMin seen = new LongMin(1<<24, PCONS ? PK : 1, PEMP ? NE : 0);
     File tmp = outFile.equals("none") ? null : new File(outFile+".paths.tmp");
     DataOutputStream out = tmp == null ? null : new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp), 1<<20));
     AtomicInteger nextStart = new AtomicInteger(); long t0 = System.currentTimeMillis();
@@ -380,7 +389,7 @@ public class Build {
       String nFile = (outFile.endsWith(".bin") ? outFile.substring(0, outFile.length()-4) : outFile) + "_pnodes.bin";
       String xFile = (outFile.endsWith(".bin") ? outFile.substring(0, outFile.length()-4) : outFile) + "_pexp.bin";
       boolean nodes = relp && PCONS && PK > 1; float[] fb = new float[PK]; double[] nSum = new double[PK];
-      boolean expo = relp && PEMP; double[] xb = new double[3]; double pMed = 0; double[] xMax = new double[3];
+      boolean expo = relp && PEMP; double[] xb = new double[NE]; double pMed = 0; double[] xMax = new double[NE];
       try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(tmp), 1<<20));
            DataOutputStream fin = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(outFile), 1<<20));
            DataOutputStream pout = relp ? new DataOutputStream(new BufferedOutputStream(new FileOutputStream(pFile), 1<<20)) : null;
@@ -393,11 +402,11 @@ public class Build {
             nKept++; fin.writeShort(L); for (int q=0;q<L;q++) fin.writeShort(buf[q]);
             if (pout != null) { double pr = seen.pOf(key); pout.writeDouble(pr); pSum += pr; if (pr == 0) pZero++; }
             if (nout != null) { seen.nodesOf(key, fb); for (int k=0;k<PK;k++) { nout.writeFloat(fb[k]); nSum[k] += Math.pow(10, fb[k]); } }
-            if (xout != null) { seen.exposuresOf(key, xb); for (int k=0;k<3;k++) { xout.writeDouble(xb[k]); xMax[k] = Math.max(xMax[k], xb[k]); }
-              pMed += Math.exp(-xb[0]/emedian(0) - xb[1]/emedian(1) - xb[2]/emedian(2)); } } } }
+            if (xout != null) { seen.exposuresOf(key, xb); for (int k=0;k<NE;k++) { xout.writeDouble(xb[k]); xMax[k] = Math.max(xMax[k], xb[k]); }
+              pMed += Math.exp(-xb[0]/emedian(0) - xb[1]/emedian(1) - xb[2]/emedian(2) - xb[3]/emedian(3)); } } } }
       if (relp) System.out.printf("%s P: sum %.4f over %d ruptures, %d with P = 0 (%s)%n", PCONS ? (nodes ? "conserved (the nodes' weighted mean)" : "conserved") : PEMP ? (PPOST != null ? "empirical (the posterior mean)" : "empirical") : "relative Coulomb", pSum, nKept, pZero, pFile);
-      if (expo) System.out.printf("empirical P at the posterior medians (lamSS %.4g km, lamDS %.4g km, lamBend %.4g deg): sum %.4f; the largest exposures X_SS %.2f km, X_DS %.2f km, X_BEND %.1f deg (%s)%n",
-          emedian(0), emedian(1), emedian(2), pMed, xMax[0], xMax[1], xMax[2], new File(xFile).getName());
+      if (expo) System.out.printf("empirical P at the posterior medians (lamSS %.4g km, lamDS %.4g km, lamBend %.4g deg, lamGap %.4g km): sum %.4f; the largest exposures X_SS %.2f km, X_DS %.2f km, X_BEND %.1f deg, X_GAP %.2f km (%s)%n",
+          emedian(0), emedian(1), emedian(2), emedian(3), pMed, xMax[0], xMax[1], xMax[2], xMax[3], new File(xFile).getName());
       if (nodes) { StringBuilder sb = new StringBuilder("conserved P at each node (from the float log10 values, "+new File(nFile).getName()+"): sums");
         for (int k=0;k<PK;k++) sb.append(String.format(" %.4f", nSum[k])); System.out.println(sb); }
       if (!tmp.delete()) System.err.println("could not delete "+tmp);
@@ -436,10 +445,15 @@ public class Build {
     for (int i=0;i<n;i++) if (Double.isNaN(WSS[i])) throw new IllegalStateException("mech.csv has no mechanism for subsection "+i); }
   // the turn (degrees) from s's direction of travel (d) to j's (e): travel() and ang() as the candidate tests compute them
   static double turn(int s, int d, int j, int e) { return ang(travel(s, d), travel(j, e)); }
+  // a jump's gap share (2026-12-17): cos^2 of the angle between s's direction of travel (d) and the jump path (s's leading
+  // edge midpoint to j's trailing edge midpoint, e: the candidate test's), 0 at 90 deg or more (and for a path of length 0)
+  static double gapShare(int s, int d, int j, int e) { double[] v = travel(s, d), p = sub(trail(j, e), lead(s, d));
+    double nv = norm(v), np = norm(p); if (!(nv > 0) || !(np > 0)) return 0;
+    double c = (v[0]*p[0] + v[1]*p[1] + v[2]*p[2]) / (nv * np); return c > 0 ? c * c : 0; }
   // the empirical probability's posterior (2026-12-16): rows param,lambda,weight (lambda > 0, weight > 0, per param
   // normalised here), each of EPAR present; then ln f tabulated
   static void readPosterior(String f) throws IOException {
-    List<List<double[]>> rows = new ArrayList<>(); for (int p=0;p<3;p++) rows.add(new ArrayList<>());
+    List<List<double[]>> rows = new ArrayList<>(); for (int p=0;p<NE;p++) rows.add(new ArrayList<>());
     List<String> al = java.nio.file.Files.readAllLines(new File(f).toPath());
     if (al.isEmpty() || !al.get(0).trim().equals("param,lambda,weight")) throw new IllegalArgumentException(f+": the header must be param,lambda,weight");
     for (String l : al.subList(1, al.size())) { if (l.isBlank()) continue; String[] t = l.split(","); int p = Arrays.asList(EPAR).indexOf(t[0].trim());
@@ -447,7 +461,7 @@ public class Build {
       double lam = Double.parseDouble(t[1]), w = Double.parseDouble(t[2]);
       if (!(lam > 0) || !(w > 0) || Double.isInfinite(lam) || Double.isInfinite(w)) throw new IllegalArgumentException(f+": lambda and weight must be > 0 and finite: "+l);
       rows.get(p).add(new double[]{lam, w}); }
-    for (int p=0;p<3;p++) { List<double[]> r = rows.get(p); if (r.isEmpty()) throw new IllegalArgumentException(f+": no rows for "+EPAR[p]);
+    for (int p=0;p<NE;p++) { List<double[]> r = rows.get(p); if (r.isEmpty()) throw new IllegalArgumentException(f+": no rows for "+EPAR[p]);
       double sw = 0; for (double[] x : r) sw += x[1];
       ELAM[p] = new double[r.size()]; ELW[p] = new double[r.size()];
       for (int k=0;k<r.size();k++) { ELAM[p][k] = r.get(k)[0]; ELW[p][k] = Math.log(r.get(k)[1] / sw); }
@@ -463,8 +477,8 @@ public class Build {
     double[] T = ETAB[p]; if (X > EXMAX[p]) return lnfSum(p, X);
     double u = X / EH[p]; int i = (int)u; if (i >= T.length - 1) i = T.length - 2; double fr = u - i;
     return T[i] + fr * (T[i+1] - T[i]); }
-  // a path's P from its exposures x[o..o+3)
-  static double pOfX(double[] x, int o) { return Math.exp(lnf(0, x[o]) + lnf(1, x[o+1]) + lnf(2, x[o+2])); }
+  // a path's P from its exposures x[o..o+NE)
+  static double pOfX(double[] x, int o) { return Math.exp(lnf(0, x[o]) + lnf(1, x[o+1]) + lnf(2, x[o+2]) + lnf(3, x[o+3])); }
   // the posterior's median lambda of length scale p (the first row whose cumulative weight reaches 0.5; rows in file order)
   static double emedian(int p) { double c = 0; for (int k=0;k<ELAM[p].length;k++) { c += Math.exp(ELW[p][k]); if (c >= 0.5) return ELAM[p][k]; } return ELAM[p][ELAM[p].length-1]; }
   static void setupPrestress(String dir) throws IOException {
@@ -669,11 +683,12 @@ public class Build {
     double[] pAt = new double[4096];  // P of path[0..q] (bestpair; relative, or the conserved nodes' weighted mean): set by the walk after each push
     double[] pK = new double[4096*PK];   // the conserved probability: path[0..q]'s P at each parameter node, pK[q*PK + k]
     double[] fcK = new double[PK]; float[] fv = new float[PK];   // continuing's factor at each node (used at once); a path's log10 P per node (emit)
-    double[] xAt = new double[4096*3];   // the empirical probability: path[0..q]'s exposures X_SS, X_DS, X_BEND at xAt[3q..3q+3)
+    double[] xAt = new double[4096*NE];   // the empirical probability: path[0..q]'s exposures X_SS, X_DS, X_BEND, X_GAP at xAt[NE q..NE q+NE)
     // the empirical probability: path[0..len-1]'s exposures and P from path[0..len-2]'s and the step from s, dm metres (0
-    // along a fault, at a junction), turning A degrees
-    void expStep(int s, long dm, double A) { int o = (len-1)*3, b = (len-2)*3; double dk = dm / 1000.0, w = WSS[s];
-      xAt[o] = xAt[b] + w * dk; xAt[o+1] = xAt[b+1] + (1 - w) * dk; xAt[o+2] = xAt[b+2] + w * A; pAt[len-1] = pOfX(xAt, o); }
+    // along a fault, at a junction), turning A degrees, gap share g
+    void expStep(int s, long dm, double A, double g) { int o = (len-1)*NE, b = (len-2)*NE; double dk = dm / 1000.0, w = WSS[s];
+      xAt[o] = xAt[b] + w * (1 - g) * dk; xAt[o+1] = xAt[b+1] + (1 - w) * dk; xAt[o+2] = xAt[b+2] + A; xAt[o+3] = xAt[b+3] + w * g * dk;
+      pAt[len-1] = pOfX(xAt, o); }
     final boolean relp = CONNECTION.equals("bestpair");
     double[] aAt = new double[4096];  // the conserved probability: the area of path[0..q], km2, summed in path order
     int[] optJ = new int[256]; double[] optF = new double[256*PK];   // the conserved probability at a step: each landing option's subsection and factor (optF[q*PK + k], node k)
@@ -793,7 +808,7 @@ public class Build {
     Walker(LongMin seen, DataOutputStream out, AtomicLong nUnique) { this.seen = seen; this.out = out; this.nUnique = nUnique; }
     // the jump budget and the width rule: true where a jump of dm metres from subsection s may not be taken
     boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M || (WIDSINGLE && dm > WIDM[s]); }
-    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; xAt[0] = xAt[1] = xAt[2] = 0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
+    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; for (int k=0;k<NE;k++) xAt[k] = 0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
     void emit() {
       nEmit.incrementAndGet();
       int[] srt = Arrays.copyOf(path, len); Arrays.sort(srt);
@@ -801,7 +816,7 @@ public class Build {
       for (int v : srt) { h1 = (h1 ^ v) * 1099511628211L; h2 = Long.rotateLeft(h2 ^ (v * 0xC2B2AE3D27D4EB4FL), 31) * 0x165667B19E3779F9L; }
       long key = h1 ^ Long.rotateLeft(h2, 17); float[] f = null;
       if (relp && PCONS && PK > 1) { f = fv; for (int k=0;k<PK;k++) f[k] = (float)Math.log10(pK[(len-1)*PK+k]); }
-      int r = seen.offer(key, cumM, relp ? pAt[len-1] : 0, f, relp && PEMP ? xAt : null, (len-1)*3);
+      int r = seen.offer(key, cumM, relp ? pAt[len-1] : 0, f, relp && PEMP ? xAt : null, (len-1)*NE);
       if (r == 1) nUnique.incrementAndGet(); else if (r == 2) nImproved.incrementAndGet();
       if (r != 0 && out != null) synchronized (out) { try { out.writeLong(key); out.writeLong(cumM); out.writeShort(len); for (int q=0;q<len;q++) out.writeShort(path[q]); } catch (IOException e) { throw new UncheckedIOException(e); } }
     }
@@ -914,7 +929,7 @@ public class Build {
           for (int q=0;q<nOpt;q++) optF[q*PK+k] = sum > 0 ? go * optF[q*PK+k] / sum : 0; } }
       int nOptHere = nOpt; int[] optJHere = nOpt > 0 ? Arrays.copyOf(optJ, nOpt) : null; double[] optFHere = nOpt > 0 ? Arrays.copyOf(optF, nOpt*PK) : null;   // (the walk below reuses optJ, optF)
       if (nx >= 0 && inSubset[nx]) { pdir[len] = d; push(nx);
-        if (relp) { if (PEMP) expStep(s, 0, turn(s, d, nx, d));
+        if (relp) { if (PEMP) expStep(s, 0, turn(s, d, nx, d), 0);
           else if (PCONS) setP(len-1, len-2, scored ? fcK : null, 0);
           else pAt[len-1] = !scored || onFirst ? pHere : (Double.isNaN(vc) ? 0 : pHere * (vc / mx)); }
         explore(nx, d, clen+1); len--; }
@@ -924,7 +939,7 @@ public class Build {
         List<double[]> js = plans.peek().get(s); if (js == null) return;
         for (double[] je : js) { int j = (int)je[0], e = (int)je[1]; if (visitedParent[parent[j]] || !globalOK(j, e, len) || !detourOK(j, (long)je[2], len)) continue; nPass.incrementAndGet();
           long dm = (long)je[2]; if (over(s, dm)) continue; cumM += dm; pdir[len] = e; push(j);
-          if (relp) { if (PEMP) expStep(s, dm, turn(s, d, j, e)); else if (PCONS) jumpP(scored, j, nOptHere, optJHere, optFHere); else pAt[len-1] = !scored ? 0 : pHere * (je[4] / mx); }
+          if (relp) { if (PEMP) expStep(s, dm, turn(s, d, j, e), dm > 0 ? gapShare(s, d, j, e) : 0); else if (PCONS) jumpP(scored, j, nOptHere, optJHere, optFHere); else pAt[len-1] = !scored ? 0 : pHere * (je[4] / mx); }
           visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }
         return;
       }

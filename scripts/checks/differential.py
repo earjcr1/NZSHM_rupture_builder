@@ -32,7 +32,7 @@ DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, 
 TEST_NODES = [(0.6, 4.0, 1.0), (0.87, 8.75, 2.0), (1.3, 6.0, 1.0), (0.9, 14.0, 0.5)]
 # the empirical probability (2026-12-16, Build's args 28-31): with post 0, one value per length scale, all different (a
 # swap shows); with post 1, the calibration's posterior (empirical_posterior.py, written into the temporary folder)
-TEST_PLAM = (3.0, 9.0, 20.0)
+TEST_PLAM = (3.0, 9.0, 20.0, 6.0)
 # (name, subset, changes from DEFAULT)
 CASES = [
     ('default', 'wellington', {}),
@@ -233,7 +233,7 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
         args += [widths_file(work, tmp), cfg['width_mode']] if cfg['widths'] else ['none', 'total']
     if cons:   # the conserved probability (args 28-31), at the notebook's parameters (Reference's defaults)
         args += ['conserved', areas_file(work, tmp)] + ([nodes_file(tmp)] if cfg['pnodes'] else ['0.87', '8.75'])
-    if emp:    # the empirical probability (args 28-31)
+    if emp:    # the empirical probability (args 28-32)
         args += ['empirical'] + ([posterior_file(tmp)] if cfg['post'] else [repr(x) for x in TEST_PLAM])
     try:   # timeout (the mutation tests): a broken Build can loop forever inside a stress test, where its own deadline is not checked
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
@@ -262,7 +262,7 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     counts['pexp'] = None
     if os.path.exists(px):
         import numpy as np
-        counts['pexp'] = np.fromfile(px, dtype='>f8').astype(float).reshape(-1, 3)
+        counts['pexp'] = np.fromfile(px, dtype='>f8').astype(float).reshape(-1, 4)
         os.remove(px)
     return (read_ruptures(out), counts), r.stdout
 

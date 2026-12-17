@@ -522,16 +522,18 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
     cons, emp = getattr(ref, 'pcons', False), getattr(ref, 'pemp', False)
     tol = 1e-9 if cons else ((1e-9 if ref.plam is not None else 1e-6) if emp else None)
     X = None
-    if emp:   # the empirical P's exposures (2026-12-16): each rupture's best path's X_SS km, X_DS km, X_BEND deg
-        fx = os.path.join(run, 'ruptures_all_pexp.bin')
-        if not os.path.exists(fx) or os.path.getsize(fx) != 24 * n:
-            bad.append('ruptures_all_pexp.bin missing, or not 3 doubles per rupture')
+    if emp:   # the empirical P's exposures (2026-12-16): each rupture's best path's X_SS km, X_DS km, X_BEND deg, X_GAP km
+        # (X_GAP since 2026-12-17; before, three doubles, gaps charged as steps: the run's posterior has no lam_gap_km)
+        fx, ne = os.path.join(run, 'ruptures_all_pexp.bin'), len(ref.epar)
+        if not os.path.exists(fx) or os.path.getsize(fx) != 8 * ne * n:
+            bad.append(f'ruptures_all_pexp.bin missing, or not {ne} doubles per rupture')
         else:
-            X = np.fromfile(fx, dtype='>f8').reshape(n, 3).astype(np.float64)
+            X = np.fromfile(fx, dtype='>f8').reshape(n, ne).astype(np.float64)
             sx = np.sort(np.random.default_rng(seed + 11).choice(n, min(20000, n), replace=False))
             nx = sum(p_differs(ref.p_exp(tuple(X[x])), float(P[x]), tol) for x in sx)
             say(f'  empirical exposures: the largest X_SS {X[:, 0].max():.2f} km, X_DS {X[:, 1].max():.2f} km, X_BEND '
-                f'{X[:, 2].max():.1f} deg; Build\'s P from them (the reference\'s f) at {len(sx):,} sampled ruptures: {nx} differ')
+                f'{X[:, 2].max():.1f} deg' + (f', X_GAP {X[:, 3].max():.2f} km' if ne == 4 else ' (no X_GAP: gaps as steps)')
+                + f'; Build\'s P from them (the reference\'s f) at {len(sx):,} sampled ruptures: {nx} differ')
             if nx or (X < 0).any():
                 bad.append(f'empirical exposures: {nx} of {len(sx):,} sampled do not give Build\'s P' + ('; some negative' if (X < 0).any() else ''))
     rng = np.random.default_rng(seed + 7)
@@ -885,7 +887,10 @@ def main():
     elif 'probability: conserved' in log:
         flags.append('the build used the conserved probability, which settings.json does not record')
     if st['prob'] == 'empirical':   # the empirical probability (2026-12-16): Build's line, with the posterior's file
-        expect.append('probability: empirical: each step\'s q = exp(-w d/lamSS - (1 - w) d/lamDS - w A/lamBend), w = cos^2(rake) '
+        gaps = os.path.isfile(st['posterior']) and any(l.startswith('lam_gap_km,') for l in open(st['posterior']))
+        expect.append('probability: empirical: each step\'s q = exp(-w (1 - g) d/lamSS - w g d/lamGap - (1 - w) d/lamDS - A/lamBend), '
+                      'w = cos^2(rake) of the departing subsection' if gaps else   # before 2026-12-17: gaps charged as steps, bends w A
+                      'probability: empirical: each step\'s q = exp(-w d/lamSS - (1 - w) d/lamDS - w A/lamBend), w = cos^2(rake) '
                       'of the departing subsection')
         expect.append('its mean over the length scales\' posterior (prob_posterior.csv:')
         if not os.path.isfile(st['posterior']):

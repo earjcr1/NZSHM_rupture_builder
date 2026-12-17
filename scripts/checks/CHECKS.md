@@ -90,16 +90,16 @@ reference's, and 0 exactly where the reference's is 0 (the reference computes th
 with the same operations, but Java's and Python's sin, cos, exp, log10 and pow may differ in the last bit). Parameter
 nodes (2026-12-15, Build's arg 30 a csv; 4 cases, with 4 test nodes spread past the posterior and weights that do not
 sum to 1): each rupture's P (the nodes' weighted mean) within 1e-9, and its best path's log10 P at each node
-(`_pnodes.bin`, float32) within 1e-6. The empirical probability (`PROBABILITY` 'empirical', Build's args 28-31,
-2026-12-16; 8 cases: Wellington, lower North Island and Kaikoura, with one test value per length scale, all different,
-or the calibration's posterior): each rupture's P within 1e-9 (one value each) or 1e-6 (the posterior: Build tabulates
+(`_pnodes.bin`, float32) within 1e-6. The empirical probability (`PROBABILITY` 'empirical', Build's args 28-32,
+2026-12-16; the gap share and λ_GAP since 2026-12-17; 8 cases: Wellington, lower North Island and Kaikoura, with one
+test value per length scale, all different, or the calibration's posterior): each rupture's P within 1e-9 (one value each) or 1e-6 (the posterior: Build tabulates
 ln f, the reference sums it outright), its exposures (`_pexp.bin`) giving that P by the reference's own f, and with one
 value each the reference's best path's exposures within 1e-9. `--quick`:
 Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 127 ways (the empirical P's strike-slip share, bends, turns, exposures, length scales, table and stored
-exposures; the conserved P's margin, slip, area, options, shares and budget; its parameter nodes' weights,
+purpose in 137 ways (the empirical P's strike-slip share, bends (every mechanism's), turns, exposures, length scales,
+table and stored exposures, and its gap share's angle, power, sign, direction, path and weight; the conserved P's margin, slip, area, options, shares and budget; its parameter nodes' weights,
 normalisation, pairing, factors and stored path; an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, the fast sign test one friction value short, the landing's receivers run the wrong way, selectall's budget skipped, the width rule's units or a connection that skips it, cff_01 without the shared friction, the fast cff_01 test's counts and ties off by one, the cached source sums, bestpair ranked by the old score or by model 2, an undecided comparison ranked by the test's own score, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach. (Last full run 2026-12-14, on 54 cases: 80 of 81 caught, ~37 minutes on 4 workers. The survivor broke a code path that had become unreachable; it was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
