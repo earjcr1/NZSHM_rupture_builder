@@ -296,6 +296,7 @@ public class Build {
       while ((l=br.readLine())!=null) { String[] t=l.split(","); int i=Integer.parseInt(t[0]), j=Integer.parseInt(t[1]); double k=Double.parseDouble(t[2]);
         kag.put((long)i*n+j, k); kag.put((long)j*n+i, k); } }
     long kagOut = 0;
+    long turnOut = 0, turnPath = 0, turnDir = 0, turnPivot = 0;   // (2026-12-17) landings left out by the turn tests, by test (one may fail several)
     cand = new int[n][2][];
     long[] kinds = new long[8]; long nCand = 0, nearLimit = 0;
     for (int s=0;s<n;s++) for (int d=0; d<2; d++) {
@@ -313,6 +314,7 @@ public class Build {
           boolean pathOK = aE < MAXTURN, dirOK = aD < MAXTURN, nopivot = aF < 90;
           if (Math.abs(aD-MAXTURN)<10 || (!shortPath && (Math.abs(aE-MAXTURN)<10 || Math.abs(aF-90)<10))) nearLimit++;
           if (pathOK && dirOK && nopivot) { fl.add(j); fl.add(e); int kind = shortPath ? 1 : 2; fl.add(kind); fl.add(jj[1]); kinds[kind]++; nCand++; }
+          else { turnOut++; if (!pathOK) turnPath++; if (!dirOK) turnDir++; if (!nopivot) turnPivot++; }
         } }
       cand[s][d] = fl.stream().mapToInt(Integer::intValue).toArray();
     }
@@ -328,6 +330,8 @@ public class Build {
       cand[s][d] = f2.stream().mapToInt(Integer::intValue).toArray(); candM[s][d] = m2.stream().mapToInt(Integer::intValue).toArray(); }
     System.out.printf("connections kept: %d of %d candidate landings (%d fault pairs x directions)%n", kept, all, best.size());
     System.out.println("candidate pairs (x direction) left out by the Kagan limit: "+kagOut);
+    System.out.printf("candidate landings (subsection x direction, landing x direction) left out by the turn limits, of the pairs within the Kagan limit: %d (jump path %.0f deg or more from the direction of travel %d, post-jump direction %.0f deg or more from it %d, pivot of 90 deg or more %d; one landing may fail several)%n",
+        turnOut, MAXTURN, turnPath, MAXTURN, turnDir, turnPivot);
     System.out.printf("candidate landings (subsection x direction): %d; jump path tested %d, at a junction (edges within %.0f m: path tests skipped) %d; within 10 deg of a limit (tested) %d%n",
         nCand, kinds[2], TOL*1000, kinds[1], nearLimit);
     // unit travel vectors, and Kagan angles between fault sections (GLOBAL checks)
@@ -371,8 +375,9 @@ public class Build {
     AtomicInteger nextStart = new AtomicInteger(); long t0 = System.currentTimeMillis();
     AtomicLong nUnique = new AtomicLong();
     ExecutorService ex = Executors.newFixedThreadPool(nth); List<Future<?>> fs = new ArrayList<>();
+    List<Walker> walkers = Collections.synchronizedList(new ArrayList<>());   // (their switch counters, summed below)
     for (int th=0; th<nth; th++) fs.add(ex.submit(() -> {
-      Walker w = new Walker(seen, out, nUnique);
+      Walker w = new Walker(seen, out, nUnique); walkers.add(w);
       int k; while ((k = nextStart.getAndIncrement()) < 2*n) { int s0 = k/2, d0 = k%2; if (!inSubset[s0]) continue;
         if (System.currentTimeMillis() > deadline || nEmit.get() > maxEmit) break;
         w.start(s0, d0); }
@@ -414,6 +419,9 @@ public class Build {
     System.out.printf("starts done %d/%d; emitted %d, unique %d; jump tests %d, passed %d; %.0f s%n", Math.min(nextStart.get(),2*n), 2*n,
         nEmit.get(), nUnique.get(), nTests.get(), nPass.get(), (System.currentTimeMillis()-t0)/1000.0);
     System.out.println("best paths: "+nImproved.get()+" ruptures found again by a path with a smaller total jump"+(out != null ? " ("+nPaths+" paths written, "+nKept+" kept)" : ""));
+    if (CONNECTION.equals("bestpair")) { long[] sw = new long[7]; synchronized (walkers) { for (Walker w : walkers) for (int k=0;k<7;k++) sw[k] += w.sw[k]; }
+      System.out.printf("switch options in the walk ('bestpair' plans: a rupture so far x a departure subsection x a landing subsection and direction, within the setup's limits): %d considered, %d passed; rejected against the rupture so far by the turn limit (some subsection's direction) %d, the Kagan limit (some fault section's) %d, both %d; an earlier fault touched (no indirect paths) %d; the detour rule (where the others pass) %d. Each rejection stops every rupture that would grow through it%n",
+          sw[0], sw[6], sw[2], sw[3], sw[4], sw[1], sw[5]); }
     if (WIDM != null && !WIDSINGLE) System.out.println(out != null ? "width rule (total): "+nWDrop+" of "+nUnique.get()+" ruptures removed (total jump past their mean down-dip width)"
         : "width rule (total): not applied (no output file)");
     long peak = 0;   // (2026-12-15) the heap's use: each pool's peak, summed (an upper bound on the whole heap's peak)
@@ -806,6 +814,9 @@ public class Build {
     LongMin seen; DataOutputStream out; AtomicLong nUnique;
     ArrayDeque<Map<Integer, List<double[]>>> plans = new ArrayDeque<>();   // 'bestpair': per cluster, departure -> its jumps
     Walker(LongMin seen, DataOutputStream out, AtomicLong nUnique) { this.seen = seen; this.out = out; this.nUnique = nUnique; }
+    // (2026-12-17) the switch counters ('bestpair' plans): options considered, then those failing an earlier fault touched,
+    // the turn limit, the Kagan limit, both of the last two, the detour rule (checked where the others pass), and passing
+    final long[] sw = new long[7];
     // the jump budget and the width rule: true where a jump of dm metres from subsection s may not be taken
     boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M || (WIDSINGLE && dm > WIDM[s]); }
     void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; for (int k=0;k<NE;k++) xAt[k] = 0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
@@ -852,8 +863,12 @@ public class Build {
           Map<Integer, Double> sc = new HashMap<>(); int[] cand_ = cand[x][d];
           for (int q=0; q<cand_.length; q+=3) { int j = cand_[q]; if (visitedParent[parent[j]] || recL[j]==0 || sc.containsKey(j)) continue;
             if (!SELECTALL && over(x, candM[x][d][q/3])) continue;   // beyond the rupture's remaining jump budget (or its width rule)
-            boolean anyE = false; for (int r=0; r<cand_.length; r+=3) if (cand_[r]==j && RUNOK[j][cand_[r+1]] && globalOK(j, cand_[r+1], len) && detourOK(j, candM[x][d][r/3], len)) anyE = true;
-            if (!anyE) continue;
+            boolean anyE = false;
+            for (int r=0; r<cand_.length; r+=3) if (cand_[r]==j && RUNOK[j][cand_[r+1]]) { int gf = globalFails(j, cand_[r+1], len); sw[0]++;   // (counted: one option per landing direction)
+              if (gf != 0) { if ((gf & 1) != 0) sw[1]++; if ((gf & 2) != 0) sw[2]++; if ((gf & 4) != 0) sw[3]++; if ((gf & 6) == 6) sw[4]++; }
+              else if (!detourOK(j, candM[x][d][r/3], len)) sw[5]++;
+              else { anyE = true; sw[6]++; } }
+            if (!anyE) { sc.put(j, Double.NaN); continue; }   // (j done here: its other entries would only repeat this, and count it twice)
             nTests.incrementAndGet();
             double[] ve = new double[2]; boolean[] okD = new boolean[2]; double[] b = best.get(parent[j]); boolean lz = lazy(b);
             double v = scoreDirs(cand_, candM[x][d], j, len, ve, !lz, okD); sc.put(j, v);
@@ -869,16 +884,21 @@ public class Build {
       return pl; }
     // GLOBAL: the destination's propagation direction within MAXTURN of every subsection's so far (each in its own
     // direction of travel), and its Kagan angle within MAXKAGAN of every fault section's so far
-    boolean globalOK(int j, int e, int plen) {
+    boolean globalOK(int j, int e, int plen) { return globalFails(j, e, plen) == 0; }
+    // (2026-12-17, for the switch counters) the checks, each one's result: 0 where all pass, else the sum of 1 (an earlier
+    // fault touched: no indirect paths), 2 (the turn limit, against some subsection so far) and 4 (the Kagan limit, against
+    // some fault section so far)
+    int globalFails(int j, int e, int plen) {
+      int m = 0;
       if (NOINDIRECT) { int cur = parent[path[plen-1]];   // no indirect paths: j's fault may touch no earlier fault but the current
         boolean[] tj = TOUCH[tpar[j]];
-        for (int q=0;q<plen;q++) { int pq = parent[path[q]]; if (pq != cur && tj[tpar[path[q]]]) return false; } }
-      if (!GLOBAL) return true;
+        for (int q=0;q<plen;q++) { int pq = parent[path[q]]; if (pq != cur && tj[tpar[path[q]]]) { m |= 1; break; } } }
+      if (!GLOBAL) return m;
       double cl = Math.cos(Math.toRadians(MAXTURN)); double sj = e==0 ? 1 : -1;
-      for (int q=0;q<plen;q++) { int p = path[q]; double sp = pdir[q]==0 ? 1 : -1;
-        if (sp*sj*(U[p][0]*U[j][0]+U[p][1]*U[j][1]+U[p][2]*U[j][2]) <= cl) return false;
-        if (KP != null && KP[pidx[p]][pidx[j]] > MAXKAGAN) return false; }
-      return true; }
+      for (int q=0;q<plen && (m & 6) != 6;q++) { int p = path[q]; double sp = pdir[q]==0 ? 1 : -1;
+        if (sp*sj*(U[p][0]*U[j][0]+U[p][1]*U[j][1]+U[p][2]*U[j][2]) <= cl) m |= 2;
+        if (KP != null && KP[pidx[p]][pidx[j]] > MAXKAGAN) m |= 4; }
+      return m; }
     // NOINDIRECT's detour rule (2026-12-14, the user's choice; 'bestpair'): may the rupture path[0..plen) land on j by a jump
     // of dm metres (0 at a junction)? Not if a fault it has left (the f-th, departed at path[q]) had in its plan a crossing
     // to j's fault shorter than the jumps taken from path[q], this one included: cumM - cumAt[q] + dm

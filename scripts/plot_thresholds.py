@@ -13,7 +13,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from plot_mfd import reference_magnitudes
 
-THRESHOLDS = tuple(10.0 ** -k for k in range(10, 1, -1))    # 1e-10, 1e-9, ..., 1e-2
+THRESHOLDS = tuple(10.0 ** -k for k in range(6, 1, -1))     # 1e-6, 1e-5, ..., 1e-2 (2026-12-17, the user's choice; 1e-10 to 1e-2 before)
 
 
 def run_scalars(run_dir, geom_dir=None, fault_sections=None, tol=None):
@@ -39,8 +39,8 @@ def plot_thresholds(run_dir, ref_zip, geom_dir=None, fault_sections=None, tol=No
         raise SystemExit(f'ruptures_all_relp.bin has {len(P):,} ruptures, scalars_all.npz {len(R):,}')
     th = sorted(thresholds)
     keep = [P >= t for t in th]
-    cmap = plt.get_cmap('Blues')
-    col = [cmap(x) for x in np.linspace(0.35, 1.0, len(th))]     # one hue, light (lowest cutoff) to dark (highest)
+    cmap = plt.get_cmap('viridis')                               # (2026-12-17: 'Blues' gave too little contrast)
+    col = [cmap(x) for x in np.linspace(0.85, 0.0, len(th))]     # light yellow-green (lowest cutoff) to dark purple (highest)
     lab = lambda t: f'1e{int(round(np.log10(t)))}' if abs(np.log10(t) - round(np.log10(t))) < 1e-9 else f'{t:.3g}'
     name = os.path.basename(os.path.normpath(run_dir))
     suf = f' ({tag})' if tag else ''
