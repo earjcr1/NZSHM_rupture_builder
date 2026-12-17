@@ -42,8 +42,10 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    rupture.
 5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
    `indices.csv` the same ruptures as `ruptures.bin`, in order of travel; the build's own fault sections; average slips
-   as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9).
-6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`), from Build's P (`ruptures_all_relp.bin`: the
+   as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9). The same for `rupture_set_jaccard/`
+   against `ruptures_jaccard.bin` (the Jaccard thinning's set, exported since 2026-12-16), when the run has them.
+6. The thinning (runs with `thinning.npz`, from `scripts/thinning.py`, and since 2026-12-16 `sampling.npz`, from
+   `scripts/sampling.py`, the thinning's second step), from Build's P (`ruptures_all_relp.bin`: the
    relative Coulomb P, or the conserved P under `PROBABILITY` 'conserved'; the build log must state the conserved P's
    parameters as settings.json records them; with parameter nodes, the run folder's `prob_nodes.csv` must hold
    settings.json's NODES, `ruptures_all_pnodes.bin` one float per node per rupture, and the nodes' weighted mean of its
@@ -54,12 +56,15 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    a tie group is not rechecked); every stand-in kept and decided before the rupture it stands in for; on up to 20,000
    pruned ruptures, J to the stand-in recomputed from the subsection areas (above 0.794, so magnitudes within 0.1); on
    200 kept ruptures, no other kept rupture a neighbour (brute force over the kept set). With the sampling
-   (`SAMPLE_RUNS`, 2026-12-16; `thinning.npz` method 'sample') those checks apply to the Jaccard thinning's kept set (`greedy_kept`), and then the sampling: each one's
+   (`SAMPLE_RUNS`; `sampling.npz`, or before the split of 2026-12-16 `thinning.npz` method 'sample') those checks apply
+   to the Jaccard thinning's kept set (`thinning.npz` `kept`; `greedy_kept` under 'sample'), `ruptures_jaccard.bin` its
+   rows (when the run has it; a run with `sampling.npz` must), and then the sampling: each one's
    chance 1 − (1 − P)^K recomputed (K `runs`; P capped at 1; to 1e-12), its uniform draw recomputed in plain Python from
    its subsections and the seed on up to 20,000 of them (exactly), the kept set exactly those with draw below chance, the
    weights 1 / chance, the expected count; the kept count within 5 sd of its expected value and the draws uniform
    (Kolmogorov-Smirnov at 0.1%). A run thinned by the count cut (`THINNING` 'count', 2026-12-14 to 12-16, retired) is
-   flagged: check it with the code of commit f42d480. `ruptures.bin` the kept rows of `ruptures_all.bin`. The P of 50 sampled ruptures (20 with the small sample) recomputed (to the bit for the relative P,
+   flagged: check it with the code of commit f42d480. `ruptures.bin` the final set's rows of `ruptures_all.bin`. (The
+   P cutoffs of the notebook's step 4, `plot_thresholds.py`, are a diagnostic, and not checked.) The P of 50 sampled ruptures (20 with the small sample) recomputed (to the bit for the relative P,
    within 1e-9 for the conserved P; with parameter nodes, each node's log10 P within 1e-6) by the
    reference builder's own walk kept within each rupture's subsections (`Reference.pmax_of`: the highest P over every
    path that builds it; only paths that can build it are walked: from an end of a fault's run, landing only at a run's

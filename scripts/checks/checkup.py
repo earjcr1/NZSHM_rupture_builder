@@ -28,14 +28,18 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    (a collision); the size of the set.
 5. The exported rupture set, rupture_set/ (2026-12-08; what the Gibbs sampler reads): the files an NZSHM22 rupture set
    has; indices.csv the same ruptures as ruptures.bin, in order of travel; the build's fault sections; average slips as
-   the Gibbs workflow checks them.
-6. The thinning (scripts/thinning.py; runs with ruptures_all.bin and thinning.npz): parts 1-3 then check the build's own
+   the Gibbs workflow checks them. The same for rupture_set_jaccard/ against ruptures_jaccard.bin, the Jaccard
+   thinning's set, when the run has them (2026-12-16).
+6. The thinning (scripts/thinning.py, then scripts/sampling.py: thinning.npz and sampling.npz, 2026-12-16; until then
+   thinning.py alone, both steps in thinning.npz, method 'sample'; runs with ruptures_all.bin and thinning.npz): parts
+   1-3 then check the build's own
    set, ruptures_all.bin, and part 2 the thinned ruptures.bin too; here: the relative Coulomb P (2026-12-14), which Build
    writes as ruptures_all_relp.bin: the jump-to-length filter (thinning.npz max_jump_ratio: total jump at most that times
    the on-fault length; 0 or absent: none) recomputed; then the Jaccard thinning by P (2026-12-15, check_jaccard): the
    candidates kept or pruned once each; the decision order by P, then R cell; stand-ins kept, decided earlier, above the
-   J edge (magnitudes within 0.1); no two kept ruptures neighbours, on samples; under thinning.npz's method 'sample'
-   (2026-12-16, check_sample) that for the Jaccard thinning's kept set (greedy_kept), then the sampling: each one's
+   J edge (magnitudes within 0.1); no two kept ruptures neighbours, on samples; with sampling.npz (or thinning.npz's
+   method 'sample', 2026-12-16, check_sample) that for the Jaccard thinning's kept set (thinning.npz kept; greedy_kept
+   under 'sample'), ruptures_jaccard.bin its rows when the run has it, then the sampling: each one's
    chance 1 - (1 - P)^K recomputed, its uniform draw recomputed from its subsections and the seed at a sample, the kept
    set (draw below chance), the weights 1 / chance, and the kept count and the draws against their distributions;
    ruptures.bin the kept rows of ruptures_all.bin; the P of 50 sampled ruptures (20 with the small sample) recomputed, to
@@ -72,7 +76,7 @@ FULL_SAMPLE, QUICK_SAMPLE = 1000, 300   # part 3's sample: new code or settings,
 RELP_FULL, RELP_QUICK = 50, 20           # part 6's relative-P sample, with them (a re-walk per rupture: ~10 s each at 70 km)
 SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 CODE_FILES = ('java/Build.java', 'checks/reference_build.py', 'checks/common.py', 'checks/checkup.py', 'thinning.py',
-              'section_areas.py')   # relative to scripts/
+              'sampling.py', 'section_areas.py')   # relative to scripts/
 BIG_SET = 5_000_000           # flag: more ruptures than this
 BIG_FAULTS = 20               # flag: ruptures with more faults than this
 
@@ -386,18 +390,20 @@ EXPORT_FILES = ('README', 'modules.json', 'ruptures/modules.json', 'ruptures/ind
                 'ruptures/logic_tree_branch.json')
 
 
-def check_export(run, st, flat, lens, say, flags):
+def check_export(run, st, flat, lens, say, flags, name='rupture_set', bin_name='ruptures.bin'):
     """5. The exported rupture set, rupture_set/ (what the Gibbs sampler reads): an NZSHM22 rupture set's files; indices.csv
     the same ruptures as ruptures.bin, in order and in order of travel; the fault sections the build's own; average slips
-    as the Gibbs workflow checks them (cru_common.rupture_slips: 10^(1.5 M + 9.05) / (3e10 A), to 1e-9)."""
-    rs = os.path.join(run, 'rupture_set')
-    say('5. THE EXPORTED RUPTURE SET (rupture_set/, for the Gibbs sampler)')
+    as the Gibbs workflow checks them (cru_common.rupture_slips: 10^(1.5 M + 9.05) / (3e10 A), to 1e-9). The same for
+    the Jaccard thinning's set (name rupture_set_jaccard, bin_name ruptures_jaccard.bin; 2026-12-16)."""
+    rs = os.path.join(run, name)
+    if name == 'rupture_set':
+        say('5. THE EXPORTED RUPTURE SET (rupture_set/, for the Gibbs sampler)')
     if not os.path.isdir(rs):
-        say('  none: a run from before 2026-12-08, or the notebook\'s export step not run')
+        say(f'  {name}/: none: a run from before 2026-12-08, or the notebook\'s export step not run')
         return
     miss = [f for f in EXPORT_FILES if not os.path.isfile(os.path.join(rs, f))]
     if miss:
-        flags.append(f'rupture_set/ lacks {", ".join(miss)}')
+        flags.append(f'{name}/ lacks {", ".join(miss)}')
     r = os.path.join(rs, 'ruptures')
     bad = []
     if os.path.isfile(os.path.join(r, 'indices.csv')):
@@ -409,7 +415,7 @@ def check_export(run, st, flat, lens, say, flags):
                 and all(int(x[0]) == i and int(x[1]) == len(x) - 2 for i, x in enumerate(rows))
                 and np.array_equal(np.array([int(v) for x in rows for v in x[2:]], np.int32), flat))
         if not same:
-            bad.append(f'indices.csv is not ruptures.bin ({len(rows):,} rows, {len(lens):,} ruptures)')
+            bad.append(f'indices.csv is not {bin_name} ({len(rows):,} rows, {len(lens):,} ruptures)')
     fs = st.get('fault_sections')
     if fs and os.path.isfile(fs) and os.path.isfile(os.path.join(r, 'fault_sections.geojson')):
         import filecmp
@@ -427,8 +433,8 @@ def check_export(run, st, flat, lens, say, flags):
             if err > 1e-9:
                 bad.append(f'average slips are not NZSHM22\'s scaling (largest relative difference {err:.1e}): '
                            'the Gibbs sampler refuses MOMENT_CONSTANT other than 9.05 on them')
-    flags += [f'rupture_set/: {b}' for b in bad]
-    say(f'  {rs}: ' + ('the files an NZSHM22 rupture set has; indices.csv = ruptures.bin; the build\'s fault sections'
+    flags += [f'{name}/: {b}' for b in bad]
+    say(f'  {rs}: ' + (f'the files an NZSHM22 rupture set has; indices.csv = {bin_name}; the build\'s fault sections'
                        if not miss and not bad else 'see the flags'))
 
 
@@ -469,10 +475,11 @@ def p_differs(x, w, tol):
     return (x == 0) != (w == 0) or abs(x - w) > tol * max(abs(x), abs(w))
 
 
-def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1, R=None, Lt=None):
+def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1, R=None, Lt=None, jac=None, samp=None):
     """The thinning by P: the jump-to-length filter (thinning.npz max_jump_ratio, 0 or absent: none; total jump R_m
     at most that times length_km, from scalars_all.npz) recomputed, then the Jaccard thinning over the ruptures that pass
-    (check_jaccard), from Build's P (ruptures_all_relp.bin), and under 'sample' the sampling (check_sample); then the P of n_relp sampled ruptures recomputed by the
+    (check_jaccard), from Build's P (ruptures_all_relp.bin), and with a sampling (samp: sampling.npz, or thinning.npz
+    under 'sample'; jac the Jaccard thinning's kept rows) the sampling (check_sample); then the P of n_relp sampled ruptures recomputed by the
     reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of): to the bit for the relative
     P, within 1e-9 for the conserved P (p_differs)."""
     f = os.path.join(run, 'ruptures_all_relp.bin')
@@ -490,10 +497,9 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
         if 'n_over_ratio' in t.files and int(t['n_over_ratio']) != int((~ok).sum()):
             bad.append(f'{int((~ok).sum()):,} ruptures over the jump-to-length ratio recomputed; thinning.npz '
                        f'{int(t["n_over_ratio"]):,}')
-    if str(t['method']) == 'sample':
-        g = t['greedy_kept'].astype(np.int64)
-        check_jaccard(run, t, g, n, P, ok, R, buf, off, say, bad, seed)
-        check_sample(t, kept, g, P, R, buf, off, say, bad, seed)
+    if samp is not None:
+        check_jaccard(run, t, jac, n, P, ok, R, buf, off, say, bad, seed)
+        check_sample(samp, kept, jac, P, R, buf, off, say, bad, seed)
     else:
         check_jaccard(run, t, kept, n, P, ok, R, buf, off, say, bad, seed)
     K = len(getattr(ref, 'pw', ())) if getattr(ref, 'pcons', False) else 0
@@ -576,7 +582,7 @@ def sample_draw(subs, seed):
 
 
 def check_sample(t, kept, g, P, R, buf, off, say, bad, seed, n_draw=20000):
-    """The sampling of thinning.py --method sample (2026-12-16): of the Jaccard thinning's kept set g, each row kept again
+    """The sampling (sampling.py; 2026-12-16, until then thinning.py --runs): of the Jaccard thinning's kept set g, each row kept again
     when its uniform draw u is below its chance pi = 1 - (1 - P)^K (P capped at 1). pi recomputed (numpy); u recomputed
     from the subsections and the seed (plain Python) at n_draw sampled rows; the kept set g[u < pi], the weights
     1 / pi, the expected count; the kept count within 5 sd of its expected value, and the draws uniform (Kolmogorov-Smirnov
@@ -584,7 +590,7 @@ def check_sample(t, kept, g, P, R, buf, off, say, bad, seed, n_draw=20000):
     K, sd = int(t['runs']), int(t['seed'])
     pi_t, u_t = t['pi'].astype(float), t['u'].astype(float)
     if len(pi_t) != len(g) or len(u_t) != len(g) or np.any(np.diff(g) <= 0):
-        bad.append('sampling: pi or u is not one per greedy_kept row, or greedy_kept is not ascending')
+        bad.append('sampling: pi or u is not one per row the Jaccard thinning kept, or those are not ascending')
         return
     with np.errstate(divide='ignore'):
         pi = -np.expm1(K * np.log1p(-np.minimum(P[g], 1.0)))
@@ -610,12 +616,12 @@ def check_sample(t, kept, g, P, R, buf, off, say, bad, seed, n_draw=20000):
     if umis:
         bad.append(f'sampling: {umis} of {len(smp):,} draws recomputed from the subsections and seed differ')
     if not same:
-        bad.append(f'sampling: the kept set is not the greedy_kept rows with draw below chance: '
+        bad.append(f'sampling: the kept set is not the Jaccard thinning\'s kept rows with draw below chance: '
                    f'{len(np.setdiff1d(want, kept)):,} missing, {len(np.setdiff1d(kept, want)):,} extra')
     elif len(w) != len(kept) or werr > 1e-12:
         bad.append('sampling: the weights are not 1 / chance of the kept rows')
     if abs(float(t['expected']) - ex) > 1e-9 * max(1.0, ex):
-        bad.append(f'sampling: expected count recomputed {ex:,.3f}, thinning.npz {float(t["expected"]):,.3f}')
+        bad.append(f'sampling: expected count recomputed {ex:,.3f}, recorded {float(t["expected"]):,.3f}')
     if abs(z) > 5:
         bad.append(f'sampling: kept {len(kept):,} is {z:+.1f} sd from the expected {ex:,.1f}')
     if D > Dc:
@@ -693,17 +699,28 @@ def check_jaccard(run, t, kept, n, P, ok, R, buf, off, say, bad, seed, n_pruned=
 
 
 def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=20000, ref=None, n_relp=200, threads=1):
-    """6. The thinning: the jump-to-length filter, then the Jaccard thinning (check_jaccard) by Build's P, and under
-    'sample' the sampling (check_sample), plain numpy; ruptures.bin the kept rows; P against the
+    """6. The thinning: the jump-to-length filter, then the Jaccard thinning (check_jaccard) by Build's P, and with a
+    sampling (sampling.npz; or thinning.npz's method 'sample', before 2026-12-16's split) the sampling (check_sample),
+    plain numpy; ruptures.bin the final set's rows, ruptures_jaccard.bin the Jaccard thinning's; P against the
     reference's at a sample; thinning.py's total jumps against the reference's; M against log10(area) + 4.2 and the
     on-fault length against the subsection lengths on a sample."""
-    say('6. THE THINNING (thinning.npz, scripts/thinning.py)')
+    say('6. THE THINNING (thinning.npz and sampling.npz: scripts/thinning.py and sampling.py)')
     t = np.load(os.path.join(run, 'thinning.npz'))
+    sf = os.path.join(run, 'sampling.npz')
     sc = np.load(os.path.join(run, 'scalars_all.npz'))
-    kept = t['kept'].astype(np.int64)
     n = len(off)
     bad = []
     method = str(t['method']) if 'method' in t.files else ('count' if 'N' in t.files else None)   # (count runs of 12-14 to 12-15 have no method)
+    samp = jac = None
+    if method == 'sample':                    # 2026-12-16, before the split: both steps in thinning.npz
+        samp, jac = t, t['greedy_kept'].astype(np.int64)
+    elif method == 'jaccard' and os.path.exists(sf):
+        samp, jac = np.load(sf), t['kept'].astype(np.int64)
+    kept = (samp if samp is not None else t)['kept'].astype(np.int64)     # the final set: ruptures.bin's rows
+    if samp is not None:
+        say(f'  the Jaccard thinning kept {len(jac):,}, the sampling {len(kept):,}' + ('' if samp is not t else ' (both in thinning.npz)'))
+    elif method == 'jaccard':
+        say(f'  the Jaccard thinning kept {len(kept):,}; no sampling')
     if 'source' not in t.files or str(t['source']) != 'build' or method not in ('jaccard', 'sample'):
         flags.append('thinning: thinning.npz is from a retired thinning (Jaccard by total jump, 2026-12-10 to 12-11; jump distance, '
                      '12-11 to 12-14; relative_p.py, 12-14; the count cut, 12-14 to 12-16, commit f42d480): check it with the '
@@ -712,18 +729,32 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=
     if np.any(np.diff(kept) <= 0) or (len(kept) and (kept[0] < 0 or kept[-1] >= n)):
         bad.append('kept is not ascending rows of ruptures_all.bin, each once')
     if len(toff) != len(kept):
-        bad.append(f'ruptures.bin has {len(toff):,} ruptures, thinning.npz keeps {len(kept):,}')
+        bad.append(f'ruptures.bin has {len(toff):,} ruptures, the thinning keeps {len(kept):,}')
     else:
         nd = rows_equal(buf, off, tbuf, toff, kept)
         if nd:
             bad.append(f'{nd:,} rows of ruptures.bin are not the kept rows of ruptures_all.bin')
+    jf = os.path.join(run, 'ruptures_jaccard.bin')
+    if os.path.exists(jf):                    # the Jaccard thinning's set (2026-12-16)
+        jrows = jac if jac is not None else kept
+        jbuf = read_raw(jf); joff = offsets(jbuf)
+        if len(joff) != len(jrows):
+            bad.append(f'ruptures_jaccard.bin has {len(joff):,} ruptures, the Jaccard thinning keeps {len(jrows):,}')
+        else:
+            nd = rows_equal(buf, off, jbuf, joff, jrows)
+            say(f'  ruptures_jaccard.bin: {len(joff):,} ruptures, ' + ('the Jaccard thinning\'s kept rows' if not nd else f'{nd:,} rows differ'))
+            if nd:
+                bad.append(f'{nd:,} rows of ruptures_jaccard.bin are not the Jaccard thinning\'s kept rows of ruptures_all.bin')
+        del jbuf
+    elif samp is not None and samp is not t:     # a sampling.npz: thinning.py wrote ruptures_jaccard.bin (2026-12-16)
+        bad.append('ruptures_jaccard.bin missing (thinning.py writes it since 2026-12-16)')
     R = sc['R_m'].astype(np.int64)
     Msc = sc['M']
     Lt = sc['length_km']
     if len(R) != n or len(Lt) != n:
         bad.append(f'scalars_all.npz has {len(R):,} rows for {n:,} ruptures')
     else:
-        check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads, R, Lt)
+        check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads, R, Lt, jac=jac, samp=samp)
     # thinning.py's total jumps against the reference's (part 3's sample)
     if len(R) == n and cums:
         q = np.array(sorted(cums))
@@ -1003,6 +1034,9 @@ def main():
         del buf
     flat, starts, lens = read_flat(os.path.join(a.run, 'ruptures.bin'))
     check_export(a.run, st, flat, lens, say, flags)
+    if os.path.isfile(os.path.join(a.run, 'ruptures_jaccard.bin')) and os.path.isdir(os.path.join(a.run, 'rupture_set_jaccard')):
+        flat, starts, lens = read_flat(os.path.join(a.run, 'ruptures_jaccard.bin'))
+        check_export(a.run, st, flat, lens, say, flags, 'rupture_set_jaccard', 'ruptures_jaccard.bin')
     say(f'  checkup took {time.time() - t0:.0f} s')
 
     head =[f'CHECKUP of {os.path.basename(os.path.normpath(a.run))}: ' + (f'{len(flags)} flags' if flags else 'nothing flagged')]

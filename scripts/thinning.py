@@ -1,5 +1,5 @@
-"""Thinning (2026-12-16): a Build rupture set cut down by its probabilities: one rupture per family of near-copies, the most
-probable first; then, with --runs K, those families sampled by their probability (without --runs, every family kept).
+"""Thinning, step 1 of 2 (2026-12-16: the sampling is its own step, scripts/sampling.py): a Build rupture set cut down by
+its probabilities to one rupture per family of near-copies, the most probable first.
 
 Each rupture's P is the probability Build computes in its walk and writes beside ruptures_all.bin as
 ruptures_all_relp.bin, one big-endian double per rupture (a rupture's P the highest over the paths that build it). The
@@ -26,37 +26,24 @@ thinning is the same for all three.
    first), run on blocks of whole tie groups; the result does not depend on the block size. Checked against brute force
    (every pair, plain greedy) on the Wellington ruptures of the 70 km build: the same kept set, stand-ins and J, with 1,
    33 and 45 blocks and both settings of the retired --zero-p (P = 0 left out, or taken last).
-3. The sampling (--runs K; 2026-12-16, the user's choice; the notebook's SAMPLE_RUNS): after 2, each kept rupture, and with it its
-   family, is kept again with chance pi = 1 - (1 - P)^K, P its own (the most probable of its family; capped at 1, since
-   the parameter nodes' weighted mean can exceed 1 by a rounding unit): the chance that a rupture like it occurs at least
-   once in K independent runs of the probability model. Its uniform draw u comes from a hash of its subsection set and
-   --seed, so row order and the rest of the build play no part, and a rupture has the same draw in any build that has
-   it; kept where u < pi. A family with P above a few / K is nearly always kept, a less probable one about K x P of the
-   time: the kept set thins the improbable families in proportion to P instead of keeping every one (2) or none (the
-   count cut). The family's P is its most probable member's, not the sum of its members': near-copies overlap (often
-   one is a prefix of another), so the chance that one of them happens is the largest P, as Build's P of a rupture is
-   the largest over the paths that build it; a sum would grow with the number of near-copies, a combinatorial count.
-   Each kept rupture's Horvitz-Thompson weight 1 / pi (thinning.npz weight) makes a sum over the kept set, weighted,
-   an unbiased estimate of the same sum over the families of 2.
+Step 2, the sampling of these families by P (the notebook's SAMPLE_RUNS), is scripts/sampling.py: it reads this step's
+thinning.npz and writes the final set, ruptures.bin.
 The ruptures_all.bin keeps every rupture. Retired, their runs checked with the code of their own commit: the count cut
 (the N = round(sum of P) most probable; 2026-12-14 to 12-16, last in commit f42d480; under the conserved P it kept
 9,052 at 70 km, 2 above M8, too severe), the jump-distance thinning (P = exp(-R / 3 km), 12-11 to 12-14) and
-relative_p.py (12-14). Retired options (2026-12-16): --method (--runs K samples; without it, 2 alone) and --zero-p (P = 0
-is always left out: under the sampling its chance is 0). A build made before Build computed P (2026-12-14) has no
-ruptures_all_relp.bin: rebuild it.
+relative_p.py (12-14). Retired options (2026-12-16): --method, --zero-p (P = 0 is always left out: under the sampling
+its chance is 0), and --runs and --seed (the sampling in this script, 2026-12-16; a run thinned so has thinning.npz
+method 'sample', its sampling fields in thinning.npz, and no sampling.npz). A build made before Build computed P
+(2026-12-14) has no ruptures_all_relp.bin: rebuild it.
 
-    python thinning.py RUN_DIR GEOM_DIR FAULT_SECTIONS [--runs K] [--seed S] [--tol MAPPING_TOL_KM]
-                       [--max-jump-ratio X] [--block N]
+    python thinning.py RUN_DIR GEOM_DIR FAULT_SECTIONS [--tol MAPPING_TOL_KM] [--max-jump-ratio X] [--block N]
 reads RUN_DIR/ruptures_all.bin (the build) and ruptures_all_relp.bin, and writes in RUN_DIR:
-    ruptures.bin        the kept ruptures, in the build's order, in the same format
-    thinning.npz        kept (the kept ruptures' indices in ruptures_all.bin, ascending; row k of ruptures.bin is
-                        kept[k]); method ('jaccard': 2 alone; 'sample': 2 and 3); source ('build'), P_sum (over the ruptures passing the filter), max_jump_ratio
-                        (0: none), n_over_ratio; the Jaccard thinning (both methods): pruned, stand_in and J (to the
-                        stand-in) per pruned candidate, order (when each candidate was decided; -1 for the rest),
-                        cell_m, j_edge, zero_p ('exclude'); 'sample': greedy_kept (the Jaccard thinning's kept rows, ascending;
-                        kept is a subset, and a pruned rupture's stand-in is one of these), pi and u (each greedy_kept
-                        row's chance and uniform draw), weight (1 / pi per kept row), runs (K), seed, expected (sum of pi)
-    (the count cut's, retired 2026-12-16: N, P_cut, log10_P_cut)
+    ruptures_jaccard.bin  the kept ruptures, in the build's order, in the same format
+    thinning.npz        kept (the kept ruptures' indices in ruptures_all.bin, ascending; row k of ruptures_jaccard.bin
+                        is kept[k]); method ('jaccard'); source ('build'), P_sum (over the ruptures passing the filter),
+                        max_jump_ratio (0: none), n_over_ratio; pruned, stand_in and J (to the stand-in) per pruned
+                        candidate, order (when each candidate was decided; -1 for the rest), cell_m, j_edge, zero_p
+                        ('exclude')
     scalars_all.npz     per rupture of ruptures_all.bin: R_m (total jump, metres, integer), M, length_km (on-fault
                         trace length), n_faults
     thinning.log        the summary
@@ -541,46 +528,13 @@ def jaccard_fields(a, buf, so, P, R, M, ok, area, src, log):
 
 
 def jaccard_main(a, buf, so, P, R, M, ok, area, src, log):
-    """The Jaccard thinning alone (no --runs): writes thinning.npz, returns the kept rows (ascending)."""
+    """The Jaccard thinning: writes thinning.npz, returns the kept rows (ascending)."""
     f, _ = jaccard_fields(a, buf, so, P, R, M, ok, area, src, log)
     np.savez(os.path.join(a.run, 'thinning.npz'), method='jaccard', **f)
     return f['kept'].astype(np.int64)
 
 
-# ---- the sampling (2026-12-16): the Jaccard families sampled by P, as K runs of the probability model ----
-MIX1, MIX2 = np.uint64(0xbf58476d1ce4e5b9), np.uint64(0x94d049bb133111eb)
-GOLDEN = np.uint64(0x9e3779b97f4a7c15)
-
-
-@nb.njit(cache=True)
-def mix64(x):
-    """splitmix64's finaliser: a bijection of 64-bit words that spreads every input bit over the output."""
-    x = (x ^ (x >> np.uint64(30))) * MIX1
-    x = (x ^ (x >> np.uint64(27))) * MIX2
-    return x ^ (x >> np.uint64(31))
-
-
-@nb.njit(cache=True)
-def draws(so, S, rows, seed):
-    """Each row's uniform draw in [0, 1): the top 53 bits of mix64(h ^ mix64(seed + GOLDEN)), h the hash of its sorted
-    subsections that hashes() takes before its last shift (FNV-1a, with x ^= x >> 29 at each step). It depends only on
-    the rupture's subsections and the seed."""
-    out = np.empty(len(rows)); s = mix64(np.uint64(seed) + GOLDEN)
-    for i in range(len(rows)):
-        x = rows[i]; h = np.uint64(1469598103934665603)
-        for k in range(so[x], so[x + 1]):
-            h = (h ^ np.uint64(S[k] + 1)) * np.uint64(1099511628211)
-            h ^= h >> np.uint64(29)
-        out[i] = np.float64(mix64(h ^ s) >> np.uint64(11)) * (1.0 / 9007199254740992.0)
-    return out
-
-
-def run_chance(P, K):
-    """1 - (1 - P)^K, P capped at 1: the chance of occurring at least once in K independent runs."""
-    with np.errstate(divide='ignore'):
-        return -np.expm1(K * np.log1p(-np.minimum(P, 1.0)))
-
-
+# ---- summaries ----
 def jump_brackets(R, rows, of=None):
     """Rows per 10 km of total jump (R in metres; 0 on its own), as text; with of, 'x of y'."""
     top = int(math.ceil(max(R.max(), 1) / 10000.0)) * 10
@@ -592,44 +546,14 @@ def jump_brackets(R, rows, of=None):
     return ', '.join(out)
 
 
-def sample_main(a, buf, so, P, R, M, ok, area, src, log):
-    """--runs K: the Jaccard thinning, then each kept rupture (its family with it) kept again with chance
-    1 - (1 - P)^K; writes thinning.npz, returns the kept rows (ascending)."""
-    f, S = jaccard_fields(a, buf, so, P, R, M, ok, area, src, log)
-    g = f.pop('kept').astype(np.int64)
-    pi = run_chance(P[g], a.runs)
-    u = draws(so, S, g, a.seed)
-    take = u < pi
-    q = g[take]
-    fam = np.bincount(np.searchsorted(g, f['stand_in']), minlength=len(g)) + 1        # family sizes, in g's order
-    sd = math.sqrt(float((pi * (1 - pi)).sum()))
-    ht = float((P[q] / pi[take]).sum())
-    np.savez(os.path.join(a.run, 'thinning.npz'), method='sample', kept=q.astype(np.int32), greedy_kept=g.astype(np.int32),
-             pi=pi, u=u, weight=1.0 / pi[take], runs=a.runs, seed=a.seed, expected=float(pi.sum()), **f)
-    log(f'sampling the {len(g):,} kept ruptures (each with its family) as {a.runs} runs of the probability model: each kept '
-        f'again with chance 1 - (1 - P)^{a.runs} (P capped at 1), by a uniform draw from a hash of its subsections (seed {a.seed}): '
-        f'expected {pi.sum():,.0f} (sd {sd:.0f}), kept {len(q):,}; chance above 0.99 for {int((pi > 0.99).sum()):,}, '
-        f'below 0.01 for {int((pi < 0.01).sum()):,}; kept P median {np.median(P[q]):.3g}, min {P[q].min():.3g}; the kept '
-        f'families hold {int(fam[take].sum()):,} of the {int(fam.sum()):,} candidates; Horvitz-Thompson estimate of the '
-        f'families\' summed P from the kept set {ht:,.1f} (actual {float(P[g].sum()):,.1f})')
-    log(f'kept per 10 km of total jump: {jump_brackets(R, q, g)} (of the Jaccard thinning\'s)')
-    return q
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('run'); ap.add_argument('geom'); ap.add_argument('fault_sections')
-    ap.add_argument('--runs', type=int, default=None,
-                    help='K: after the Jaccard thinning, each family kept with chance 1 - (1 - P)^K, the chance that it occurs '
-                         'at least once in K runs of the probability model (default: none, every family kept)')
-    ap.add_argument('--seed', type=int, default=0, help='with --runs: the seed of the draws (default 0)')
     ap.add_argument('--tol', type=float, default=0.15, help='MAPPING_TOL_KM: junctions (a junction jump counts 0)')
     ap.add_argument('--max-jump-ratio', type=float, default=0.0,
                     help='leave out ruptures whose total jump exceeds this times their on-fault length (0: none)')
     ap.add_argument('--block', type=int, default=250_000, help='ruptures per block (speed and memory only)')
     a = ap.parse_args()
-    if a.runs is not None and a.runs < 1:
-        raise SystemExit(f'--runs {a.runs}: K must be at least 1 (leave it out to keep every family)')
     lines = []
     def log(s):
         print(s, flush=True); lines.append(s)
@@ -646,8 +570,8 @@ def main():
     if a.max_jump_ratio:
         log(f'total jump at most {a.max_jump_ratio:g} x on-fault length: {int((~ok).sum()):,} of {n:,} ruptures left out '
             f'(sum of their P {math.fsum(P[~ok].tolist()):,.2f})')
-    q = (sample_main if a.runs else jaccard_main)(a, buf, so, P, R, M, ok, area, src, log)
-    out = gather(buf, so, q); out.byteswap(inplace=True); out.tofile(os.path.join(a.run, 'ruptures.bin'))
+    q = jaccard_main(a, buf, so, P, R, M, ok, area, src, log)
+    out = gather(buf, so, q); out.byteswap(inplace=True); out.tofile(os.path.join(a.run, 'ruptures_jaccard.bin'))
     log(f'kept {len(q):,} of {n:,} ruptures ({len(q) / n:.2%}) in {time.time() - t0:.0f} s')
     log(f'kept per 10 km of total jump: {jump_brackets(R, q, np.flatnonzero(ok))} (of the ruptures passing the filter)')
     bins = np.floor(M * 10 + 1e-9) / 10

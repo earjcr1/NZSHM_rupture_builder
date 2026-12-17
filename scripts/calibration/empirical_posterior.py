@@ -22,11 +22,22 @@ data set its own offset):
     --no-pool-rp: B&W's steps alone, LAM_SS 3.32 km (2.57-4.41; ln sd 0.163 against the pooled 0.142);
   dip-slip steps: B&W 2016 Tables 1-2, per event (normal and reverse pooled: 32 passed, to 12 km; 7 stopped, to 5 km;
       too few to fit apart: normal 6.0 km, reverse 12.9 km (5.6-54));
-  strike-slip bends: B&W 2017 Table 1 (bw2017_table1.csv, parse_bw2017.py): interior bends of 5 deg or more passed,
-      end bends of 5 deg or more stopped.
+  strike-slip bends (2026-12-17, the user's choice: B&W's pooled with Rodriguez Padilla et al.'s, as the steps; each
+      data set its own offset, both sharing LAM_BEND):
+    B&W 2017 Table 1 (bw2017_table1.csv, parse_bw2017.py): interior bends of 5 deg or more passed, end bends of 5 deg
+      or more stopped (140 and 51);
+    Rodriguez Padilla et al. (2024; rp2024_bends.csv, from their geometries.csv): bends of 5 deg or more (B&W's cut),
+      breached passed, unbreached stopped (313, to 46.6 deg, and 76, 6.6-66.7 deg); a double bend (out and back, median
+      0.8 km long) as one angle.
+    --no-pool-rp: B&W's alone, LAM_BEND 27.1 deg (22.5-33.2; ln sd 0.118 against the pooled 0.071). Rodriguez Padilla's
+      alone: 25.2 deg (21.9-29.3); their releasing and restraining double bends 31.2 and 26.9 deg (overlapping: not
+      split); their single and double bends 23.1 and 28.9 deg as one angle, one length scale fitting both (log
+      likelihood 0.6 better split). Charging a double bend's two turns each, as Build does along a path, would need
+      57.7 deg: Build over-penalises out-and-back wiggles in the traces (charging the net change in direction over a
+      few km instead: the user, 2026-12-17, "we can wait").
 Each length scale's posterior: flat prior on ln lambda, on a grid (0.1 to 3000). The three are independent (separate data).
 
-Result: LAM_SS 3.85 km (90% 3.09-4.91), LAM_DS 7.51 km (4.80-13.7), LAM_BEND 27.1 deg (22.5-33.2). A stretched
+Result: LAM_SS 3.85 km (90% 3.09-4.91), LAM_DS 7.51 km (4.80-13.7), LAM_BEND 25.8 deg (23.1-29.2). A stretched
 exponential exp(-(x/lam)^k) was tried (2026-12-16): strike-slip steps' maximum likelihood k is 1.00; bends' k 1.24
 (0.88-1.62), log likelihood 1.0 better than k = 1; the dip-slip steps leave k to the prior. So k = 1.
 
@@ -36,7 +47,8 @@ pass rates instead, 36 km: the convention, not the data, decides. With Maduo too
 one event, 1.1 km (left out: an event published for being extreme).
 
 The posterior mean of P at long jumps is set by the upper tail of the length scales' posteriors: for a strike-slip
-exposure of 50 km it is 4.0 times the P at the median lambda, at 75 km 19 times (B&W's steps alone: 10 and 126 times).
+exposure of 50 km it is 4.0 times the P at the median lambda, at 75 km 19 times (B&W's steps alone: 10 and 126 times); for
+bends, 1.22 times at 240 deg and 2.25 at 480 deg (B&W's bends alone: 1.61 and 6.33).
 Gauss-Hermite nodes (3 per length scale, 2026-12-16) missed that by up to 46% per rupture (Wellington, against 125
 nodes); hence the exposures, and the posterior itself, written whole: rows param,lambda,weight (param lam_ss_km, lam_ds_km,
 lam_bend_deg), the grid's points whose weight is at least 1e-30 of the largest, weights normalised per param (Build's arg
@@ -80,14 +92,24 @@ def bends(amin=5.0):
     return xp, xs, len(t)
 
 
+def rp_bends(amin=5.0):
+    """Rodriguez Padilla et al.'s strike-slip bends of amin degrees or more (rp2024_bends.csv): passed (breached) and
+    stopped (unbreached) angles, a double bend as one angle."""
+    t = pd.read_csv(os.path.join(HERE, 'rp2024_bends.csv'), comment='#')
+    t = t[t.angle_deg >= amin]
+    return t.angle_deg[t.breached == 1].tolist(), t.angle_deg[t.breached == 0].tolist()
+
+
 def data(pool_rp=True):
     """per length scale: its data sets, (passed, stopped, what) each, and its unit"""
     bp, bs, ne = bends()
+    rbp, rbs = rp_bends()
     rp = [(RP_GAP_PASS, RP_GAP_STOP, 'strike-slip gaps of 1 km or more (Rodriguez Padilla et al. 2024)'),
           (RP_STEPOVER_PASS, RP_STEPOVER_STOP, 'strike-slip step-overs of 1 km or more (Rodriguez Padilla et al. 2024)')]
     return {'lam_ss_step_km': ([(SS_STEP_PASS, SS_STEP_STOP, 'strike-slip steps (B&W 2016)')] + (rp if pool_rp else []), 'km'),
             'lam_ds_step_km': ([(NORMAL_PASS + REVERSE_PASS, NORMAL_STOP + REVERSE_STOP, 'dip-slip steps (B&W 2016)')], 'km'),
-            'lam_ss_bend_deg': ([(bp, bs, f'strike-slip bends of 5 deg or more (B&W 2017, {ne} events)')], 'deg')}
+            'lam_ss_bend_deg': ([(bp, bs, f'strike-slip bends of 5 deg or more (B&W 2017, {ne} events)')]
+                                + ([(rbp, rbs, 'strike-slip bends of 5 deg or more (Rodriguez Padilla et al. 2024)')] if pool_rp else []), 'deg')}
 
 
 GRID = np.linspace(math.log(0.1), math.log(3000), 4001)
@@ -136,7 +158,8 @@ def quantile(L, p, grid=GRID):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--pool-rp', action=argparse.BooleanOptionalAction, default=True,
-                    help="pool Rodriguez Padilla et al.'s gaps and step-overs into LAM_SS (default; --no-pool-rp: B&W's steps alone)")
+                    help="pool Rodriguez Padilla et al.'s gaps and step-overs into LAM_SS and their bends into LAM_BEND "
+                         "(default; --no-pool-rp: B&W's alone)")
     ap.add_argument('--out', default=None)
     a = ap.parse_args()
     post = posterior(a.pool_rp)

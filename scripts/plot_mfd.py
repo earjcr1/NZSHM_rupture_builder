@@ -1,6 +1,8 @@
 """Ruptures per 0.1-magnitude bin (2026-12-10): the thinned set (blue bars, on top) against the NZSHM22 387k set (red
-bars), and the build's set before thinning (grey line). M = log10(area) + 4.2 (scripts/thinning.py's scalars_all.npz);
-the 387k set's magnitudes from its properties.csv. Bins at x.x0, as NZSHM22's.
+bars), and the build's set before thinning (grey line); since 2026-12-16 (the user's request) also the set after the
+thinning's first step, the Jaccard thinning (dark blue line), when the sampling (its second step) followed it. M =
+log10(area) + 4.2 (scripts/thinning.py's scalars_all.npz); the 387k set's magnitudes from its properties.csv. Bins at
+x.x0, as NZSHM22's.
 
     python plot_mfd.py RUN_DIR REFERENCE_RUPSET.zip [OUT.png] [TITLE]
 """
@@ -14,12 +16,25 @@ def reference_magnitudes(ref_zip):
             return np.array([float(r['Magnitude']) for r in csv.DictReader(io.TextIOWrapper(f))])
 
 
+def kept_sets(run_dir):
+    """The thinned sets' rows of ruptures_all.bin: (after the Jaccard thinning, or None if no sampling followed it; the
+    final set). Since 2026-12-16, thinning.npz (method 'jaccard') and sampling.npz; a run sampled by the retired
+    thinning.py --runs has both in thinning.npz (method 'sample': greedy_kept, kept)."""
+    t = np.load(os.path.join(run_dir, 'thinning.npz'))
+    f = os.path.join(run_dir, 'sampling.npz')
+    if os.path.exists(f):
+        return t['kept'], np.load(f)['kept']
+    if 'method' in t.files and str(t['method']) == 'sample':
+        return t['greedy_kept'], t['kept']
+    return None, t['kept']
+
+
 def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     M = np.load(os.path.join(run_dir, 'scalars_all.npz'))['M']
-    kept = np.load(os.path.join(run_dir, 'thinning.npz'))['kept']
+    jac, kept = kept_sets(run_dir)
     Mref = reference_magnitudes(ref_zip)
     MB = 0.1
     lo = np.floor(min(M.min(), Mref.min()) / MB + 1e-9) * MB
@@ -31,8 +46,12 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6):
     y = n_all.astype(float); y[y == 0] = np.nan
     ax.step(xb, np.r_[y, y[-1]], where='post', color='0.6', lw=1.6, label=f'Before thinning: {len(M):,}')
     x, w = xb[:-1] + MB / 2, MB * 0.86
+    if jac is not None:
+        yj = h(M[jac]).astype(float); yj[yj == 0] = np.nan
+        ax.step(xb, np.r_[yj, yj[-1]], where='post', color='#002f6c', lw=1.6, zorder=4,
+                label=f'After the Jaccard thinning (step 1): {len(jac):,}')
     ax.bar(x[n_kept > 0], n_kept[n_kept > 0], width=w, color='#0060c0', alpha=0.6, linewidth=0, zorder=3,
-           label=f'Thinned: {len(kept):,}')
+           label=f'After the sampling (step 2): {len(kept):,}' if jac is not None else f'Thinned: {len(kept):,}')
     ax.bar(x[n_ref > 0], n_ref[n_ref > 0], width=w, color='#e40f0f', alpha=0.4, linewidth=0, zorder=2,
            label=f'NZSHM22 387k rupture set: {len(Mref):,}')
     ax.set_yscale('log')
