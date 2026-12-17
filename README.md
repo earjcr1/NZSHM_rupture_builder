@@ -97,7 +97,7 @@ A path's P is the product over its steps, exp(−X_SS/λ_SS − X_GAP/λ_GAP −
 | The total jump | not in P beyond its steps: capped at `TOTAL_JUMP_KM`, and ruptures whose total jump exceeds their on-fault length left out (`MAX_JUMP_TO_LENGTH`) | none |
 | Stopping | not modelled: the inversion sets how far a rupture runs | none |
 
-`scripts/calibration/plot_p_geometry.py OUT_DIR` draws these situations as map-view sketches, each with its q, its mean P over the posterior and 90% range, and its data (`p_geometry.png`), and each length scale's curve with its band, the features it was fitted to and the long tails (`p_curves.png`).
+`scripts/calibration/plot_p_geometry.py OUT_DIR` draws these situations as map-view sketches, each with its q, its mean P over the posterior and 90% range, and its data (`p_geometry.png`), and each length scale's curve with its band, the features it was fitted to and the long tails (`p_curves.png`). Both are shown in the [appendix](#appendix-the-empirical-probability-in-figures).
 
 Where the data and Build's geometry differ:
 - The steps, gaps and bends are measured on surface traces in map view. Build's d is the 3D distance between subsection surfaces, which for dipping faults can differ from the step seen at the surface.
@@ -277,3 +277,15 @@ Definitions. A switch is a step from one fault section to another. Its jump is t
 - Page, M. T., E. H. Field, K. R. Milner, and P. M. Powers (2014). The UCERF3 grand inversion: solving for the long-term rate of ruptures in a fault system. *BSSA* 104(3).
 - Rodriguez Padilla, A. M., M. E. Oskin, E. E. Brodsky, K. Dascher-Cousineau, V. Herrera, and S. White (2024). The influence of fault geometrical complexity on surface rupture length. *GRL* 51, e2024GL109957.
 - Shaw, B. E., and J. H. Dieterich (2007). Probabilities for jumping fault segment stepovers. *GRL* 34.
+
+## Appendix: the empirical probability in figures
+
+Drawn by `python scripts/calibration/plot_p_geometry.py figures` from the posteriors in `scripts/calibration/empirical_posterior.py` (2026-12-17). Re-run it when the data or the model change.
+
+**What each geometry is charged, and from which data.** Nine situations in map view. Each shows the step's q, its mean P over the posteriors with the 90% range, the length scale it uses and the data behind that length scale. The distances and angles are examples.
+
+![Map-view sketches of nine fault geometries (gap, step-over, offset jump, bend, junction, dip-slip step, oblique fault, change of mechanism, a whole rupture), each with its passing probability and the data it comes from](figures/p_geometry.png)
+
+**Each length scale's curve.** The top row and bottom left show the passing probability q against distance or turn. The line is the mean over the posterior and the shading its 90% band. The ticks are the features fitted: passed above, stopped below, one row per data set. Where a posterior is a 50/50 mix, its two halves are dashed and dotted. The other two panels show the mean P on a log scale for long jumps (to the 70 km budget) and for many bends (to 480°).
+
+![The passing curves for strike-slip steps, strike-slip gaps, dip-slip steps and bends, each with its 90% band and the features it was fitted to, and the long tails on a log scale](figures/p_curves.png)
