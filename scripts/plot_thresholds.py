@@ -25,9 +25,9 @@ def run_scalars(run_dir, geom_dir=None, fault_sections=None, tol=None):
     """scalars_all.npz's R_m and M (written first, by thinning.py's scalars(), if missing)."""
     f = os.path.join(run_dir, 'scalars_all.npz')
     if not os.path.exists(f):
-        from thinning import read_bin, offsets, scalars
+        from thinning import read_bin, offsets, scalars, jumps_on_traces
         buf = read_bin(os.path.join(run_dir, 'ruptures_all.bin'))
-        R, M, Lt, nf, _ = scalars(buf, offsets(buf), geom_dir, fault_sections, tol)
+        R, M, Lt, nf, _ = scalars(buf, offsets(buf), geom_dir, fault_sections, tol, jumps_on_traces(run_dir))
         np.savez(f, R_m=R.astype(np.int32), M=M, length_km=Lt, n_faults=nf.astype(np.int16))
     z = np.load(f)
     return z['R_m'] / 1000.0, z['M']

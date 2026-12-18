@@ -2,7 +2,8 @@
 build's set before thinning (grey line) and the thinned set (blue bars), and below, the fraction of each bin kept; since
 2026-12-16 also the set after the Jaccard thinning (dark blue line, and its fraction), when the sampling followed it; since
 2026-12-18 other thinnings of the same build too (others: their thinning.npz, each a line, and its fraction). R is the sum
-of a rupture's jump distances as Build counts them (a junction jump 0; scripts/thinning.py's scalars_all.npz).
+of a rupture's jump distances as Build counts them (on the fault traces since 2026-12-18, 0 within the mapping
+tolerance; before, 3D, a junction jump 0; scripts/thinning.py's scalars_all.npz).
 
     python plot_jump_hist.py RUN_DIR [OUT.png] [TITLE] [--others THINNING.npz ...]
 """

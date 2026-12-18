@@ -45,7 +45,8 @@ reads RUN_DIR/ruptures_all.bin (the build) and ruptures_all_relp.bin, and writes
                         max_jump_ratio (0: none), n_over_ratio; pruned, stand_in and J (to the stand-in) per pruned
                         candidate, order (when each candidate was decided; -1 for the rest), cell_m, j_edge, zero_p
                         ('exclude')
-    scalars_all.npz     per rupture of ruptures_all.bin: R_m (total jump, metres, integer), M, length_km (on-fault
+    scalars_all.npz     per rupture of ruptures_all.bin: R_m (total jump, metres, integer; on the fault traces from
+                        2026-12-18, as the build counted it), M, length_km (on-fault
                         trace length), n_faults
     thinning.log        the summary
 Memory: about 9 GB for 20 million ruptures.
@@ -142,17 +143,36 @@ def per_rupture(buf, so, parent, near_keys, near_m, junc_keys, n, L, A):
     return R, M, Lt, nf, amb, missing
 
 
-def scalars(buf, so, geom_dir, fs, tol):
+def jumps_on_traces(run_dir):
+    """Did the run's build measure its jumps on the fault traces (2026-12-18; its build.log says so)? Before, by the 3D
+    distance, a junction counting 0."""
+    f = os.path.join(run_dir, 'build.log')
+    if not os.path.exists(f):   # (no silent guess: a thinning in a folder of links needs build.log linked too)
+        raise FileNotFoundError(f'{f}: the build log, which says how the build measured its jumps')
+    return 'jump distances on the fault traces (trace_dist.csv' in open(f).read()
+
+
+def scalars(buf, so, geom_dir, fs, tol, on_traces):
+    """Each rupture's R (its total jump, metres, as its build counted it: on the fault traces, trace_dist.csv, 0 within
+    tol, from 2026-12-18, on_traces; else near.csv's 3D distance, 0 at a junction), M, on-fault length and faults."""
     g2 = pd.read_csv(os.path.join(geom_dir, 'geom2.csv'))
     parent = g2.iloc[:, 1].values.astype(np.int64); n = len(parent)
-    near = pd.read_csv(os.path.join(geom_dir, 'near.csv'))
-    i, j = near.i.values.astype(np.int64), near.j.values.astype(np.int64)
-    dm = np.round(near.dist_km.values * 1000).astype(np.int64)      # metres, as Build counts them
+    if on_traces:
+        tr = pd.read_csv(os.path.join(geom_dir, 'trace_dist.csv'))
+        i, j = tr.i.values.astype(np.int64), tr.j.values.astype(np.int64)
+        dm = np.where(tr.trace_km.values <= tol, 0, np.floor(tr.trace_km.values * 1000 + 0.5)).astype(np.int64)   # as Build's Math.round
+    else:
+        near = pd.read_csv(os.path.join(geom_dir, 'near.csv'))
+        i, j = near.i.values.astype(np.int64), near.j.values.astype(np.int64)
+        dm = np.round(near.dist_km.values * 1000).astype(np.int64)      # metres, as Build counted them
     keys = np.concatenate([i * n + j, j * n + i]); vals = np.concatenate([dm, dm])
     o = np.argsort(keys); keys, vals = keys[o], vals[o]
-    eg = pd.read_csv(os.path.join(geom_dir, 'edge_gaps.csv')); eg = eg[eg.gap_km <= tol]
-    a, ea, b, eb = (eg[c].values.astype(np.int64) for c in ('i', 'ei', 'j', 'ej'))
-    jk = np.unique(np.concatenate([(a * n + b) * 4 + ea * 2 + eb, (b * n + a) * 4 + eb * 2 + ea]))
+    if on_traces:   # no junction rule on the traces: a jump counts its traces' distance, 0 where they meet
+        jk = np.zeros(0, np.int64)
+    else:
+        eg = pd.read_csv(os.path.join(geom_dir, 'edge_gaps.csv')); eg = eg[eg.gap_km <= tol]
+        a, ea, b, eb = (eg[c].values.astype(np.int64) for c in ('i', 'ei', 'j', 'ej'))
+        jk = np.unique(np.concatenate([(a * n + b) * 4 + ea * 2 + eb, (b * n + a) * 4 + eb * 2 + ea]))
     L = np.array(section_areas(fs, lengths=True)); A = np.array(section_areas(fs))
     R, M, Lt, nf, amb, missing = per_rupture(buf, so, parent, keys, vals, jk, n, L, A)
     if missing:
@@ -560,7 +580,7 @@ def main():
         print(s, flush=True); lines.append(s)
     t0 = time.time()
     buf = read_bin(os.path.join(a.run, 'ruptures_all.bin')); so = offsets(buf)
-    R, M, Lt, nf, area = scalars(buf, so, a.geom, a.fault_sections, a.tol)
+    R, M, Lt, nf, area = scalars(buf, so, a.geom, a.fault_sections, a.tol, jumps_on_traces(a.run))
     np.savez(os.path.join(a.run, 'scalars_all.npz'), R_m=R.astype(np.int32), M=M, length_km=Lt, n_faults=nf.astype(np.int16))
     log(f'R and M for {len(R):,} ruptures in {time.time() - t0:.0f} s')
     n = len(R)

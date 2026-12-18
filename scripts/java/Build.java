@@ -1,13 +1,22 @@
 // All-at-once rupture build (2026-12-07, the user's rules). A rupture is a single strand: contiguous runs of subsections
 // on fault sections (parents), joined by fault switches. It starts at any subsection in either direction, grows freely
 // along its fault, and at any subsection may switch to a candidate landing subsection j (with a continuation direction)
-// on a fault it has not visited: within DIST km (15 by default) (OpenSHA 3D surface distance, near.csv); the jump path
+// on a fault it has not visited: within DIST km (15 by default) on the fault traces (2026-12-18; before, OpenSHA's 3D
+// surface distance, near.csv; see JUMP DISTANCES); the jump path
 // (leading edge midpoint -> landing trailing edge midpoint, mid-depth) less than MAXTURN from the pre-jump direction, and
 // less than 90 deg from the post-jump direction (no pivot); both path tests skipped at a junction, where the leading and
 // trailing edges (each top to bottom) come within TOL km of each other (exact, edge_gaps.csv; the path's direction is then
 // mapping noise); post-jump direction less than MAXTURN from the pre-jump direction; and the Coulomb test: pooled median over receiver patches x friction 0..muMax (1.0 in the notebook; optionally tapered) of the dCFF
 // from 1 m slip on every subsection so far > THR MPa (0.1 by default), and also without the last subsection (a jump right after a
 // rupture's first subsection therefore fails: option 1, the user's choice). At least 2 subsections.
+// JUMP DISTANCES (2026-12-18, the user's choice): a jump's distance, for the candidates (DIST), the total jump
+// (totalJumpKm) and the empirical probability, is its distance on the fault traces: the closest approach of the departing
+// and landing subsections' surface traces in map view (trace_dist.csv, exact_geometry.py), 0 within TOL, as Biasi &
+// Wesnousky and Rodriguez Padilla et al. measured steps and gaps. The junction and touching tests and the turn tests stay
+// in 3D (edge_gaps.csv, contacts.csv; the edge midpoints at mid-depth), and 'closest' still picks the pair closest in 3D
+// (near.csv). Before, all were 3D (near.csv's OpenSHA surface distance), and a junction counted 0 toward the total: it now
+// counts its traces' distance, 0 only where they meet. The traces' distance is never shorter than the 3D one (the surfaces
+// hold the traces), so near.csv (3D, to NEAR_KM) holds every pair within DIST on the traces while DIST < NEAR_KM - 1.
 // MINPER (2026-12-07, the user's choice, default 2): at least that many subsections in every fault cluster (all of a
 // smaller fault): no switch, and no rupture recorded, until the current cluster has it.
 // CONNECTION 'closest' (2026-12-07, the user's choice; the notebook's default is now 'bestpair'): one connection per pair of faults and direction of
@@ -68,16 +77,23 @@
 // in place of the relative P (the same _relp.bin). Every step of the walk, each subsection boundary the rupture crosses,
 // passes with
 //   q = exp(-w (1 - g) d/LAM_SS - w g d/LAM_GAP - (1 - w) d/LAM_DS - A/LAM_BEND),
-// w = cos^2(rake) of the departing subsection (mech.csv; its strike-slip share), d the jump distance in km (near.csv's,
-// as the budget counts it: 0 along a fault and at a junction), g the jump's gap share (2026-12-17, the user's choice:
-// strike-slip steps and gaps apart, blended by angle): cos^2 of the angle between the departing subsection's direction of
-// travel and the jump path (its leading edge midpoint to the landing's trailing edge midpoint, mid-depth: the candidate
-// test's), 0 at 90 deg or more (a jump straight ahead, between faults end to end, a gap; sideways or back, between
-// overlapping faults, a step); A the turn (degrees) between the departing subsection's direction of travel and the next
+// w = cos^2(rake) of the departing subsection (mech.csv; its strike-slip share), d the jump distance in km on the fault
+// traces (2026-12-18, the user's choice, as Biasi & Wesnousky and Rodriguez Padilla et al. measured their steps and gaps:
+// trace_dist.csv's closest approach of the two subsections' surface traces in map view, 0 within TOL; 0 along a fault: as
+// the total jump counts it (JUMP DISTANCES); before, near.csv's 3D distance, 0 at a junction), g the jump's gap share (2026-12-17, the user's choice: strike-slip steps and
+// gaps apart, blended by angle): cos^2 of the angle between the departing subsection's direction of travel and the jump
+// path, in map view, from its leading trace end to the landing's trailing trace end (traces.csv; 2026-12-18; before, from
+// edge midpoint to edge midpoint at mid-depth, the candidate test's path), 0 at 90 deg or more (a jump straight ahead,
+// between faults end to end, a gap; sideways or back, between overlapping faults, a step); A the turn (degrees) between the departing subsection's direction of travel and the next
 // one's, charged whatever the mechanism (2026-12-17, the user's choice: dip-slip bends as strike-slip ones; before, w A,
-// dip-slip bends passing, as B&W 2017 find no trend with angle for them). An oblique subsection's decay rates per km are
+// dip-slip bends passing, as B&W 2017 find no trend with angle for them). DS BENDS (2026-12-18 late, the user's choice: 50/50
+// between the two): an optional argument after the length scales (arg 30 after a posterior, arg 33 after four values; 1 when
+// absent) is the weight EBC on dip-slip bends charged; the rest is on their passing, the bend term then w A (the departing
+// subsection's w). One choice for the whole model, so a path's P is its mean over it too: f_BEND(X_BEND) is replaced by
+// EBC f_BEND(X_BEND) + (1 - EBC) f_BEND(X_BEND_SS), X_BEND_SS = sum w A (the same lambda draw in both). An oblique subsection's decay rates per km are
 // its shares' weighted means of the strike-slip and dip-slip rates (2026-12-16, the user's choice, in place of mixing the
-// two q); dip-slip jumps are charged LAM_DS whole, gap or step (no dip-slip gap data). So a step along a fault is charged
+// two q); dip-slip jumps are charged LAM_DS whole, gap or step (no dip-slip gap data; normal and reverse pooled: B&W's
+// reverse steps have two stops, 2026-12-18, the user's choice). So a step along a fault is charged
 // its bend, a jump its distance and its turn; along the rupture's first fault section too. A path's P is the product over its steps
 // (stopping is not modelled: the inversion sets how far a rupture runs): exp(-X_SS/LAM_SS - X_DS/LAM_DS -
 // X_BEND/LAM_BEND - X_GAP/LAM_GAP), its exposures X_SS = sum w (1 - g) d, X_DS = sum (1 - w) d, X_BEND = sum A, X_GAP =
@@ -85,8 +101,9 @@
 // f_SS(X_SS) f_DS(X_DS) f_BEND(X_BEND) f_GAP(X_GAP), f(X) = sum over the posterior's rows of weight exp(-X/lambda) (exact;
 // ln f tabulated at 0.01 km and 0.1 deg to 400 km and 7200 deg, linear between, the sum itself beyond). A rupture's P is
 // the highest over the paths that build it; that path's exposures are written beside it (OUT with .bin replaced by
-// _pexp.bin: per rupture, in its order, four big-endian doubles X_SS km, X_DS km, X_BEND deg, X_GAP km; three, without
-// X_GAP, from 2026-12-16 to 12-17, when gaps were charged as steps and X_BEND was sum w A; at equal P the smaller exposures, X_SS first), from
+// _pexp.bin: per rupture, in its order, five big-endian doubles X_SS km, X_DS km, X_BEND deg, X_GAP km, X_BEND_SS deg
+// (X_BEND_SS since 2026-12-18 late; four before; with 3D
+// distances and the mid-depth gap share until 2026-12-18; three, without X_GAP, from 2026-12-16 to 12-17, when gaps were charged as steps and X_BEND was sum w A; at equal P the smaller exposures, X_SS first), from
 // which its P at any length scales follows. The connection rules (stress test, ranking, budget) are unchanged; the
 // scores are not used.
 // TOL (2026-12-07, the user's choice 0.15 km): one mapping tolerance for both the junction test and NOINDIRECT: closer than this,
@@ -118,14 +135,9 @@
 // (fewer where the fault, or the subset, ends first), their patches pooled into one median, as if one receiver. A landing's
 // score then depends on its continuation direction: 'bestpair' and 'beststress' rank a landing by the higher of its
 // directions' scores (those that pass) and keep only the directions that pass; a jump test still counts once per landing.
-// WIDTH_RULE (2026-12-11, the user's request; arg 26: a widths file, id,width_km,length_km, or 'none'; arg 27: the mode).
-// Down-dip widths (LowDepth - UpDepth) / sin(dip) and trace lengths as section_areas.py computes them.
-// 'total' (default; no free parameter): after the walk, in the best-path pass, a rupture (a set of subsections)
-// is removed when its smallest total jump distance exceeds its own length-weighted mean width, sum(L W) / sum(L) over its
-// subsections (in increasing id order). Not checked during the walk, so the set need not be prefix-closed; the walk's
-// budget is capped at the widest subsection of the subset, past which no rupture can pass (exact: the set is unchanged).
-// 'single': a jump that adds distance (not at a junction) may be no longer than the down-dip width of the subsection it
-// departs from, checked where the jump budget is (under selectall, on the crossing chosen); totalJumpKm bounds the total.
+// WIDTH_RULE (2026-12-11 to 12-18, retired by the user; args 26-27 are placeholders since, 'none total'): 'total' removed a
+// rupture whose smallest total jump exceeded its length-weighted mean down-dip width; 'single' bounded each jump by the
+// departing subsection's width.
 // Stiffness (2026-12-08): every pair is stored as raw (sum tau, sum sigma) per receiver patch, with no patch-pair cap (see
 // Stiff.java); a cache with capped pairs (made before 2026-12-08) is refused.
 import java.io.*; import java.util.*; import java.util.concurrent.*; import java.util.concurrent.atomic.*;
@@ -157,11 +169,9 @@ public class Build {
   static final boolean CACHESUMS = !"false".equals(System.getProperty("cachesums"));
   static long[] WPRE;   // WPRE[k]: the friction weights of values 0..k-1 (1 each without a taper)   // experimental (2026-12-08): bestpair/beststress choose among every candidate, then the budget prunes
   static int[][][] RUN; static boolean[][] RUNOK; static int RECV_MAX = 1;   // RUN[j][e]: the receivers scored for a landing on j continuing in direction e (one shared array when just j); RUNOK: all have stiffness
-  static double[] WIDM, LENW;   // WIDTH_RULE: each subsection's down-dip width, metres (null: off), and trace length, km
-  static long nWDrop = 0;       // WIDTH_RULE 'total': ruptures removed in the best-path pass
-  static boolean WIDSINGLE = false;   // WIDTH_RULE 'single': each jump within the width (default 'total': the total so far)
-  static long CUMJUMP_M = Long.MAX_VALUE;   // the most a rupture may jump in total, metres (the sum of its jumps' near.csv distances); no limit by default
-  static int[][][] candM;           // candM[s][d][q/3]: the jump distance (near.csv, metres) of cand[s][d]'s entry q; 0 at a junction
+  static long CUMJUMP_M = Long.MAX_VALUE;   // the most a rupture may jump in total, metres (the sum of its jumps' distances on the traces, 2026-12-18); no limit by default
+  static int[][][] candM;           // candM[s][d][q/3]: the jump distance of cand[s][d]'s entry q on the traces (trace_dist.csv, metres; 0 within TOL; 2026-12-18; before, near.csv's 3D, 0 at a junction)
+  static Map<Long, Integer> TRM;    // the traces' distance per pair of subsections (both ways), metres, 0 within TOL
   static double[][] U;                 // unit forward (increasing index) travel vector of each subsection
   static int[] tpar; static boolean[][] TOUCH;   // tpar: each subsection's fault section, 0..; TOUCH: the touching set as a table
   static int[] pidx; static float[][] KP;   // fault section index; Kagan angle between fault sections (one mechanism each)
@@ -174,11 +184,15 @@ public class Build {
   static double[] AREA;                 // each subsection's area, km2 (the conserved probability's slip)
   static double[][] PA, PN, PSV;        // per subsection: its P axis (the conserved probability's prestress), normal and slip vector
   static boolean PEMP = false; static String PPOST = null;   // the empirical probability (arg 28), and its posterior file (null: one value each, args 29-31)
-  static final int NE = 4;              // the empirical probability's length scales and exposures: SS km, DS km, BEND deg, GAP km
+  static final int NE = 4;              // the empirical probability's length scales: SS km, DS km, BEND deg, GAP km
+  static final int NX = 5;              // its exposures: X_SS km, X_DS km, X_BEND deg, X_GAP km, X_BEND_SS deg (sum w A; 2026-12-18 late)
+  static double EBC = 1.0;              // the weight on dip-slip bends charged (DS BENDS; 2026-12-18 late); 1 - EBC on their passing
   static double[][] ELAM = new double[NE][], ELW = new double[NE][];   // per length scale: the posterior's lambdas and ln weights (one row of ln weight 0 without a posterior)
   static double[][] ETAB = new double[NE][]; static final double[] EH = {0.01, 0.01, 0.1, 0.01}, EXMAX = {400, 400, 7200, 400};   // ln f tabulated, its spacing and range
   static final String[] EPAR = {"lam_ss_km", "lam_ds_km", "lam_bend_deg", "lam_gap_km"};
   static double[] WSS;                  // the empirical probability: each subsection's strike-slip share, cos^2(rake)
+  static double[][] TS, TE;             // the empirical probability: each subsection's trace ends, first and last (traces.csv: km east, north)
+  static double[][][] candG;        // the empirical probability: per candidate (as candM), the jump's gap share
   static AtomicLong nTests = new AtomicLong(), nPass = new AtomicLong(), nEmit = new AtomicLong(), nImproved = new AtomicLong();
   static long maxEmit; static long deadline;
 
@@ -191,10 +205,10 @@ public class Build {
   static double[] trail(int s, int d) { return d==0 ? Sx[s] : Ex[s]; }
 
   public static void main(String[] a) throws Exception {
-    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom] [cff|shear_or_unclamping|cff_01] [distance 0 0 none coulomb] [subsection|minimum] [widths.csv|none] [total|single] [relative|conserved areas.csv (M0 dsig | nodes.csv)|empirical (lamSS lamDS lamBend | posterior.csv)]
+    // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom] [cff|shear_or_unclamping|cff_01] [distance 0 0 none coulomb] [subsection|minimum] [widths.csv|none] [total|single] [relative|conserved areas.csv (M0 dsig | nodes.csv)|empirical (lamSS lamDS lamBend lamGap | posterior.csv) [dsBendCharged]]
     // (args 20-24 are placeholders since 2026-12-14, JUMP_LIMIT 'stress' and 'cff_01_C' removed: distance 0 0 none coulomb)
     // taperFrom: the friction from which each value's weight in the pooled median falls linearly to 0 at muMax (0 or absent: no taper)
-    // distKm: the farthest single jump (candidate landings); totalJumpKm: the most a rupture may jump in total (0 or absent: no limit)
+    // distKm: the farthest single jump (candidate landings); totalJumpKm: the most a rupture may jump in total (0 or absent: no limit); both on the fault traces (2026-12-18)
     // dir: the geometry cache (geom2, near, contacts, edge_gaps, kagan, mech); stiffDir: the stiffness cache (stiff_*.bin; default dir)
     String dir = a[0]; String subsetFile = a[1]; maxEmit = Long.parseLong(a[2]); int nth = Integer.parseInt(a[3]);
     deadline = System.currentTimeMillis() + (long)(Double.parseDouble(a[4])*60000); String outFile = a[5];
@@ -204,9 +218,7 @@ public class Build {
     if (a.length > 20 && !a[20].equals("distance")) throw new IllegalArgumentException("jump limit must be distance (JUMP_LIMIT 'stress' was removed on 2026-12-14): "+a[20]);
     if (a.length > 25) { if (a[25].equals("minimum")) LANDMIN = true; else if (!a[25].equals("subsection"))
       throw new IllegalArgumentException("landing receiver must be subsection or minimum: "+a[25]); }
-    if (a.length > 26 && !a[26].equals("none")) {
-      WIDM = readColumn(a[26], "widths", 1); for (int i=0;i<WIDM.length;i++) WIDM[i] *= 1000; LENW = readColumn(a[26], "widths", 2);
-      if (a.length > 27) { if (a[27].equals("single")) WIDSINGLE = true; else if (!a[27].equals("total")) throw new IllegalArgumentException("width rule must be total or single: "+a[27]); } }
+    if (a.length > 26 && !a[26].equals("none")) throw new IllegalArgumentException("the width rule was retired on 2026-12-18 (args 26-27: none total): "+a[26]);
     if (a.length > 28) { if (a[28].equals("conserved")) PCONS = true; else if (a[28].equals("empirical")) PEMP = true; else if (!a[28].equals("relative"))
         throw new IllegalArgumentException("probability must be relative, conserved or empirical: "+a[28]);
       if (PEMP) { if (a.length < 30 || (a.length < 33 && !a[29].endsWith(".csv")))
@@ -215,7 +227,10 @@ public class Build {
         if (a[29].endsWith(".csv")) { PPOST = a[29]; readPosterior(a[29]); }
         else for (int p=0;p<NE;p++) { double l = Double.parseDouble(a[29+p]);
           if (!(l > 0) || Double.isInfinite(l)) throw new IllegalArgumentException("empirical probability: the length scales must be > 0: "+a[29+p]);
-          ELAM[p] = new double[]{l}; ELW[p] = new double[]{0.0}; } }
+          ELAM[p] = new double[]{l}; ELW[p] = new double[]{0.0}; }
+        int ia = a[29].endsWith(".csv") ? 30 : 33;   // DS BENDS: the weight on dip-slip bends charged (absent: 1)
+        if (a.length > ia) { EBC = Double.parseDouble(a[ia]);
+          if (!(EBC >= 0 && EBC <= 1)) throw new IllegalArgumentException("empirical probability: the weight on dip-slip bends charged must be in [0, 1]: "+a[ia]); } }
       if (PCONS) { if (a.length < 31 || (a.length < 32 && !a[30].endsWith(".csv")))
           throw new IllegalArgumentException("conserved probability: args 29-31 (areas file, M0, dsig) or 29-30 (areas file, nodes file .csv)");
         if (!CONNECTION.equals("bestpair")) throw new IllegalArgumentException("the conserved probability needs CONNECTION bestpair");
@@ -228,9 +243,8 @@ public class Build {
         else { PM0 = new double[]{Double.parseDouble(a[30])}; PDSIG = new double[]{Double.parseDouble(a[31])}; } } }
     System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? "; no indirect paths (non-consecutive faults may not touch"+(CONNECTION.equals("bestpair") ? "; no detour: no landing on a fault that an earlier fault's plan crossed to directly in less jump distance" : "")+")" : "")+"; mapping tolerance "+TOL+" km (junctions, touching)"
         +(SELECTALL ? "; selectall: bestpair and beststress choose each fault's landing among all candidates, the jump budget then applied" : ""));
-    System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km (a junction jump counts 0)" : "; no total jump limit"));
-    if (WIDM != null) System.out.println(WIDSINGLE ? "width rule (single): a jump may be no longer than the departure subsection's down-dip width"
-        : "width rule (total): a rupture is removed when its total jump distance exceeds its length-weighted mean down-dip width");
+    System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km" : "; no total jump limit"));
+    System.out.println("jump distances on the fault traces (trace_dist.csv: the closest approach of the two traces in map view, 0 within the mapping tolerance): the candidates, the total jump and the empirical probability; the junction and touching tests and the turn tests in 3D");
     NMU = (int)Math.round(Double.parseDouble(a[6])*100) + 1;
     if (NMU > NM || NMU < 2) throw new IllegalArgumentException("muMax must be in 0.01..1.0 (the friction grid: 0..1.0, step 0.01): "+a[6]);
     if (a.length > 18 && Double.parseDouble(a[18]) > 0 && Math.round(Double.parseDouble(a[18])*100) >= NMU-1)
@@ -260,7 +274,6 @@ public class Build {
       C[i] = new double[]{Double.parseDouble(t[3]),Double.parseDouble(t[4]),Double.parseDouble(t[5])};
       Sx[i] = new double[]{Double.parseDouble(t[6]),Double.parseDouble(t[7]),Double.parseDouble(t[8])};
       Ex[i] = new double[]{Double.parseDouble(t[9]),Double.parseDouble(t[10]),Double.parseDouble(t[11])}; }
-    if (WIDM != null && WIDM.length != n) throw new IllegalStateException("widths: "+WIDM.length+" rows for "+n+" subsections");
     for (int i=0;i<n;i++) { prevS[i] = (i>0 && parent[i-1]==parent[i]) ? i-1 : -1; nextS[i] = (i<n-1 && parent[i+1]==parent[i]) ? i+1 : -1; }
     parentSize = new int[n]; { Map<Integer,Integer> ps = new HashMap<>(); for (int i=0;i<n;i++) ps.merge(parent[i],1,Integer::sum);
       for (int i=0;i<n;i++) parentSize[i] = ps.get(parent[i]); }
@@ -268,15 +281,14 @@ public class Build {
     if (!subsetFile.equals("all")) { Arrays.fill(inSubset, false); Set<Integer> ps = new HashSet<>();
       for (String l : java.nio.file.Files.readAllLines(new File(subsetFile).toPath())) if (!l.isBlank()) ps.add(Integer.parseInt(l.trim()));
       for (int i=0;i<n;i++) inSubset[i] = ps.contains(parent[i]); }
-    if (WIDM != null && !WIDSINGLE) {   // no rupture with a total jump past the widest subsection can pass: the walk's budget, capped there
-      double mx = 0; for (int i=0;i<n;i++) if (inSubset[i]) mx = Math.max(mx, WIDM[i]);
-      long cap = (long)Math.floor(mx); if (cap < CUMJUMP_M) CUMJUMP_M = cap;
-      System.out.println("width rule (total): the walk's total jump distance capped at "+(cap/1000.0)+" km (the widest subsection)"); }
-    // candidate switches
+    loadTraces(dir);
+    // candidate switches: near.csv's pairs (in its order) within DIST on the traces (2026-12-18); dm the 3D distance ('closest' ranks by it)
     List<List<int[]>> nb = new ArrayList<>(); for (int i=0;i<n;i++) nb.add(new ArrayList<>());
+    long distM = Math.round(DIST*1000);
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/near.csv"))) { br.readLine(); String l;
-      while ((l=br.readLine())!=null) { String[] t=l.split(","); if (Double.parseDouble(t[2]) > DIST) continue;
-        int i=Integer.parseInt(t[0]), j=Integer.parseInt(t[1]); int dm = (int)Math.round(Double.parseDouble(t[2])*1000);   // metres
+      while ((l=br.readLine())!=null) { String[] t=l.split(",");
+        int i=Integer.parseInt(t[0]), j=Integer.parseInt(t[1]); if (traceM(i, j) > distM) continue;
+        int dm = (int)Math.round(Double.parseDouble(t[2])*1000);   // metres
         nb.get(i).add(new int[]{j, dm}); nb.get(j).add(new int[]{i, dm}); } }
     // exact contacts (exact_geometry.py): touching fault sections, and junction edge pairs, within TOL
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/contacts.csv"))) { br.readLine(); String l;
@@ -326,9 +338,10 @@ public class Build {
     candM = new int[n][2][];
     for (int s=0;s<n;s++) for (int d=0;d<2;d++) { int[] cl = cand[s][d]; List<Integer> f2 = new ArrayList<>(), m2 = new ArrayList<>();
       for (int q=0;q<cl.length;q+=4) { all++; long key = ((long)parent[s]*2 + d)*1000003L + parent[cl[q]];
-        if (!CONNECTION.equals("closest") || cl[q+3] == best.get(key)) { f2.add(cl[q]); f2.add(cl[q+1]); f2.add(cl[q+2]); m2.add(cl[q+2] == 1 ? 0 : cl[q+3]); kept++; } }   // a junction jump counts 0 toward the total (mapping noise)
+        if (!CONNECTION.equals("closest") || cl[q+3] == best.get(key)) { f2.add(cl[q]); f2.add(cl[q+1]); f2.add(cl[q+2]); m2.add(traceM(s, cl[q])); kept++; } }   // the jump on the traces (2026-12-18; 0 within TOL; before, 3D, 0 at a junction)
       cand[s][d] = f2.stream().mapToInt(Integer::intValue).toArray(); candM[s][d] = m2.stream().mapToInt(Integer::intValue).toArray(); }
     System.out.printf("connections kept: %d of %d candidate landings (%d fault pairs x directions)%n", kept, all, best.size());
+    if (PEMP) setupGapShares();
     System.out.println("candidate pairs (x direction) left out by the Kagan limit: "+kagOut);
     System.out.printf("candidate landings (subsection x direction, landing x direction) left out by the turn limits, of the pairs within the Kagan limit: %d (jump path %.0f deg or more from the direction of travel %d, post-jump direction %.0f deg or more from it %d, pivot of 90 deg or more %d; one landing may fail several)%n",
         turnOut, MAXTURN, turnPath, MAXTURN, turnDir, turnPivot);
@@ -346,7 +359,8 @@ public class Build {
         StringBuilder sb = new StringBuilder("parameter nodes (M0 MPa, dsig MPa, weight):");
         for (int k=0;k<PK;k++) sb.append(String.format(" (%s, %s, %.6g)", PM0[k], PDSIG[k], PW[k])); System.out.println(sb); } }
     if (PEMP) { setupEmpirical(dir);
-      String f = "each step's q = exp(-w (1 - g) d/lamSS - w g d/lamGap - (1 - w) d/lamDS - A/lamBend), w = cos^2(rake) of the departing subsection, d the jump distance (km; 0 along a fault and at a junction), g its gap share (cos^2 of the jump path's angle from the direction of travel, 0 from 90 deg), A the turn between the directions of travel (deg); every subsection boundary, the first fault section's included; a path's P the product, exp(-X_SS/lamSS - X_DS/lamDS - X_BEND/lamBend - X_GAP/lamGap)";
+      String f = "each step's q = exp(-w (1 - g) d/lamSS - w g d/lamGap - (1 - w) d/lamDS - A/lamBend), w = cos^2(rake) of the departing subsection, d the jump distance on the fault traces (km; their closest approach in map view, 0 within the mapping tolerance; 0 along a fault), g its gap share (cos^2 of the angle between the direction of travel and the path from the leading trace end to the landing's trailing one, 0 from 90 deg), A the turn between the directions of travel (deg); every subsection boundary, the first fault section's included; a path's P the product, exp(-X_SS/lamSS - X_DS/lamDS - X_BEND/lamBend - X_GAP/lamGap)"
+          + (EBC < 1 ? String.format("; dip-slip bends charged with weight %s and passing with weight %s: exp(-X_BEND/lamBend) replaced by the weighted mean of it and exp(-X_BEND_SS/lamBend), X_BEND_SS = sum w A", EBC, 1 - EBC) : "");
       if (PPOST == null) System.out.println("probability: empirical: "+f+"; lamSS "+ELAM[0][0]+" km, lamDS "+ELAM[1][0]+" km, lamBend "+ELAM[2][0]+" deg, lamGap "+ELAM[3][0]+" km");
       else System.out.println("probability: empirical: "+f+"; its mean over the length scales' posterior ("+new File(PPOST).getName()+": "
           +ELAM[0].length+", "+ELAM[1].length+", "+ELAM[2].length+", "+ELAM[3].length+" rows; medians "+String.format("%.4g km, %.4g km, %.4g deg, %.4g km", emedian(0), emedian(1), emedian(2), emedian(3))+")"); }
@@ -369,7 +383,7 @@ public class Build {
     // each set of subsections is stored once, by the path that builds it with the smallest total jump distance (the
     // highest P; 2026-12-09: the first path to arrive depended on the order of exploration and on thread timing). Paths are
     // written to a temporary file when their set is new or improves on its best so far, then one pass keeps each set's best.
-    LongMin seen = new LongMin(1<<24, PCONS ? PK : 1, PEMP ? NE : 0);
+    LongMin seen = new LongMin(1<<24, PCONS ? PK : 1, PEMP ? NX : 0);
     File tmp = outFile.equals("none") ? null : new File(outFile+".paths.tmp");
     DataOutputStream out = tmp == null ? null : new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp), 1<<20));
     AtomicInteger nextStart = new AtomicInteger(); long t0 = System.currentTimeMillis();
@@ -394,7 +408,7 @@ public class Build {
       String nFile = (outFile.endsWith(".bin") ? outFile.substring(0, outFile.length()-4) : outFile) + "_pnodes.bin";
       String xFile = (outFile.endsWith(".bin") ? outFile.substring(0, outFile.length()-4) : outFile) + "_pexp.bin";
       boolean nodes = relp && PCONS && PK > 1; float[] fb = new float[PK]; double[] nSum = new double[PK];
-      boolean expo = relp && PEMP; double[] xb = new double[NE]; double pMed = 0; double[] xMax = new double[NE];
+      boolean expo = relp && PEMP; double[] xb = new double[NX]; double pMed = 0; double[] xMax = new double[NX];
       try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(tmp), 1<<20));
            DataOutputStream fin = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(outFile), 1<<20));
            DataOutputStream pout = relp ? new DataOutputStream(new BufferedOutputStream(new FileOutputStream(pFile), 1<<20)) : null;
@@ -403,27 +417,26 @@ public class Build {
         short[] buf = new short[4096];
         while (true) { long key; try { key = in.readLong(); } catch (EOFException e) { break; }
           long cm = in.readLong(); int L = in.readShort(); for (int q=0;q<L;q++) buf[q] = in.readShort(); nPaths++;
-          if (seen.take(key, cm)) { if (WIDM != null && !WIDSINGLE && cm > meanWidthM(buf, L)) { nWDrop++; continue; }   // WIDTH_RULE 'total'
+          if (seen.take(key, cm)) {
             nKept++; fin.writeShort(L); for (int q=0;q<L;q++) fin.writeShort(buf[q]);
             if (pout != null) { double pr = seen.pOf(key); pout.writeDouble(pr); pSum += pr; if (pr == 0) pZero++; }
             if (nout != null) { seen.nodesOf(key, fb); for (int k=0;k<PK;k++) { nout.writeFloat(fb[k]); nSum[k] += Math.pow(10, fb[k]); } }
-            if (xout != null) { seen.exposuresOf(key, xb); for (int k=0;k<NE;k++) { xout.writeDouble(xb[k]); xMax[k] = Math.max(xMax[k], xb[k]); }
-              pMed += Math.exp(-xb[0]/emedian(0) - xb[1]/emedian(1) - xb[2]/emedian(2) - xb[3]/emedian(3)); } } } }
+            if (xout != null) { seen.exposuresOf(key, xb); for (int k=0;k<NX;k++) { xout.writeDouble(xb[k]); xMax[k] = Math.max(xMax[k], xb[k]); }
+              pMed += Math.exp(-xb[0]/emedian(0) - xb[1]/emedian(1) - xb[3]/emedian(3))
+                * (EBC * Math.exp(-xb[2]/emedian(2)) + (1 - EBC) * Math.exp(-xb[4]/emedian(2))); } } } }
       if (relp) System.out.printf("%s P: sum %.4f over %d ruptures, %d with P = 0 (%s)%n", PCONS ? (nodes ? "conserved (the nodes' weighted mean)" : "conserved") : PEMP ? (PPOST != null ? "empirical (the posterior mean)" : "empirical") : "relative Coulomb", pSum, nKept, pZero, pFile);
-      if (expo) System.out.printf("empirical P at the posterior medians (lamSS %.4g km, lamDS %.4g km, lamBend %.4g deg, lamGap %.4g km): sum %.4f; the largest exposures X_SS %.2f km, X_DS %.2f km, X_BEND %.1f deg, X_GAP %.2f km (%s)%n",
-          emedian(0), emedian(1), emedian(2), emedian(3), pMed, xMax[0], xMax[1], xMax[2], xMax[3], new File(xFile).getName());
+      if (expo) System.out.printf("empirical P at the posterior medians (lamSS %.4g km, lamDS %.4g km, lamBend %.4g deg, lamGap %.4g km): sum %.4f; the largest exposures X_SS %.2f km, X_DS %.2f km, X_BEND %.1f deg, X_GAP %.2f km, X_BEND_SS %.1f deg (%s)%n",
+          emedian(0), emedian(1), emedian(2), emedian(3), pMed, xMax[0], xMax[1], xMax[2], xMax[3], xMax[4], new File(xFile).getName());
       if (nodes) { StringBuilder sb = new StringBuilder("conserved P at each node (from the float log10 values, "+new File(nFile).getName()+"): sums");
         for (int k=0;k<PK;k++) sb.append(String.format(" %.4f", nSum[k])); System.out.println(sb); }
       if (!tmp.delete()) System.err.println("could not delete "+tmp);
-      if (nKept + nWDrop != nUnique.get()) throw new IllegalStateException("best-path pass kept "+nKept+" and removed "+nWDrop+" of "+nUnique.get()+" ruptures"); }
+      if (nKept != nUnique.get()) throw new IllegalStateException("best-path pass kept "+nKept+" of "+nUnique.get()+" ruptures"); }
     System.out.printf("starts done %d/%d; emitted %d, unique %d; jump tests %d, passed %d; %.0f s%n", Math.min(nextStart.get(),2*n), 2*n,
         nEmit.get(), nUnique.get(), nTests.get(), nPass.get(), (System.currentTimeMillis()-t0)/1000.0);
     System.out.println("best paths: "+nImproved.get()+" ruptures found again by a path with a smaller total jump"+(out != null ? " ("+nPaths+" paths written, "+nKept+" kept)" : ""));
     if (CONNECTION.equals("bestpair")) { long[] sw = new long[7]; synchronized (walkers) { for (Walker w : walkers) for (int k=0;k<7;k++) sw[k] += w.sw[k]; }
       System.out.printf("switch options in the walk ('bestpair' plans: a rupture so far x a departure subsection x a landing subsection and direction, within the setup's limits): %d considered, %d passed; rejected against the rupture so far by the turn limit (some subsection's direction) %d, the Kagan limit (some fault section's) %d, both %d; an earlier fault touched (no indirect paths) %d; the detour rule (where the others pass) %d. Each rejection stops every rupture that would grow through it%n",
           sw[0], sw[6], sw[2], sw[3], sw[4], sw[1], sw[5]); }
-    if (WIDM != null && !WIDSINGLE) System.out.println(out != null ? "width rule (total): "+nWDrop+" of "+nUnique.get()+" ruptures removed (total jump past their mean down-dip width)"
-        : "width rule (total): not applied (no output file)");
     long peak = 0;   // (2026-12-15) the heap's use: each pool's peak, summed (an upper bound on the whole heap's peak)
     for (java.lang.management.MemoryPoolMXBean b : java.lang.management.ManagementFactory.getMemoryPoolMXBeans())
       if (b.getType() == java.lang.management.MemoryType.HEAP) peak += b.getPeakUsage().getUsed();
@@ -451,13 +464,40 @@ public class Build {
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/mech.csv"))) { br.readLine(); String l;
       while ((l=br.readLine())!=null) { String[] t=l.split(","); double c = Math.cos(Math.toRadians(Double.parseDouble(t[3]))); WSS[Integer.parseInt(t[0])] = c*c; } }
     for (int i=0;i<n;i++) if (Double.isNaN(WSS[i])) throw new IllegalStateException("mech.csv has no mechanism for subsection "+i); }
+  // the jumps on the fault traces (2026-12-18): each subsection's trace ends (traces.csv), and per pair the closest
+  // approach of their traces (trace_dist.csv, metres; 0 within TOL)
+  static void loadTraces(String dir) throws IOException {
+    TS = new double[n][]; TE = new double[n][];
+    if (!new File(dir+"/traces.csv").exists()) throw new IllegalStateException(dir+" has no traces.csv: a geometry cache from before 2026-12-18");
+    try (BufferedReader br = new BufferedReader(new FileReader(dir+"/traces.csv"))) { br.readLine(); String l;
+      while ((l=br.readLine())!=null) { String[] t=l.split(","); int i = Integer.parseInt(t[0]);
+        TS[i] = new double[]{Double.parseDouble(t[1]), Double.parseDouble(t[2])}; TE[i] = new double[]{Double.parseDouble(t[3]), Double.parseDouble(t[4])}; } }
+    for (int i=0;i<n;i++) if (TS[i] == null) throw new IllegalStateException("traces.csv has no trace for subsection "+i);
+    TRM = new HashMap<>();
+    try (BufferedReader br = new BufferedReader(new FileReader(dir+"/trace_dist.csv"))) { br.readLine(); String l;
+      while ((l=br.readLine())!=null) { String[] t=l.split(","); double km = Double.parseDouble(t[2]);
+        int i=Integer.parseInt(t[0]), j=Integer.parseInt(t[1]); int m = km <= TOL ? 0 : (int)Math.round(km*1000); TRM.put((long)i*n+j, m); TRM.put((long)j*n+i, m); } } }
+  static int traceM(int s, int j) { Integer m = TRM.get((long)s*n+j);
+    if (m == null) throw new IllegalStateException("trace_dist.csv has no distance for subsections "+s+" and "+j+": the geometry cache is incomplete");
+    return m; }
+  // the empirical probability (2026-12-18): per candidate (s, d, its q-th landing j, e), the jump's gap share from the trace
+  // ends (0 for a jump of 0)
+  static void setupGapShares() {
+    candG = new double[n][2][]; long nz = 0, nTol = 0;
+    for (int s=0;s<n;s++) for (int d=0;d<2;d++) { int[] cl = cand[s][d]; int k = cl.length/3; candG[s][d] = new double[k];
+      for (int q=0;q<cl.length;q+=3) { int j = cl[q], e = cl[q+1], m = candM[s][d][q/3];
+        candG[s][d][q/3] = m > 0 ? gapShare(s, d, j, e) : 0; if (m > 0) nz++; else nTol++; } }
+    System.out.println("candidate landings on the fault traces: "+nz+" apart, "+nTol+" within the mapping tolerance (0)"); }
   // the turn (degrees) from s's direction of travel (d) to j's (e): travel() and ang() as the candidate tests compute them
   static double turn(int s, int d, int j, int e) { return ang(travel(s, d), travel(j, e)); }
-  // a jump's gap share (2026-12-17): cos^2 of the angle between s's direction of travel (d) and the jump path (s's leading
-  // edge midpoint to j's trailing edge midpoint, e: the candidate test's), 0 at 90 deg or more (and for a path of length 0)
-  static double gapShare(int s, int d, int j, int e) { double[] v = travel(s, d), p = sub(trail(j, e), lead(s, d));
-    double nv = norm(v), np = norm(p); if (!(nv > 0) || !(np > 0)) return 0;
-    double c = (v[0]*p[0] + v[1]*p[1] + v[2]*p[2]) / (nv * np); return c > 0 ? c * c : 0; }
+  // a jump's gap share (2026-12-17): cos^2 of the angle between s's direction of travel (d) and the jump path, 0 at 90
+  // deg or more (and for a path of length 0); since 2026-12-18 in map view on the traces: s's trace from its first point
+  // to its last (d 0) or back (d 1), the path from its leading trace end to j's trailing one (e); before, the edge
+  // midpoints at mid-depth (the candidate test's path)
+  static double gapShare(int s, int d, int j, int e) { double[] ls = d==0 ? TE[s] : TS[s], fs = d==0 ? TS[s] : TE[s], tj = e==0 ? TS[j] : TE[j];
+    double[] v = {ls[0]-fs[0], ls[1]-fs[1]}, p = {tj[0]-ls[0], tj[1]-ls[1]};
+    double nv = Math.hypot(v[0], v[1]), np = Math.hypot(p[0], p[1]); if (!(nv > 0) || !(np > 0)) return 0;
+    double c = (v[0]*p[0] + v[1]*p[1]) / (nv * np); return c > 0 ? c * c : 0; }
   // the empirical probability's posterior (2026-12-16): rows param,lambda,weight (lambda > 0, weight > 0, per param
   // normalised here), each of EPAR present; then ln f tabulated
   static void readPosterior(String f) throws IOException {
@@ -485,8 +525,11 @@ public class Build {
     double[] T = ETAB[p]; if (X > EXMAX[p]) return lnfSum(p, X);
     double u = X / EH[p]; int i = (int)u; if (i >= T.length - 1) i = T.length - 2; double fr = u - i;
     return T[i] + fr * (T[i+1] - T[i]); }
-  // a path's P from its exposures x[o..o+NE)
-  static double pOfX(double[] x, int o) { return Math.exp(lnf(0, x[o]) + lnf(1, x[o+1]) + lnf(2, x[o+2]) + lnf(3, x[o+3])); }
+  // a path's P from its exposures x[o..o+NX); DS BENDS (EBC < 1): the bend factor the weighted mean of f_BEND(X_BEND) and
+  // f_BEND(X_BEND_SS), in logs (log-sum-exp); with EBC 1, as before, to the bit
+  static double pOfX(double[] x, int o) { double b = lnf(2, x[o+2]);
+    if (EBC < 1) { double b2 = lnf(2, x[o+4]), m = Math.max(b, b2); b = m + Math.log(EBC * Math.exp(b - m) + (1 - EBC) * Math.exp(b2 - m)); }
+    return Math.exp(lnf(0, x[o]) + lnf(1, x[o+1]) + b + lnf(3, x[o+3])); }
   // the posterior's median lambda of length scale p (the first row whose cumulative weight reaches 0.5; rows in file order)
   static double emedian(int p) { double c = 0; for (int k=0;k<ELAM[p].length;k++) { c += Math.exp(ELW[p][k]); if (c >= 0.5) return ELAM[p][k]; } return ELAM[p][ELAM[p].length-1]; }
   static void setupPrestress(String dir) throws IOException {
@@ -553,9 +596,6 @@ public class Build {
       o += L; }
     return o; }
   // the section areas file (section_areas.py: id,area_km2 rows in id order, a header first)
-  // WIDTH_RULE 'total': a rupture's length-weighted mean down-dip width, metres, summed in increasing subsection order
-  static double meanWidthM(short[] p, int L) { int[] s = new int[L]; for (int q=0;q<L;q++) s[q] = p[q]; Arrays.sort(s);
-    double lw = 0, l = 0; for (int x : s) { lw += LENW[x] * WIDM[x]; l += LENW[x]; } return lw / l; }
   static double[] readColumn(String f, String what, int col) throws IOException {   // column col of a csv of id,... (one header line), ids 0, 1, ...
     List<String> al = java.nio.file.Files.readAllLines(new File(f).toPath()); List<Double> av = new ArrayList<>();
     for (String l : al.subList(1, al.size())) if (!l.isBlank()) { String[] t = l.split(","); if (Integer.parseInt(t[0]) != av.size()) throw new IllegalStateException(what+" out of order at "+t[0]); av.add(Double.parseDouble(t[col])); }
@@ -691,11 +731,12 @@ public class Build {
     double[] pAt = new double[4096];  // P of path[0..q] (bestpair; relative, or the conserved nodes' weighted mean): set by the walk after each push
     double[] pK = new double[4096*PK];   // the conserved probability: path[0..q]'s P at each parameter node, pK[q*PK + k]
     double[] fcK = new double[PK]; float[] fv = new float[PK];   // continuing's factor at each node (used at once); a path's log10 P per node (emit)
-    double[] xAt = new double[4096*NE];   // the empirical probability: path[0..q]'s exposures X_SS, X_DS, X_BEND, X_GAP at xAt[NE q..NE q+NE)
-    // the empirical probability: path[0..len-1]'s exposures and P from path[0..len-2]'s and the step from s, dm metres (0
-    // along a fault, at a junction), turning A degrees, gap share g
-    void expStep(int s, long dm, double A, double g) { int o = (len-1)*NE, b = (len-2)*NE; double dk = dm / 1000.0, w = WSS[s];
+    double[] xAt = new double[4096*NX];   // the empirical probability: path[0..q]'s exposures X_SS, X_DS, X_BEND, X_GAP, X_BEND_SS at xAt[NX q..NX q+NX)
+    // the empirical probability: path[0..len-1]'s exposures and P from path[0..len-2]'s and the step from s, dm metres on
+    // the traces (0 along a fault, within TOL), turning A degrees, gap share g
+    void expStep(int s, long dm, double A, double g) { int o = (len-1)*NX, b = (len-2)*NX; double dk = dm / 1000.0, w = WSS[s];
       xAt[o] = xAt[b] + w * (1 - g) * dk; xAt[o+1] = xAt[b+1] + (1 - w) * dk; xAt[o+2] = xAt[b+2] + A; xAt[o+3] = xAt[b+3] + w * g * dk;
+      xAt[o+4] = xAt[b+4] + w * A;
       pAt[len-1] = pOfX(xAt, o); }
     final boolean relp = CONNECTION.equals("bestpair");
     double[] aAt = new double[4096];  // the conserved probability: the area of path[0..q], km2, summed in path order
@@ -817,9 +858,9 @@ public class Build {
     // (2026-12-17) the switch counters ('bestpair' plans): options considered, then those failing an earlier fault touched,
     // the turn limit, the Kagan limit, both of the last two, the detour rule (checked where the others pass), and passing
     final long[] sw = new long[7];
-    // the jump budget and the width rule: true where a jump of dm metres from subsection s may not be taken
-    boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M || (WIDSINGLE && dm > WIDM[s]); }
-    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; for (int k=0;k<NE;k++) xAt[k] = 0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
+    // the jump budget: true where a jump of dm metres (on the traces) from subsection s may not be taken
+    boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M; }
+    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; for (int k=0;k<NX;k++) xAt[k] = 0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
     void emit() {
       nEmit.incrementAndGet();
       int[] srt = Arrays.copyOf(path, len); Arrays.sort(srt);
@@ -827,7 +868,7 @@ public class Build {
       for (int v : srt) { h1 = (h1 ^ v) * 1099511628211L; h2 = Long.rotateLeft(h2 ^ (v * 0xC2B2AE3D27D4EB4FL), 31) * 0x165667B19E3779F9L; }
       long key = h1 ^ Long.rotateLeft(h2, 17); float[] f = null;
       if (relp && PCONS && PK > 1) { f = fv; for (int k=0;k<PK;k++) f[k] = (float)Math.log10(pK[(len-1)*PK+k]); }
-      int r = seen.offer(key, cumM, relp ? pAt[len-1] : 0, f, relp && PEMP ? xAt : null, (len-1)*NE);
+      int r = seen.offer(key, cumM, relp ? pAt[len-1] : 0, f, relp && PEMP ? xAt : null, (len-1)*NX);
       if (r == 1) nUnique.incrementAndGet(); else if (r == 2) nImproved.incrementAndGet();
       if (r != 0 && out != null) synchronized (out) { try { out.writeLong(key); out.writeLong(cumM); out.writeShort(len); for (int q=0;q<len;q++) out.writeShort(path[q]); } catch (IOException e) { throw new UncheckedIOException(e); } }
     }
@@ -862,7 +903,7 @@ public class Build {
         if (cl >= Math.min(MINPER, parentSize[x]) && len > 1) {
           Map<Integer, Double> sc = new HashMap<>(); int[] cand_ = cand[x][d];
           for (int q=0; q<cand_.length; q+=3) { int j = cand_[q]; if (visitedParent[parent[j]] || recL[j]==0 || sc.containsKey(j)) continue;
-            if (!SELECTALL && over(x, candM[x][d][q/3])) continue;   // beyond the rupture's remaining jump budget (or its width rule)
+            if (!SELECTALL && over(x, candM[x][d][q/3])) continue;   // beyond the rupture's remaining jump budget
             boolean anyE = false;
             for (int r=0; r<cand_.length; r+=3) if (cand_[r]==j && RUNOK[j][cand_[r+1]]) { int gf = globalFails(j, cand_[r+1], len); sw[0]++;   // (counted: one option per landing direction)
               if (gf != 0) { if ((gf & 1) != 0) sw[1]++; if ((gf & 2) != 0) sw[2]++; if ((gf & 4) != 0) sw[3]++; if ((gf & 6) == 6) sw[4]++; }
@@ -880,7 +921,8 @@ public class Build {
       Map<Integer, List<double[]>> pl = new HashMap<>();
       for (double[] b : best.values()) { int dep = (int)b[0], j = (int)b[1]; int[] cand_ = cand[dep][d];
         for (int q=0; q<cand_.length; q+=3) if (cand_[q] == j) { int e = cand_[q+1]; if (!ok(b[3+e])) continue;   // only the directions that pass
-          pl.computeIfAbsent(dep, k -> new ArrayList<>()).add(new double[]{j, e, candM[dep][d][q/3], b[5+e], b[2]}); } }   // {landing, direction, jump (metres), takeable (1: it passed the whole-rupture checks), the landing's score}
+          pl.computeIfAbsent(dep, k -> new ArrayList<>()).add(new double[]{j, e, candM[dep][d][q/3], b[5+e], b[2],
+              PEMP ? candG[dep][d][q/3] : 0}); } }   // {landing, direction, jump (metres, on the traces), takeable (1: it passed the whole-rupture checks), the landing's score; the empirical probability: its gap share}
       return pl; }
     // GLOBAL: the destination's propagation direction within MAXTURN of every subsection's so far (each in its own
     // direction of travel), and its Kagan angle within MAXKAGAN of every fault section's so far
@@ -959,7 +1001,7 @@ public class Build {
         List<double[]> js = plans.peek().get(s); if (js == null) return;
         for (double[] je : js) { int j = (int)je[0], e = (int)je[1]; if (visitedParent[parent[j]] || !globalOK(j, e, len) || !detourOK(j, (long)je[2], len)) continue; nPass.incrementAndGet();
           long dm = (long)je[2]; if (over(s, dm)) continue; cumM += dm; pdir[len] = e; push(j);
-          if (relp) { if (PEMP) expStep(s, dm, turn(s, d, j, e), dm > 0 ? gapShare(s, d, j, e) : 0); else if (PCONS) jumpP(scored, j, nOptHere, optJHere, optFHere); else pAt[len-1] = !scored ? 0 : pHere * (je[4] / mx); }
+          if (relp) { if (PEMP) expStep(s, dm, turn(s, d, j, e), je[5]); else if (PCONS) jumpP(scored, j, nOptHere, optJHere, optFHere); else pAt[len-1] = !scored ? 0 : pHere * (je[4] / mx); }
           visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }
         return;
       }

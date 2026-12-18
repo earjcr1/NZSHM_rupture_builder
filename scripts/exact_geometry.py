@@ -9,6 +9,11 @@ Writes, for pairs of subsections on different faults with OpenSHA distance <= 3 
   contacts.csv  i, j, dist_km: exact closest approach of the two surfaces (the no-indirect-paths rule, TOUCH)
   edge_gaps.csv i, ei, j, ej, gap_km: exact closest approach of edge ei of i and edge ej of j (0 start, 1 end of the
                 trace; each edge top to bottom), for gaps <= 2 km (the junction test)
+and, for every pair in near.csv (2026-12-18, the user's choice: the empirical probability charges a jump its distance on
+the fault traces, as Biasi & Wesnousky and Rodriguez Padilla et al. measured theirs; the 3D distance still sets the
+candidates, the budget and the junctions):
+  trace_dist.csv i, j, trace_km: exact closest approach of the two subsections' surface traces in map view (the geojson
+                LineStrings, in the pair's azimuthal frame; 0 where they cross or touch)
 Usage: python exact_geometry.py fault_sections.geojson work_dir
 """
 import sys, json, numpy as np, pandas as pd
@@ -71,6 +76,23 @@ def tritri(T1,T2):
         for l in range(3): m=min(m,segseg(T1[k],T1[(k+1)%3],T2[l],T2[(l+1)%3]))
     return m
 
+def polydist(A, B):
+    """closest approach of two polylines in the plane (rows x, y): 0 if two of their segments cross, else the least
+    distance from a vertex of one to a segment of the other"""
+    a0, a1, b0, b1 = A[:-1], A[1:], B[:-1], B[1:]
+    def orient(p, q, r):   # sign of the turn p -> q -> r, every p, q (rows) against every r
+        return (q[:, None, 0] - p[:, None, 0]) * (r[None, :, 1] - p[:, None, 1]) - (q[:, None, 1] - p[:, None, 1]) * (r[None, :, 0] - p[:, None, 0])
+    o1, o2 = orient(a0, a1, b0), orient(a0, a1, b1)
+    o3, o4 = orient(b0, b1, a0).T, orient(b0, b1, a1).T
+    if ((o1 * o2 < 0) & (o3 * o4 < 0)).any():
+        return 0.0
+    def ptseg(P, s0, s1):  # every point of P to every segment s0 -> s1
+        v = s1 - s0; L2 = (v * v).sum(1)
+        t = ((P[:, None, :] - s0[None]) * v[None]).sum(2) / np.where(L2 > 0, L2, 1)[None]
+        t = np.clip(t, 0, 1); q = s0[None] + t[..., None] * v[None]
+        return np.sqrt(((P[:, None, :] - q) ** 2).sum(2)).min()
+    return float(min(ptseg(A, b0, b1), ptseg(B, a0, a1)))
+
 def surfaces(F):
     SUB = []
     for f in F:
@@ -89,7 +111,14 @@ def main(geojson, work):
         T, B = surf(i, xyz); out = []
         for k in range(len(T) - 1): out += [(T[k], T[k+1], B[k+1]), (T[k], B[k+1], B[k])]
         return out
-    near = pd.read_csv(f'{work}/near.csv'); near = near[near.dist_km <= 3.0]
+    near_all = pd.read_csv(f'{work}/near.csv'); near = near_all[near_all.dist_km <= 3.0]
+    tr = []
+    for i, j in zip(near_all.i.values, near_all.j.values):
+        xyz = frame(SUB[i]['tlon'][0], SUB[i]['tlat'][0])
+        A = xyz(SUB[i]['tlon'], SUB[i]['tlat'], 0.0)[:, :2]; B = xyz(SUB[j]['tlon'], SUB[j]['tlat'], 0.0)[:, :2]
+        tr.append((i, j, polydist(A, B)))
+    pd.DataFrame(tr, columns=['i', 'j', 'trace_km']).to_csv(f'{work}/trace_dist.csv', index=False, float_format='%.4f')
+    print(f'trace distances for {len(tr):,} subsection pairs')
     con, gaps = [], []
     for i, j in zip(near.i.values, near.j.values):
         xyz = frame(SUB[i]['tlon'][0], SUB[i]['tlat'][0])

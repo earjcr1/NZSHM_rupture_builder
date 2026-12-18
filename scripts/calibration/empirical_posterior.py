@@ -1,17 +1,21 @@
 """The empirical probability's length scales and their uncertainty (2026-12-16, the user's choice: passing probabilities
-taken straight from Biasi & Wesnousky's (and Rodriguez Padilla et al.'s) observations, by simple curves fitted to them,
+taken straight from Biasi & Wesnousky's (and, for steps and gaps, Rodriguez Padilla et al.'s) observations, by simple
+curves fitted to them,
 the tails extrapolated, the uncertainty propagated; no stress model).
 
 The model (Build.java's EMPIRICAL PROBABILITY): each step of a rupture passes with
     q = exp(-w (1 - g) d / LAM_SS - w g d / LAM_GAP - (1 - w) d / LAM_DS - A / LAM_BEND),
-w = cos^2(rake) of the departing subsection (its strike-slip share), d the jump distance (km; 0 along a fault and at a
-junction), g the jump's gap share (2026-12-17, the user's choice: steps and gaps apart, blended by angle): cos^2 of the
+w = cos^2(rake) of the departing subsection (its strike-slip share), d the jump distance on the fault traces (km;
+2026-12-18, the user's choice, as Biasi & Wesnousky and Rodriguez Padilla et al. measured theirs: the closest approach of
+the two subsections' surface traces in map view, 0 within the mapping tolerance; before, OpenSHA's 3D surface distance; 0
+along a fault), g the jump's gap share (2026-12-17, the user's choice: steps and gaps apart, blended by angle): cos^2 of the
 angle between the departing subsection's direction of travel and the jump path (its leading edge midpoint to the
-landing's trailing edge midpoint, mid-depth), 0 at 90 deg or more; so a jump straight ahead, between faults end to end,
+landing's trailing trace end, in map view; mid-depth edge midpoints until 2026-12-18), 0 at 90 deg or more; so a jump straight ahead, between faults end to end,
 is a gap, one sideways or back, between overlapping faults, a step, and one between faults offset and apart is split.
 A the turn between the travel directions (degrees), charged whatever the mechanism (2026-12-17, the user's choice:
 dip-slip bends as strike-slip ones; before, w A, dip-slip bends passing, as B&W 2017 find no trend with angle for them:
-LAM_BEND is fitted to strike-slip bends alone). An oblique subsection's decay rates per km are its shares' weighted means
+LAM_BEND is fitted to strike-slip bends alone; the notebook's DS_BEND_CHARGED c, 1 by default, mixes the two as one choice
+for the whole model, the bend factor c f_BEND(sum A) + (1 - c) f_BEND(sum w A); 0.5 tried 2026-12-18 late). An oblique subsection's decay rates per km are its shares' weighted means
 of the strike-slip and dip-slip rates (2026-12-16, the user's choice); dip-slip jumps are steps and gaps alike (no
 dip-slip gap data: LAM_DS on the whole distance, 2026-12-17, the user's choice). Mechanism changes are left to the Kagan
 limit. A path's P is
@@ -43,34 +47,39 @@ data set its own offset):
       all breached. Rodriguez Padilla et al.'s gaps and step-overs differ most in their raw breach rates (45 of 49
       against 3 of 30 from 1 km), which the offsets absorb: from 1 km their length scales nearly agree (6.05 and 5.05 km).
     --no-pool-rp: no gap data; gaps as B&W's steps (LAM_GAP's posterior LAM_SS's).
-  dip-slip steps: B&W 2016 Tables 1-2, per event (normal and reverse pooled: 32 passed, to 12 km; 7 stopped, to 5 km;
-      too few to fit apart: normal 6.0 km, reverse 12.9 km (5.6-54)). One length scale for all steps, strike-slip
+  dip-slip steps: B&W 2016 Tables 1-2, per event, measured at the surface as their strike-slip steps (normal and reverse
+      pooled: 32 passed, to 12 km; 7 stopped, to 5 km). Apart (2026-12-18, considered and declined by the user: the
+      reverse fit rests on two stops): normal 24 passed, 5 stopped, 6.04 km (3.59-12.6); reverse 8 passed (1-12 km), 2
+      stopped (1, 3.4 km), 12.9 km (5.59-53.8). Not used: Zhang, Mao & Slemmons (1999, Tectonophysics 308), five Basin
+      and Range normal events, all in B&W 2016 but measured differently (discontinuities over 0.5 km wide; a stop where
+      the main slip stopped or was much impeded): crossed 0.3-5.0 km, stopped 5.2-13.3 km; alone 5.84 km (3.32-11.3); in
+      place of B&W's for those five events, the pooled LAM_DS 6.47 km (4.48-10.1). One length scale for all steps, strike-slip
       and dip-slip (each data set its own offset), would be 4.39 km (3.55-5.53); apart they fit better by 2.9 in log
       likelihood (a likelihood-ratio p of about 0.016).
-  strike-slip bends (2026-12-17, the user's choice: B&W's pooled with Rodriguez Padilla et al.'s, as the steps; each
-      data set its own offset, both sharing LAM_BEND; the posterior half that from the bends of 5 deg or more, half that
-      from all, both data sets cut alike, as the gaps):
-    B&W 2017 Table 1 (bw2017_table1.csv, parse_bw2017.py): interior bends passed, end bends stopped: from 5 deg 140 and
-      51; all, 151 (11 of 2-4 deg) and 51 (their stopping bends all of 5 deg or more; ends of 0, -1 or -2, their codes for
-      ends at something other than a bend, left out);
-    Rodriguez Padilla et al. (2024; rp2024_bends.csv, from their geometries.csv): breached passed, unbreached stopped:
-      from 5 deg 313 (to 46.6 deg) and 76 (6.6-66.7 deg); all, 373 and 76 (the 60 under 5 deg all breached); a double
-      bend (out and back, median 0.8 km long) as one angle.
-    The half from 5 deg: 25.8 deg (23.1-29.2); from all, 23.9 deg (21.4-26.8). As for the gaps, the small features,
-      nearly all breached, raise each data set's offset and so shorten the length scale; B&W 2017 analysed bends from 5
-      deg. Cutting Rodriguez Padilla's alone (B&W's from 5 deg in both halves): the half from all 24.3 deg, the mixture
-      25.0.
-    --no-pool-rp: B&W's alone, from 5 deg, LAM_BEND 27.1 deg (22.5-33.2; ln sd 0.118 against the mixture's 0.080).
-      Rodriguez Padilla's alone (from 5 deg): 25.2 deg (21.9-29.3); their releasing and restraining double bends 31.2
-      and 26.9 deg (overlapping: not split); their single and double bends 23.1 and 28.9 deg as one angle, one length
-      scale fitting both (log likelihood 0.6 better split). Charging a double bend's two turns each, as Build does
-      along a path, would need 57.7 deg: Build over-penalises out-and-back wiggles in the traces (charging the net
-      change in direction over a few km instead: the user, 2026-12-17, "we can wait").
+  strike-slip bends (2026-12-18, the user's choice: B&W's alone, the bends they analysed themselves, one posterior):
+    B&W 2017 Table 1 (bw2017_table1.csv, parse_bw2017.py): interior bends passed, end bends stopped, of 5 deg or more:
+      140 and 51. Their passing ratios (2017 Fig. 8; 2021 Fig. 4c) are binned from 5 deg (bins centred at 7.5, 12.5,
+      ... deg), and their passing curve below about 10 deg (2021 Fig. 4d, Table 2, to 0.999 at 0 deg) is a smooth
+      extrapolation. Left out: their 11 interior bends of 2-4 deg, since a rupture ending at so small a bend is coded as
+      ending at something else (ends of 0, -1 or -2, left out), so bends under 5 deg could only count as passes (with
+      them: 26.0 deg, 21.7-31.7).
+    Why B&W's alone: they fit straight lines of at least 5-7 km to the traces and count every interior bend between
+      them on its own, an out-and-back as two (Table 1: in the 33 strike-slip ruptures with two or more interior bends,
+      the bends sum to 2,156 deg, their net deflections to 516 deg), and B&W 2021 charge their curve at every ~7 km
+      subsection boundary of UCERF3, angles in 3D: as Build charges every turn between its subsections (3.8-12 km
+      long, median 8.8 km, at 75 km). Rodriguez Padilla et al.'s bends (rp2024_bends.csv; 313 breached and 76 not, of
+      5 deg or more) measure a double bend (out and back, median 0.8 km long, below the subsections' scale) as one
+      angle; their single and double bends fit one length scale (23.1 and 28.9 deg apart), and charging a double
+      bend's two turns each would need 57.7 deg.
+    Before 2026-12-18 (2026-12-17, the user's choice): B&W's pooled with Rodriguez Padilla et al.'s, each data set its
+      own offset, the posterior half from the bends of 5 deg or more (25.8 deg, 23.1-29.2) and half from all (23.9 deg,
+      21.4-26.8): LAM_BEND 24.8 deg (21.8-28.4). Rodriguez Padilla's alone (from 5 deg): 25.2 deg (21.9-29.3); their
+      releasing and restraining double bends 31.2 and 26.9 deg (overlapping: not split).
 Each length scale's posterior: flat prior on ln lambda, on a grid (0.1 to 3000); a mixture's components each normalised
 before they are added. The four are independent (separate data).
 
-Result: LAM_SS 3.11 km (90% 2.41-4.26), LAM_GAP 4.85 km (2.78-11.1), LAM_DS 7.51 km (4.80-13.7), LAM_BEND 24.8 deg
-(21.8-28.4). A stretched exponential exp(-(x/lam)^k) was tried (2026-12-16): strike-slip steps' maximum likelihood k is
+Result: LAM_SS 3.11 km (90% 2.41-4.26), LAM_GAP 4.85 km (2.78-11.1), LAM_DS 7.51 km (4.80-13.7), LAM_BEND 27.1 deg
+(22.5-33.2). A stretched exponential exp(-(x/lam)^k) was tried (2026-12-16): strike-slip steps' maximum likelihood k is
 1.00 (then pooled with the gaps); bends' k 1.24 (0.88-1.62), log likelihood 1.0 better than k = 1; the dip-slip steps
 leave k to the prior. So k = 1.
 
@@ -81,8 +90,8 @@ convention, the gaps alone give 36 km: the convention, not the data, decides.
 The posterior mean of P at long jumps is set by the upper tail of the length scales' posteriors: for a strike-slip step
 exposure of 50 km it is 19 times the P at the median lambda, at 75 km 385 times (B&W's steps alone: 10 and 126 times;
 the step-overs from 1 km, unmixed, until 2026-12-17: 7.9 and 76);
-for gaps, 85 and 3600 times (its posterior is wide: few unbreached gaps); for bends, 1.31 times at 240 deg and 2.9 at
-480 deg (B&W's bends alone: 1.61 and 6.33; bends from 5 deg, unmixed, until 2026-12-17: 1.22 and 2.25).
+for gaps, 85 and 3600 times (its posterior is wide: few unbreached gaps); for bends, B&W's alone (from 2026-12-18), 1.61
+times at 240 deg and 6.33 at 480 deg (pooled with Rodriguez Padilla's, 2026-12-17 to 12-18: 1.31 and 2.9).
 Gauss-Hermite nodes (3 per length scale, 2026-12-16) missed that by up to 46% per rupture (Wellington, against 125
 nodes); hence the exposures, and the posterior itself, written whole: rows param,lambda,weight (param lam_ss_km,
 lam_gap_km, lam_ds_km, lam_bend_deg), the grid's points whose weight is at least 1e-30 of the largest, weights normalised
@@ -124,7 +133,8 @@ def bends(amin=5.0):
 
 def rp_bends(amin=5.0):
     """Rodriguez Padilla et al.'s strike-slip bends of amin degrees or more (rp2024_bends.csv): passed (breached) and
-    stopped (unbreached) angles, a double bend as one angle."""
+    stopped (unbreached) angles, a double bend as one angle. Not used since 2026-12-18 (LAM_BEND from B&W's alone); kept for
+    comparison."""
     t = pd.read_csv(os.path.join(HERE, 'rp2024_bends.csv'), comment='#')
     t = t[t.angle_deg >= amin]
     return t.angle_deg[t.breached == 1].tolist(), t.angle_deg[t.breached == 0].tolist()
@@ -163,15 +173,9 @@ def data(pool_rp=True):
                 (0.5, [(*rp_gaps(), 'strike-slip gaps, all (Rodriguez Padilla et al. 2024)')])]
     else:         # no gap data: gaps as B&W's steps
         gaps = [(1.0, [bw])]
-    bw5 = (bp, bs, f'strike-slip bends of 5 deg or more (B&W 2017, {ne} events)')
-    if pool_rp:   # bends: half the posterior from the bends of 5 deg or more, half from all, both data sets cut alike
-        #           (2026-12-17, the user's choice: as the gaps)
-        ap, as_, _ = bends(0.0)
-        bend = [(0.5, [bw5, (*rp_bends(5.0), 'strike-slip bends of 5 deg or more (Rodriguez Padilla et al. 2024)')]),
-                (0.5, [(ap, as_, f'strike-slip bends, all (B&W 2017, {ne} events)'),
-                       (*rp_bends(0.0), 'strike-slip bends, all (Rodriguez Padilla et al. 2024)')])]
-    else:         # B&W's bends alone, from 5 deg
-        bend = [(1.0, [bw5])]
+    # bends: B&W's alone, of 5 deg or more, one posterior, pool_rp or not (2026-12-18, the user's choice; pooled with
+    # Rodriguez Padilla et al.'s, half from 5 deg and half from all, 2026-12-17 to 12-18)
+    bend = [(1.0, [(bp, bs, f'strike-slip bends of 5 deg or more (B&W 2017, {ne} events)')])]
     return {'lam_ss_step_km': (steps, 'km'),
             'lam_ss_gap_km': (gaps, 'km'),
             'lam_ds_step_km': ([(1.0, [(NORMAL_PASS + REVERSE_PASS, NORMAL_STOP + REVERSE_STOP, 'dip-slip steps (B&W 2016)')])], 'km'),
@@ -235,8 +239,8 @@ def quantile(W, p, grid=GRID):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--pool-rp', action=argparse.BooleanOptionalAction, default=True,
-                    help="use Rodriguez Padilla et al.'s step-overs (pooled into LAM_SS), gaps (LAM_GAP) and bends (pooled "
-                         "into LAM_BEND) (default; --no-pool-rp: B&W's alone, gaps as B&W's steps)")
+                    help="use Rodriguez Padilla et al.'s step-overs (pooled into LAM_SS) and gaps (LAM_GAP) (default; "
+                         "--no-pool-rp: B&W's alone, gaps as B&W's steps). Bends are B&W's alone either way.")
     ap.add_argument('--out', default=None)
     a = ap.parse_args()
     post = posterior(a.pool_rp)

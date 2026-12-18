@@ -31,7 +31,7 @@ def kept_sets(run_dir):
     return None, t['kept']
 
 
-OTHER_COLOURS = ['#002f6c', '#5a8fd0', '#7a3fa0']     # the other thinnings' lines, in order (dark blue first)
+OTHER_COLOURS = ['#002f6c', '#000000', '#7a3fa0']     # the other thinnings' lines, in order (the notebook: the smaller MAX_DROP_COST dark blue, the larger black)
 
 
 def other_sets(others):

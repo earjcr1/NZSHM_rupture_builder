@@ -8,6 +8,8 @@ Conventions (as the caches store them):
   near.csv    subsection pairs on different faults with OpenSHA's 3D surface distance (km)
   kagan.csv   Kagan angle per near.csv pair (rounded to 0.01 deg); mech.csv each subsection's strike, dip, rake
   contacts.csv / edge_gaps.csv   exact closest approaches (exact_geometry.py): surfaces; edges (0 start, 1 end)
+  traces.csv  each subsection's trace ends, first (x0, y0) and last (x1, y1), km in geom2.csv's frame (map view; 2026-12-18)
+  trace_dist.csv  per near.csv pair, the closest approach of the two surface traces in map view (km; exact_geometry.py)
   stiff_*.bin per (receiver j, source i): j, i, L (receiver patches), a flag byte (always 0 since 2026-12-08, when the
               patch-pair cap was dropped; 1 marked a capped pair), then L tau sums and L sigma sums (1 m of slip on every
               source patch)
@@ -96,6 +98,28 @@ class Work:
             nb[i].append((j, dm))
             nb[j].append((i, dm))
         return nb
+
+    def traces(self):
+        """Each subsection's trace ends (2026-12-18): arrays first (n, 2) and last (n, 2), km east and north."""
+        first, last = np.full((self.n, 2), np.nan), np.full((self.n, 2), np.nan)
+        for t in read_csv_rows(os.path.join(self.work, 'traces.csv'))[1]:
+            i = int(t[0])
+            first[i] = [float(t[1]), float(t[2])]
+            last[i] = [float(t[3]), float(t[4])]
+        if np.isnan(first).any():
+            raise ValueError('traces.csv lacks a trace for some subsection')
+        return first, last
+
+    def trace_dists(self, tol):
+        """{(i, j): the closest approach of the traces in metres} both ways (2026-12-18), 0 within tol km; rounded half
+        up, as Java's Math.round."""
+        out = {}
+        for t in read_csv_rows(os.path.join(self.work, 'trace_dist.csv'))[1]:
+            i, j, km = int(t[0]), int(t[1]), float(t[2])
+            m = 0 if km <= tol else int(math.floor(km * 1000 + 0.5))
+            out[(i, j)] = m
+            out[(j, i)] = m
+        return out
 
     def kagan_pairs(self):
         k = {}
@@ -331,6 +355,8 @@ def run_settings(run_dir):
                 pnodes=os.path.join(run_dir, 'prob_nodes.csv') if k.get('PROBABILITY') == 'conserved' and 'NODES' in (f.get('PROB_CONSERVED') or {}) else None,
                 # the empirical probability (2026-12-16): the length scales' posterior, which the notebook writes as prob_posterior.csv
                 posterior=os.path.join(run_dir, 'prob_posterior.csv') if k.get('PROBABILITY') == 'empirical' else None,
+                # the weight on dip-slip bends charged (2026-12-18 late, PROB_EMPIRICAL's DS_BEND_CHARGED; 1 before: all charged)
+                ds_bend_charged=float((f.get('PROB_EMPIRICAL') or {}).get('DS_BEND_CHARGED', 1.0)),
                 raw=s)
 
 

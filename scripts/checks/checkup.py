@@ -44,7 +44,9 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    set (draw below chance), the weights 1 / chance, and the kept count and the draws against their distributions;
    ruptures.bin the kept rows of ruptures_all.bin; the P of 50 sampled ruptures (20 with the small sample) recomputed, to
    the bit (the conserved P within 1e-9; with parameter nodes, each node's log10 P in _pnodes.bin within 1e-6; the
-   empirical P (2026-12-16) within 1e-6, its exposures in _pexp.bin giving that P, at those and 20,000 more), by the
+   empirical P (2026-12-16) within 1e-6, its exposures in _pexp.bin giving that P (five from 2026-12-18 late, with
+   X_BEND_SS for the mixture of dip-slip bends, PROB_EMPIRICAL's DS_BEND_CHARGED), at those and 20,000 more; its jumps
+   on the fault traces from 2026-12-18, by the 3D distance before, as the build's line says), by the
    reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of: the best P over every path
    that builds it); the total jumps thinning.py computed (scalars_all.npz) against the reference's at part 3's sample; M
    against log10(area) + 4.2 and the on-fault length against the subsection lengths on 20,000 ruptures. A run thinned by
@@ -381,8 +383,7 @@ def check_switches(ref, r, thr, plans=None, info=None):
             rdir[k - 1] = okw[0][0]
         if rdir[k] is None:
             rdir[k] = next(e for d, e in okw if d == rdir[k - 1])
-        junc = (s, 1 if rdir[k - 1] == 0 else 0, j, 0 if rdir[k] == 0 else 1) in ref.junction
-        dmj = 0 if junc else ref.jumpm[(s, j)]       # a junction jump counts 0 toward the total
+        dmj = ref.jump_m(s, rdir[k - 1], j, rdir[k])   # toward the total: on the traces (2026-12-18), or 3D, 0 at a junction
         hist.append((s, cum, ref.plan_dm(pls[rdir[k - 1]]) if ref.connection == 'bestpair' else {}))
         cum += dmj
         if info is not None:
@@ -453,7 +454,7 @@ def prob_args(st):
     """Reference's arguments for the run's probability (run_settings: PROBABILITY and PROB_CONSERVED, 2026-12-15;
     PROB_EMPIRICAL, 2026-12-16: the posterior the notebook wrote in the run folder, which Build read)."""
     if st['prob'] == 'empirical':
-        return dict(prob='empirical', posterior=st['posterior'])
+        return dict(prob='empirical', posterior=st['posterior'], ds_bend_charged=st.get('ds_bend_charged', 1.0))
     if st['prob'] != 'conserved':
         return dict(prob='relative')
     pp = st['prob_params']
@@ -543,7 +544,8 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
     X = None
     if emp:   # the empirical P's exposures (2026-12-16): each rupture's best path's X_SS km, X_DS km, X_BEND deg, X_GAP km
         # (X_GAP since 2026-12-17; before, three doubles, gaps charged as steps: the run's posterior has no lam_gap_km)
-        fx, ne = os.path.join(run, 'ruptures_all_pexp.bin'), len(ref.epar)
+        # (X_BEND_SS fifth since 2026-12-18 late: ref.nx, from the build's log)
+        fx, ne = os.path.join(run, 'ruptures_all_pexp.bin'), getattr(ref, 'nx', len(ref.epar))
         if not os.path.exists(fx) or os.path.getsize(fx) != 8 * ne * n:
             bad.append(f'ruptures_all_pexp.bin missing, or not {ne} doubles per rupture')
         else:
@@ -551,7 +553,8 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
             sx = np.sort(np.random.default_rng(seed + 11).choice(n, min(20000, n), replace=False))
             nx = sum(p_differs(ref.p_exp(tuple(X[x])), float(P[x]), tol) for x in sx)
             say(f'  empirical exposures: the largest X_SS {X[:, 0].max():.2f} km, X_DS {X[:, 1].max():.2f} km, X_BEND '
-                f'{X[:, 2].max():.1f} deg' + (f', X_GAP {X[:, 3].max():.2f} km' if ne == 4 else ' (no X_GAP: gaps as steps)')
+                f'{X[:, 2].max():.1f} deg' + (f', X_GAP {X[:, 3].max():.2f} km' if ne >= 4 else ' (no X_GAP: gaps as steps)')
+                + (f', X_BEND_SS {X[:, 4].max():.1f} deg' if ne == 5 else '')
                 + f'; Build\'s P from them (the reference\'s f) at {len(sx):,} sampled ruptures: {nx} differ')
             if nx or (X < 0).any():
                 bad.append(f'empirical exposures: {nx} of {len(sx):,} sampled do not give Build\'s P' + ('; some negative' if (X < 0).any() else ''))
@@ -1137,6 +1140,11 @@ def main():
                       'probability: empirical: each step\'s q = exp(-w d/lamSS - (1 - w) d/lamDS - w A/lamBend), w = cos^2(rake) '
                       'of the departing subsection')
         expect.append('its mean over the length scales\' posterior (prob_posterior.csv:')
+        if st.get('ds_bend_charged', 1.0) < 1:   # dip-slip bends as a mixture (2026-12-18 late)
+            c = st['ds_bend_charged']
+            expect.append(f'dip-slip bends charged with weight {c!r} and passing with weight {1 - c!r}')
+        elif 'dip-slip bends charged with weight' in log:
+            flags.append('the build mixed charged and passing dip-slip bends, which settings.json does not record')
         if not os.path.isfile(st['posterior']):
             flags.append('the empirical probability: the run folder has no prob_posterior.csv')
     elif 'probability: empirical' in log:
@@ -1168,7 +1176,14 @@ def main():
     ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
                     cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], landing=st['landing'],
-                    selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'], **prob_args(st))
+                    selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'], **prob_args(st),
+                    jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log)
+    if getattr(ref, 'pemp', False):   # the exposures per rupture: five from 2026-12-18 late (X_BEND_SS), as the build's log says
+        ref.nx = 5 if 'X_BEND_SS' in log else len(ref.epar)
+    # (2026-12-18) the jumps on the fault traces; before, by the 3D distance (the build's line says which)
+    say('  jump distances: ' + ('on the fault traces (trace_dist.csv): the candidates, the total and the empirical P; the gap share '
+                                'from the trace ends' if ref.on_traces else
+                                'by the 3D distance, 0 at a junction; the gap share at mid-depth (a run from before 2026-12-18)'))
     # the caches read here against those the build read: its own counts of what it loaded
     say(f'  caches: {os.path.basename(st["work"])}, {os.path.basename(st["stiff"])}' if st['caches_known'] else
         '  caches: not recorded (a run from before labeled caches): checked against WORK_DIR as it is now')

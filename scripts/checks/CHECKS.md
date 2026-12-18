@@ -26,8 +26,9 @@ any change to the code or a rule setting brings back the full sample. The report
 
 **`checkup.py RUN_DIR`: did this run follow the rules?** Read-only and independent of `Build.java`: the rules are
 re-derived from the caches in `common.py` and `reference_build.py`.
-1. The run: `settings.json` against the build log's own statement of its rules (including the jump limit, the
-   taper, selectall and the width rule); the build finished; the rupture count matches.
+1. The run: `settings.json` against the build log's own statement of its rules (including the jump limit, the jump
+   distances (on the fault traces since 2026-12-18), the taper, selectall and, in older runs, the width rule); the build
+   finished; the rupture count matches.
 2. Every rupture's shape: one-way contiguous runs along each fault, no fault twice, `MIN_PER_FAULT`, no duplicates. One
    pass per rupture (numba), so a 20-million-rupture build fits in memory; after a thinning, on both `ruptures_all.bin`
    (the build's set) and `ruptures.bin` (the thinned set).
@@ -36,8 +37,11 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    the stress test in both models (the pooled dCFF median with the taper; under `STRESS_TEST = 'shear_or_unclamping'`
    the larger of the median shear and the median unclamping; under `'cff_01'` the best over friction 0..1 of the smaller
    model's median dCFF at that friction), bestpair's choice (by model 1's pooled dCFF median, whatever the test, since
-   2026-12-14), the jump limit (the total jump distance), the width rule (under `'single'`, each jump within the departure subsection's down-dip width; under `'total'`, the rupture's total jump within its own mean width).
-   And prefix closure (under the width rule `'total'`, only for prefixes within their own mean width). A run built with the length rule (retired 2026-12-11), with `JUMP_LIMIT = 'stress'` or `'cff_01_C'` (removed 2026-12-14), or a bestpair or beststress run ranked the old way (before 2026-12-14: no `ranking:` line in its build.log) is refused: check it with the code of its own commit. After a thinning, the sample is of the build's set.
+   2026-12-14), the jump limit (the total jump distance: on the fault traces since 2026-12-18, trace_dist.csv, 0 within
+   the mapping tolerance; before, 3D and 0 at a junction, as the run's build.log says), and in runs from 2026-12-11 to
+   12-18 the width rule (under `'single'`, each jump within the departure subsection's down-dip width; under `'total'`,
+   the rupture's total jump within its own mean width; retired 2026-12-18). And prefix closure (under the width rule
+   `'total'`, only for prefixes within their own mean width). A run built with the length rule (retired 2026-12-11), with `JUMP_LIMIT = 'stress'` or `'cff_01_C'` (removed 2026-12-14), or a bestpair or beststress run ranked the old way (before 2026-12-14: no `ranking:` line in its build.log) is refused: check it with the code of its own commit. After a thinning, the sample is of the build's set.
 4. Margins: how close the stress scores come to the threshold, in MPa; the odds that Build's 64-bit dedupe dropped a
    rupture.
 5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
@@ -95,8 +99,11 @@ re-derived from the caches in `common.py` and `reference_build.py`.
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
 Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 114
-settings, each knob and fixed rule moved in turn (selectall and cff_01 since 2026-12-10; the width rule since 2026-12-11; the
-cases of the stress jump limit and cff_01_C removed with them on 2026-12-14). Each case must give the
+settings, each knob and fixed rule moved in turn (selectall and cff_01 since 2026-12-10; the cases of the stress jump
+limit and cff_01_C removed with them on 2026-12-14; the width rule's, 2026-12-11 to 12-18, then run without it at the same
+larger radii, 30-50 km, where the trace distances depart most from the 3D ones). Since 2026-12-18 both builders measure
+every jump on the fault traces (trace_dist.csv): the candidates' radius, the total jump (and with it the detour rule) and
+the empirical P. Each case must give the
 same ruptures and the same internal counts (starts, emitted, jump tests, passed), and each
 rupture must be stored by a path with its smallest total jump. Under bestpair (since 2026-12-14) each rupture's relative
 Coulomb probability (`ruptures_all_relp.bin`) must equal the reference's exactly: the reference scores every path it
@@ -107,16 +114,23 @@ with the same operations, but Java's and Python's sin, cos, exp, log10 and pow m
 nodes (2026-12-15, Build's arg 30 a csv; 4 cases, with 4 test nodes spread past the posterior and weights that do not
 sum to 1): each rupture's P (the nodes' weighted mean) within 1e-9, and its best path's log10 P at each node
 (`_pnodes.bin`, float32) within 1e-6. The empirical probability (`PROBABILITY` 'empirical', Build's args 28-32,
-2026-12-16; the gap share and λ_GAP since 2026-12-17; 8 cases: Wellington, lower North Island and Kaikoura, with one
+2026-12-16; the gap share and λ_GAP since 2026-12-17; the jumps on the fault traces since 2026-12-18 (trace_dist.csv
+and the gap share from traces.csv's ends, read by each from the geometry cache; the reference keeps the 3D jumps for
+older runs, `--jumps-3d`); dip-slip bends as a mixture since 2026-12-18 late (the weight on their being charged, Build's arg after the length scales, `dsb`: 0.3, 0 and 0.5; a fifth exposure, X_BEND_SS); 13 cases: Wellington, lower North Island and Kaikoura, with one
 test value per length scale, all different, or the calibration's posterior): each rupture's P within 1e-9 (one value each) or 1e-6 (the posterior: Build tabulates
 ln f, the reference sums it outright), its exposures (`_pexp.bin`) giving that P by the reference's own f, and with one
-value each the reference's best path's exposures within 1e-9. `--quick`:
+value each the reference's best path's exposures within 1e-9 (X_BEND_SS only where it enters P, a weight on dip-slip bends
+charged below 1: at 1, a rupture walked either way over a junction has one P and two values of it, and the last bit of
+X_BEND, which Java and Python may round apart, picks the path). `--quick`:
 Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 137 ways (the empirical P's strike-slip share, bends (every mechanism's), turns, exposures, length scales,
-table and stored exposures, and its gap share's angle, power, sign, direction, path and weight; the conserved P's margin, slip, area, options, shares and budget; its parameter nodes' weights,
-normalisation, pairing, factors and stored path; an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, the fast sign test one friction value short, the landing's receivers run the wrong way, selectall's budget skipped, the width rule's units or a connection that skips it, cff_01 without the shared friction, the fast cff_01 test's counts and ties off by one, the cached source sums, bestpair ranked by the old score or by model 2, an undecided comparison ranked by the test's own score, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach. (Last full run 2026-12-14, on 54 cases: 80 of 81 caught, ~37 minutes on 4 workers. The survivor broke a code path that had become unreachable; it was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
+purpose in 137 ways (the empirical P's strike-slip share, bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
+table and stored exposures, and its gap share's angle, power, sign, direction, path and weight; (2026-12-18) the jumps
+on the traces: the candidates' jumps 3D and 0 at a junction (as before), a junction counted 0 although its traces are
+apart, the radius by the 3D distance or exclusive, the mapping tolerance not applied, the distance truncated, the trace
+ends swapped, the gap share's path to the wrong trace end or from the mid-depth edges; the conserved P's margin, slip, area, options, shares and budget; its parameter nodes' weights,
+normalisation, pairing, factors and stored path; an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, the fast sign test one friction value short, the landing's receivers run the wrong way, selectall's budget skipped, cff_01 without the shared friction, the fast cff_01 test's counts and ties off by one, the cached source sums, bestpair ranked by the old score or by model 2, an undecided comparison ranked by the test's own score, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach. (Last full run 2026-12-18, on 69 cases: 129 of 132 caught, ~51 minutes. The three survivors are the relative P's (`PROBABILITY` 'relative', no longer the default): the options compared at a switch include jumps to faults already in the rupture, jumps the whole-rupture checks refuse, or jumps the detour rule refuses. Run against all 114 differential cases they still survive, and there is no record of their being caught before (a targeted run on 2026-12-15 left them surviving too). They change only the best option's score that the relative P divides by; a case with such an option scoring highest at some switch is still to be found. Before: 2026-12-14, on 54 cases, 80 of 81 caught; the survivor broke a code path that had become unreachable, and was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under
@@ -124,7 +138,9 @@ LANDING_RECEIVER 'minimum'; without them four landing mutants survived.
 
 **`test_geometry.py FAULT_SECTIONS GEOMETRY_CACHE`: is the geometry right?** The exact-distance primitives against brute
 force; OpenSHA's edges and grid distances against the exact surfaces; Geom.java's distance pre-filter is safe; every
-Kagan angle against an independent calculation.
+Kagan angle against an independent calculation; and (2026-12-18) the traces: traces.csv's ends against the geojson's,
+their direction against geom2.csv's, trace_dist.csv against chords on the sphere (every pair within 15 km and 20,000
+more), and never closer than the exact 3D contact.
 
 **`determinism.py RUN_DIR`: retired 2026-12-10** (the user's choice; no longer in `the_works.py`). It rebuilt a run at 1, 2
 and 7 threads and required the same set and counters; at 50 km that is several hours of single-threaded building. It

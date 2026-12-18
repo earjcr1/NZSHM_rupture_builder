@@ -10,7 +10,7 @@ Build.java's documented order: candidates in near.csv's order, the first of equa
         [--minper 2] [--kagan 180] [--global 1] [--noindirect 1] [--tol 0.15] [--mumax 1.0]
         [--rule cff|shear_or_unclamping|cff_01] [--landing subsection|minimum]
         [--prob relative|conserved --areas AREAS.csv [--pm0 0.87] [--pdsig 8.75] [--pnodes NODES.csv]]
-        [--prob empirical (--posterior POSTERIOR.csv | --plam LAM_SS LAM_DS LAM_BEND LAM_GAP)]
+        [--prob empirical (--posterior POSTERIOR.csv | --plam LAM_SS LAM_DS LAM_BEND LAM_GAP) [--jumps-3d]]
 
 Writes OUT.json: the ruptures (each as its subsections in order of travel), and the counters.
 """
@@ -42,7 +42,7 @@ class Reference:
                  glob=True, noindirect=True, tol=0.15, mumax=1.0, stiff=None, stiff_dir=None, cumjump=None, taper=None,
                  rule='cff', landing='subsection',
                  selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
-                 pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None):
+                 pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0):
         W = self.W = Work(work, subset, stiff_dir)
         if rule not in ('cff', 'shear_or_unclamping', 'cff_01'):
             raise ValueError(f'rule {rule!r}: cff, shear_or_unclamping or cff_01 (cff_01_C removed 2026-12-14)')
@@ -79,11 +79,21 @@ class Reference:
         if width_mode not in ('total', 'single'):
             raise ValueError(f'width_mode {width_mode!r}: total or single')
         self.width_single = width_mode == 'single'
+        # the jump distances (2026-12-18, Build's JUMP DISTANCES): jumps_on_traces, the candidates (within dist), the total
+        # jump (cumjump) and the empirical P's jumps on the fault traces (trace_dist.csv's closest approach of the two
+        # traces in map view, 0 within tol), the gap share from the trace ends; else (runs before 2026-12-18) all by
+        # near.csv's 3D distance, a junction counting 0, the gap share at mid-depth. The width rule was retired with it.
+        self.on_traces = bool(jumps_on_traces)
+        if self.on_traces:
+            if widths is not None:
+                raise ValueError('the width rule was retired on 2026-12-18, when the jumps moved to the traces')
+            self.tfirst, self.tlast = W.traces()
+            self.tdist = W.trace_dists(tol)
         # strictly above the threshold passes (2026-12-11), as Build does it: one double above thr, so >= self.thr is > thr
         self.thr_in = thr
         self.thr, self.turn, self.connection, self.minper = math.nextafter(thr, math.inf), turn, connection, minper
         self.kagan, self.glob, self.noindirect = kagan, glob, noindirect
-        # the most a rupture may jump in total, metres (the sum of its jumps' near.csv distances); None: no limit
+        # the most a rupture may jump in total, metres (the sum of its jumps' distances, jump_m); None: no limit
         self.capm = int(round(cumjump * 1000)) if cumjump else None
         if self.width_m is not None and not self.width_single:   # past the widest subsection no rupture can pass
             cap = math.floor(max(self.width_m[i] for i in range(W.n) if W.ins[i]))
@@ -113,7 +123,11 @@ class Reference:
                         v = float(np.float32(kagan_axes(ax[a], ax[b])))
                         self.KP[(a, b)] = self.KP[(b, a)] = v
         # candidate landings: for each departure s and direction d, each (j, e) passing the jump tests
-        nb = W.near(dist)
+        if self.on_traces:   # near.csv's pairs (in its order) within dist on the traces, as Build's Math.round
+            dist_m = int(math.floor(dist * 1000 + 0.5))
+            nb = [[(j, dm) for j, dm in lst if self.tdist[(i, j)] <= dist_m] for i, lst in enumerate(W.near(math.inf))]
+        else:
+            nb = W.near(dist)
         cand = {}
         for s in range(W.n):
             for d in (0, 1):
@@ -131,7 +145,7 @@ class Reference:
                         aE = 0.0 if at_junction else angle(v, path)
                         aF = 0.0 if at_junction else angle(path, W.travel(j, e))
                         if aE < turn and aD < turn and aF < 90:
-                            lst.append((j, e, dm, 0 if at_junction else dm, at_junction))   # a junction jump counts 0 toward the total
+                            lst.append((j, e, dm, self.jump_m(s, d, j, e, dm), at_junction))   # toward the total: on the traces, or 3D, 0 at a junction
                 cand[(s, d)] = lst
         if connection == 'closest':      # per (departing fault, direction, landing fault): the closest pair(s)
             best = {}
@@ -142,7 +156,7 @@ class Reference:
             cand = {(s, d): [x for x in lst if x[2] == best[(W.parent[s], d, W.parent[x[0]])]]
                     for (s, d), lst in cand.items()}
         self.cand = {k: [(x[0], x[1]) for x in v] for k, v in cand.items()}
-        self.candm = {k: [x[3] for x in v] for k, v in cand.items()}   # each entry's jump distance toward the total, metres (0 at a junction)
+        self.candm = {k: [x[3] for x in v] for k, v in cand.items()}   # each entry's jump distance toward the total, metres (jump_m)
         self.candj = {k: [x[4] for x in v] for k, v in cand.items()}   # each entry at a junction?
         self.jumpm = {(s, j): dm for s in range(W.n) for j, dm in nb[s]}      # every pair's jump distance, metres
         self.seen = set()
@@ -166,14 +180,19 @@ class Reference:
         # the empirical probability (Build's arg 28 'empirical', 2026-12-16; 'bestpair'): each step (every subsection
         # boundary the path crosses, along its first fault too) adds to the path's exposures X_SS += w (1 - g) d,
         # X_DS += (1 - w) d, X_BEND += A (every mechanism's bends, 2026-12-17), X_GAP += w g d (w = cos^2 of the
-        # departing subsection's rake, d the jump distance in km as the budget counts it, 0 along a fault and at a
-        # junction; A the turn between the directions of travel, degrees; g the jump's gap share, 2026-12-17: cos^2 of the
-        # angle between the departing direction of travel and the jump path, the candidate test's, 0 from 90 deg); the
+        # departing subsection's rake, d the jump distance in km as the total counts it (jump_m: on the fault traces from
+        # 2026-12-18, 0 within tol; before, 3D, 0 at a junction); 0 along a fault; A the turn between the directions of travel, degrees; g
+        # the jump's gap share, 2026-12-17: cos^2 of the angle between the departing direction of travel and the jump path,
+        # 0 from 90 deg: in map view from the leading trace end to the landing's trailing one (jumps_on_traces), or from
+        # edge midpoint to edge midpoint at mid-depth, the candidate test's path (before 2026-12-18)); the
         # path's P is exp(-X_SS/LAM_SS - X_DS/LAM_DS - X_BEND/LAM_BEND - X_GAP/LAM_GAP) at plam, or with posterior (a csv
         # of param,lambda,weight, or a dict param -> (lambdas, weights)) its mean over the four independent posteriors, the
         # product of sum weight exp(-X/lambda) per length scale, here summed outright (Build tabulates ln f: within
         # 1e-7). A set's P the highest over its paths, and its exposures that path's (at equal P the smaller, X_SS first).
         # Three length scales (no lam_gap_km): the model from 2026-12-16 to 12-17, g = 0 and X_BEND += w A.
+        # Dip-slip bends (2026-12-18 late, Build's arg after the length scales): a fifth exposure X_BEND_SS += w A, and with
+        # ds_bend_charged c < 1 the bend factor f_BEND(X_BEND) is replaced by c f_BEND(X_BEND) + (1 - c) f_BEND(X_BEND_SS):
+        # one choice for the whole model, dip-slip bends charged (weight c) or passing (1 - c), averaged as the posteriors.
         if prob not in ('relative', 'conserved', 'empirical'):
             raise ValueError(f'prob {prob!r}: relative, conserved or empirical')
         self.pcons = prob == 'conserved'
@@ -209,6 +228,9 @@ class Reference:
                 self.plam = tuple(float(x) for x in plam)
                 self.epar = self.epar[:len(self.plam)]
             self.gaps = len(self.epar) == 4   # False: the model from 2026-12-16 to 12-17: gaps charged as steps, X_BEND += w A (dip-slip bends passing)
+            if not 0.0 <= float(ds_bend_charged) <= 1.0:
+                raise ValueError(f'ds_bend_charged {ds_bend_charged}: a weight in [0, 1]')
+            self.ebc = float(ds_bend_charged)
             self.lnf_cache = [{}, {}, {}, {}]
             self.wss = [None] * W.n
             for t in read_csv_rows(os.path.join(W.work, 'mech.csv'))[1]:
@@ -285,9 +307,9 @@ class Reference:
         return 1 - math.exp(-S / (self.pm0s[k] + self.pdsigs[k] * mg))
 
     def p_one(self):
-        """A path's P at its first subsection: 1 (each node's, conserved); empirical: its exposures, (0, 0, 0, 0)."""
+        """A path's P at its first subsection: 1 (each node's, conserved); empirical: its exposures, (0, 0, 0, 0, 0)."""
         if self.pemp:
-            return (0.0, 0.0, 0.0, 0.0)
+            return (0.0, 0.0, 0.0, 0.0, 0.0)
         return (1.0,) * len(self.pw) if self.pcons else 1.0
 
     # ---- the empirical probability (2026-12-16) ----
@@ -304,22 +326,49 @@ class Reference:
         return v
 
     def p_exp(self, x):
-        """A path's empirical P from its exposures."""
-        return math.exp(sum(self.lnf(k, x[k]) for k in range(len(self.epar))))
+        """A path's empirical P from its exposures (X_SS, X_DS, X_BEND, X_GAP, X_BEND_SS; four, a run's from before
+        2026-12-18 late, give the charged model's P, as then)."""
+        lb = self.lnf(2, x[2])
+        if self.ebc < 1.0:
+            if len(x) < 5:
+                raise ValueError('the mixture of dip-slip bends needs X_BEND_SS (five exposures)')
+            l2 = self.lnf(2, x[4]); m = max(lb, l2)
+            lb = m + math.log(self.ebc * math.exp(lb - m) + (1.0 - self.ebc) * math.exp(l2 - m))
+        return math.exp(sum(lb if k == 2 else self.lnf(k, x[k]) for k in range(len(self.epar))))
 
     def exp_step(self, x, s, dm, A, g=0.0):
         """The exposures after a step from s of dm metres (0 along a fault, at a junction), turning A degrees, gap share g."""
         dk, w = dm / 1000.0, self.wss[s]
-        return (x[0] + w * (1 - g) * dk, x[1] + (1 - w) * dk, x[2] + (A if self.gaps else w * A), x[3] + w * g * dk)
+        return (x[0] + w * (1 - g) * dk, x[1] + (1 - w) * dk, x[2] + (A if self.gaps else w * A), x[3] + w * g * dk,
+                x[4] + w * A)
 
     def gap_share(self, s, d, j, e):
-        """A jump's gap share (2026-12-17): cos^2 of the angle between s's direction of travel and the jump path (s's
-        leading edge midpoint to j's trailing edge midpoint), 0 at 90 deg or more."""
+        """A jump's gap share (2026-12-17): cos^2 of the angle between s's direction of travel and the jump path, 0 at 90
+        deg or more: on the traces in map view (2026-12-18; s's trace first to last point, or back, and from its leading
+        trace end to j's trailing one), or between the edge midpoints at mid-depth (before)."""
         if not self.gaps:
             return 0.0
         W = self.W
+        if self.on_traces:
+            ends = (self.tfirst, self.tlast)
+            lead, back, land = ends[1 - d][s], ends[d][s], ends[e][j]
+            v = (lead[0] - back[0], lead[1] - back[1]); p = (land[0] - lead[0], land[1] - lead[1])
+            nv, np_ = math.hypot(*v), math.hypot(*p)
+            if not (nv > 0 and np_ > 0):
+                return 0.0
+            c = (v[0] * p[0] + v[1] * p[1]) / (nv * np_)
+            return c * c if c > 0 else 0.0
         a = angle(W.travel(s, d), W.trail(j, e) - W.lead(s, d))
         return math.cos(math.radians(a)) ** 2 if a < 90 else 0.0
+
+    def jump_m(self, s, d, j, e, dm=None):
+        """A jump's distance toward the total (and the empirical P's), metres: on the traces (2026-12-18; 0 within tol), or
+        near.csv's 3D (dm, or jumpm's), 0 at a junction (before)."""
+        if self.on_traces:
+            return self.tdist[(s, j)]
+        if (s, 1 if d == 0 else 0, j, 0 if e == 0 else 1) in self.junction:
+            return 0
+        return self.jumpm[(s, j)] if dm is None else dm
 
     def p_mean(self, pc):
         """A path's P: the relative P, the conserved nodes' weighted mean (Build's setP, in its order), or the empirical
@@ -416,7 +465,7 @@ class Reference:
     def detour_ok(self, hist, cum, j, dm):
         """No detour (2026-12-14, part of no indirect paths; under 'bestpair'): hist, the faults left so far as (departure
         subsection, total jump before leaving, metres, the fault's plan as plan_dm gives it); cum, the total so far; dm,
-        this jump (0 at a junction). False if a fault left had in its plan a crossing to j's fault shorter than the jumps
+        this jump (on the traces since 2026-12-18, 0 within the tolerance; before, 3D and 0 at a junction). False if a fault left had in its plan a crossing to j's fault shorter than the jumps
         taken from its departure to j, this one included."""
         if not self.noindirect or self.connection != 'bestpair':
             return True
@@ -794,13 +843,16 @@ def main():
     ap.add_argument('--pnodes', default=None, help='conserved: a csv of node,M0_MPa,dsig_MPa,weight (in place of --pm0, --pdsig)')
     ap.add_argument('--posterior', default=None, help='empirical: a csv of param,lambda,weight (empirical_posterior.py)')
     ap.add_argument('--plam', type=float, nargs=4, default=None, help='empirical: LAM_SS km, LAM_DS km, LAM_BEND deg, LAM_GAP km (in place of --posterior)')
+    ap.add_argument('--jumps-3d', action='store_true', help='empirical: jumps by the 3D distance, the gap share at mid-depth (the model before 2026-12-18)')
+    ap.add_argument('--ds-bend-charged', type=float, default=1.0, help="empirical: the weight on dip-slip bends charged (Build's arg after the length scales; 1 by default)")
     a = ap.parse_args()
     t0 = time.time()
     R = Reference(a.work, a.subset, a.dist, a.thr, a.turn, a.connection, a.minper, a.kagan, bool(a.glob),
                   bool(a.noindirect), a.tol, a.mumax, stiff_dir=a.stiff, cumjump=a.cumjump, taper=a.taper,
                   rule=a.rule,
                   landing=a.landing, selectall=a.selectall, widths=a.widths, width_mode=a.width_mode,
-                  prob=a.prob, areas=a.areas, pm0=a.pm0, pdsig=a.pdsig, pnodes=a.pnodes, posterior=a.posterior, plam=a.plam).run()
+                  prob=a.prob, areas=a.areas, pm0=a.pm0, pdsig=a.pdsig, pnodes=a.pnodes, posterior=a.posterior, plam=a.plam,
+                  jumps_on_traces=not a.jumps_3d, ds_bend_charged=a.ds_bend_charged).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

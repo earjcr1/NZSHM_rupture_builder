@@ -49,7 +49,7 @@ import numpy as np
 import numba as nb
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from thinning import (read_bin, offsets, parse, scalars, gather, prob_name, read_relp, ratio_ok, rupture_weights, hashes,
+from thinning import (read_bin, offsets, parse, scalars, jumps_on_traces, gather, prob_name, read_relp, ratio_ok, rupture_weights, hashes,
                       jump_brackets)
 
 
@@ -216,7 +216,7 @@ def main():
         print(s, flush=True); lines.append(s)
     t0 = time.time(); x = a.max_drop_cost; nth = nb.get_num_threads()
     buf = read_bin(os.path.join(a.run, 'ruptures_all.bin')); so = offsets(buf)
-    R, M, Lt, nf, A = scalars(buf, so, a.geom, a.fault_sections, a.tol)
+    R, M, Lt, nf, A = scalars(buf, so, a.geom, a.fault_sections, a.tol, jumps_on_traces(a.run))
     np.savez(os.path.join(a.run, 'scalars_all.npz'), R_m=R.astype(np.int32), M=M, length_km=Lt, n_faults=nf.astype(np.int16))
     log(f'R and M for {len(R):,} ruptures in {time.time() - t0:.0f} s')
     n = len(R)

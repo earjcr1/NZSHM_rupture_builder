@@ -10,6 +10,11 @@
 4. Geom.java's pre-filter (pairs whose centroids are more than DMAX + 55 km apart are never measured): safe if no two
    subsections' surfaces reach more than 55 km from their centroids in total.
 5. Kagan angles: kagan.csv against an independent calculation (moment tensors' eigenvectors), every pair.
+6. The traces (2026-12-18, the empirical probability's jumps on the fault traces): traces.csv's ends against the
+   geojson's first and last trace points (in geom2.csv's frame, every subsection), and their direction against
+   geom2.csv's edge-to-edge one; trace_dist.csv against an independent calculation (chords on the sphere in 3D, not
+   exact_geometry.py's plane), every pair within 15 km and 20,000 more; and never shorter than contacts.csv's exact 3D
+   distance (the surfaces hold the traces).
 
     python test_geometry.py FAULT_SECTIONS WORK_DIR
 Prints one verdict per test; exit status 1 if any fails.
@@ -145,6 +150,48 @@ def test_kagan(W, log):
     return ok, worst
 
 
+def test_traces(fs, W, log, rng, n_more=20000):
+    F = json.load(open(fs))['features']
+    xyz = X.frame(173.0, -41.5)             # geom2.csv's frame: km east and north of 41.5S 173E
+    first, last = W.traces()
+    worst_end = 0.0
+    for i, f in enumerate(F):
+        c = np.array(f['geometry']['coordinates'], float)[:, :2]
+        P = xyz(c[[0, -1], 0], c[[0, -1], 1], 0.0)[:, :2]
+        worst_end = max(worst_end, float(np.abs(P[0] - first[i]).max()), float(np.abs(P[1] - last[i]).max()))
+    v = last - first; u = W.E[:, :2] - W.S[:, :2]
+    ang = np.degrees(np.arccos(np.clip((v * u).sum(1) / np.hypot(*v.T) / np.hypot(*u.T), -1, 1)))
+    R = 6371.0072
+    def ecef(c):
+        lo, la = np.radians(c[:, 0]), np.radians(c[:, 1])
+        return R * np.c_[np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)]
+    T = [ecef(np.array(f['geometry']['coordinates'], float)[:, :2]) for f in F]
+    rows = read_csv_rows(os.path.join(W.work, 'trace_dist.csv'))[1]
+    near = {(int(t[0]), int(t[1])): float(t[2]) for t in read_csv_rows(os.path.join(W.work, 'near.csv'))[1]}
+    if len(rows) != len(near):
+        log(f'  FAIL  traces: trace_dist.csv has {len(rows):,} pairs, near.csv {len(near):,}')
+        return False, None
+    pick = [k for k, t in enumerate(rows) if near[(int(t[0]), int(t[1]))] <= 15.0]
+    rest = np.setdiff1d(np.arange(len(rows)), pick)
+    pick = np.sort(np.concatenate([pick, rng.choice(rest, min(n_more, len(rest)), replace=False)])).astype(int)
+    worst_d, who = 0.0, None
+    for k in pick:
+        i, j, d = int(rows[k][0]), int(rows[k][1]), float(rows[k][2])
+        A, B = T[i], T[j]
+        m = min(X.segseg(A[a], A[a + 1], B[b], B[b + 1]) for a in range(len(A) - 1) for b in range(len(B) - 1))
+        if abs(m - d) > worst_d:
+            worst_d, who = abs(m - d), (i, j, d, m)
+    con = read_csv_rows(os.path.join(W.work, 'contacts.csv'))[1]
+    td = {(int(t[0]), int(t[1])): float(t[2]) for t in rows}
+    below = [(int(t[0]), int(t[1])) for t in con if td[(int(t[0]), int(t[1]))] < float(t[2]) - 0.0002]
+    ok = worst_end < 0.001 and ang.max() < 0.5 and worst_d < 0.01 and not below
+    log(f'  {"PASS" if ok else "FAIL"}  traces: traces.csv\'s ends within {worst_end * 1000:.2f} m of the geojson\'s (limit 1 m), '
+        f'their direction within {ang.max():.3f} deg of geom2.csv\'s (limit 0.5); trace_dist.csv within {worst_d * 1000:.1f} m of '
+        f'chords on the sphere on {len(pick):,} pairs (limit 10 m; worst {who}); {len(below)} of {len(con):,} contacts.csv pairs '
+        'closer on the traces than in 3D (must be 0)')
+    return ok, worst_d
+
+
 def run(fs, work, log=print):
     rng = np.random.default_rng(0)
     W = Work(work)
@@ -154,6 +201,10 @@ def run(fs, work, log=print):
     res['distances'] = test_distances(W, log)[0]
     res['prefilter'] = test_prefilter(fs, W, log)[0]
     res['kagan'] = test_kagan(W, log)[0]
+    if os.path.exists(os.path.join(work, 'traces.csv')):   # (geometry caches from 2026-12-18)
+        res['traces'] = test_traces(fs, W, log, rng)[0]
+    else:
+        log('  (traces: a geometry cache from before 2026-12-18, without traces.csv: not tested)')
     return res
 
 

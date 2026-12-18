@@ -26,7 +26,7 @@ FAULT, RUP, TXT, MUTED = '#9a9a9a', '#1a1a1a', '#222222', '#666666'
 SRC = {'lam_ss_km': 'B&W 2016 steps + RP 2024 step-overs: ½ with those ≥ 1 km, ½ with all',
        'lam_gap_km': 'RP 2024 gaps: ½ from those ≥ 1 km, ½ from all 130',
        'lam_ds_km': 'B&W 2016 normal and reverse steps',
-       'lam_bend_deg': 'B&W 2017 + RP 2024 bends: ½ from those ≥ 5°, ½ from all'}
+       'lam_bend_deg': 'B&W 2017 bends of 5° or more'}
 
 POST = ep.posterior(True)
 RNG = np.random.default_rng(0)
@@ -145,7 +145,7 @@ def geometry(out):
     label(ax, 5, 4.2, 'every turn between subsections, however\nsmall (first fault too); dip-slip too (12-17)', col=MUTED, ha='center', fontsize=9)
     m = q_stats({'lam_bend_deg': 20})
     caption(ax, [('q = exp(−A / λ_BEND)', COL['lam_bend_deg'], True), (pfmt(*m), TXT, False),
-                 ('λ_BEND 24.8° (21.8–28.4):', MUTED, False), (SRC['lam_bend_deg'], MUTED, False)])
+                 ('λ_BEND 27.1° (22.5–33.2):', MUTED, False), (SRC['lam_bend_deg'], MUTED, False)])
 
     # 5. junction
     ax = axs[4]; panel(ax, '5. Junction: onto a branching fault')
@@ -153,10 +153,10 @@ def geometry(out):
     trace(ax, [0, 5, 10], [1.5, 1.5, 1.5], rup=(0, 2)); trace(ax, [5, 5 + 5.2 * c], [1.5, 1.5 + 5.2 * s], rup='all'); travel(ax, 1, 2.1)
     ax.add_patch(Arc((5, 1.5), 4, 4, theta1=0, theta2=30, color=COL['lam_bend_deg'], lw=2.2, zorder=4))
     label(ax, 7.2, 1.85, 'A = 30°', col=COL['lam_bend_deg'])
-    label(ax, 2.5, 3.6, 'within 150 m: d = 0\n(no jump distance)', col=MUTED, ha='center', fontsize=9)
+    label(ax, 2.5, 3.6, 'traces within 150 m: d = 0\n(no jump distance)', col=MUTED, ha='center', fontsize=9)
     m = q_stats({'lam_bend_deg': 30})
     caption(ax, [('q = exp(−A / λ_BEND): the turn only', COL['lam_bend_deg'], True), (pfmt(*m), TXT, False),
-                 ('λ_BEND 24.8° (21.8–28.4):', MUTED, False), (SRC['lam_bend_deg'], MUTED, False)])
+                 ('λ_BEND 27.1° (22.5–33.2):', MUTED, False), (SRC['lam_bend_deg'], MUTED, False)])
 
     # 6. dip-slip step
     ax = axs[5]; panel(ax, '6. Dip-slip step (reverse or normal)')
@@ -253,7 +253,7 @@ def curves(out):
              ('lam_ds_km', 'lam_ds_step_km', 'Dip-slip steps', 'jump distance d (km)', 16),
              ('lam_bend_deg', 'lam_ss_bend_deg', 'Strike-slip bends', 'turn A (degrees)', 70)]
     med = {'lam_ss_km': '3.11 km (2.41–4.26)', 'lam_gap_km': '4.85 km (2.78–11.1)', 'lam_ds_km': '7.51 km (4.80–13.7)',
-           'lam_bend_deg': '24.8° (21.8–28.4)'}
+           'lam_bend_deg': '27.1° (22.5–33.2)'}
     for ax, (par, dname, title, xl, xmax) in zip([axs[0, 0], axs[0, 1], axs[0, 2], axs[1, 0]], specs):
         x = np.linspace(0, xmax, 400)
         band(ax, par, x)
@@ -276,8 +276,6 @@ def curves(out):
             lines += ['- - -  half with step-overs ≥ 1 km: 3.44 km', '·······  half with all: 2.87 km']
         if par == 'lam_gap_km':
             lines += ['- - -  the half from gaps ≥ 1 km (6.05 km)', '·······  the half from all 130 (3.96 km)']
-        if par == 'lam_bend_deg':
-            lines += ['- - -  the half from bends ≥ 5° (25.8°)', '·······  the half from all (23.9°)']
         for k, t in enumerate(lines):
             ax.text(0.97, 0.80 - 0.05 * k, t, transform=ax.transAxes, ha='right', fontsize=8.6, color=MUTED)
         ax.set_xlim(0, xmax); ax.set_ylim(-0.08 - 0.07 * len(sets), 1.08 + 0.07 * len(sets))
@@ -287,16 +285,16 @@ def curves(out):
         for sp in ('top', 'right'):
             ax.spines[sp].set_visible(False)
         ax.tick_params(colors=MUTED, labelsize=9)
-    # the tails: the distance curves on a log scale to 70 km, and bends to 480 deg
-    ax = axs[1, 1]; x = np.linspace(0, 70, 500); ends = {}
+    # the tails: the distance curves on a log scale to the 75 km budget (2026-12-18; 70 before), and bends to 480 deg
+    ax = axs[1, 1]; x = np.linspace(0, 75, 500); ends = {}
     for par in ('lam_ss_km', 'lam_gap_km', 'lam_ds_km'):
         ends[par] = band(ax, par, x, outline=True)[-1]
     ys = {'lam_ds_km': ends['lam_ds_km'] * 2.2, 'lam_gap_km': ends['lam_gap_km'] / 2.2, 'lam_ss_km': ends['lam_ss_km']}
     for par, y in ys.items():
-        ax.text(71, y, f'{SYM[par]} {ends[par]:.1e}', color=COL[par], fontsize=9.5, va='center', fontweight='bold')
-    ax.set_yscale('log'); ax.set_ylim(1e-9, 1.5); ax.set_xlim(0, 70)
+        ax.text(76, y, f'{SYM[par]} {ends[par]:.1e}', color=COL[par], fontsize=9.5, va='center', fontweight='bold')
+    ax.set_yscale('log'); ax.set_ylim(1e-9, 1.5); ax.set_xlim(0, 75)
     ax.set_xlabel('jump exposure X (km, summed along the rupture)', fontsize=10); ax.set_ylabel('mean P (log)', fontsize=10)
-    ax.set_title('Long jumps: the tails, to the 70 km budget', fontsize=11, loc='left', color=TXT)
+    ax.set_title('Long jumps: the tails, to the 75 km budget', fontsize=11, loc='left', color=TXT)
     ax.text(0.03, 0.04, 'thin lines: 90% band', transform=ax.transAxes, fontsize=8.6, color=MUTED)
     ax = axs[1, 2]; x = np.linspace(0, 480, 500)
     mean = band(ax, 'lam_bend_deg', x)

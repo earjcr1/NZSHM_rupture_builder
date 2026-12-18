@@ -1,6 +1,7 @@
 """Differential tests (2026-12-07): Build.java against the reference builder (reference_build.py), on small regions, over
 a matrix of settings: each knob and fixed rule moved from the default in turn. Each case passes when both builders give
-the same ruptures (as sets of subsections) and the same counters (emitted, jump tests, passed).
+the same ruptures (as sets of subsections) and the same counters (emitted, jump tests, passed). Jump distances on the
+fault traces (2026-12-18: the candidates, the total jump and the empirical probability; trace_dist.csv).
 
     python differential.py GEOMETRY_CACHE [--stiff STIFFNESS_CACHE] [--classes DIR] [--jar JAR] [--quick] [--cases 'NAME;NAME;...'] [--out REPORT.json]
 
@@ -25,14 +26,16 @@ _here_jars = sorted(__import__('glob').glob(os.path.join(HERE, '..', '..', 'nzsh
 JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nzshm-opensha/nzshm-opensha-all-b2754a2.jar')
 
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
-               tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0, widths=0,
-               width_mode='total', prob='relative', pnodes=0, post=0)
+               tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
+               prob='relative', pnodes=0, post=0, dsb=None)
 # the conserved probability's parameter nodes for the cases with pnodes 1 (Build's arg 30 a csv, 2026-12-15): M0 and dsig
 # spread well past the calibration's, and weights that do not sum to 1 (Build normalises them)
 TEST_NODES = [(0.6, 4.0, 1.0), (0.87, 8.75, 2.0), (1.3, 6.0, 1.0), (0.9, 14.0, 0.5)]
 # the empirical probability (2026-12-16, Build's args 28-31): with post 0, one value per length scale, all different (a
 # swap shows); with post 1, the calibration's posterior (empirical_posterior.py, written into the temporary folder)
 TEST_PLAM = (3.0, 9.0, 20.0, 6.0)
+# dsb (2026-12-18 late): the weight on dip-slip bends charged, Build's arg after the length scales (None: not passed, 1);
+# 0.3 in one case so that the two weights swapped would show
 # (name, subset, changes from DEFAULT)
 CASES = [
     ('default', 'wellington', {}),
@@ -57,7 +60,7 @@ CASES = [
     ('beststress, thr 0.01', 'wellington', dict(connection='beststress', thr=0.01)),
     ('cumjump 5, thr 0.01', 'wellington', dict(cumjump=5.0, thr=0.01)),
     ('cumjump 1.5, thr 0.01', 'wellington', dict(cumjump=1.5, thr=0.01)),
-    ('cumjump 0.01, thr 0.01', 'wellington', dict(cumjump=0.01, thr=0.01)),   # junction jumps only (they count 0; a third of Wellington's are 0.02-0.11 km in OpenSHA's distance)
+    ('cumjump 0.01, thr 0.01', 'wellington', dict(cumjump=0.01, thr=0.01)),   # jumps whose traces touch only (within tol: 0 km)
     ('cumjump 5, closest, thr 0.01', 'wellington', dict(cumjump=5.0, connection='closest', thr=0.01)),
     ('cumjump 5, all', 'wellington', dict(cumjump=5.0, connection='all')),
     ('cumjump 5, beststress, thr 0.01', 'wellington', dict(cumjump=5.0, connection='beststress', thr=0.01)),
@@ -116,6 +119,11 @@ CASES = [
     ('lower NI empirical, posterior (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
     ('kaikoura empirical, selectall (dist 21, cumjump 10, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', selectall=1, dist=21.0, cumjump=10.0, kagan=90.0, thr=0)),
     ('kaikoura empirical, posterior, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
+    # dip-slip bends as a mixture (2026-12-18 late): charged with weight dsb, passing (w A) with 1 - dsb
+    ('empirical, dip-slip bends 0.3 charged', 'wellington', dict(prob='empirical', dsb=0.3)),
+    ('empirical, dip-slip bends passing (0 charged), selectall, cumjump 5, kagan 90', 'wellington', dict(prob='empirical', dsb=0.0, selectall=1, cumjump=5.0, kagan=90.0, thr=0.01)),
+    ('lower NI empirical, posterior, dip-slip bends 50/50 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, dsb=0.5, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
+    ('kaikoura empirical, posterior, dip-slip bends 50/50, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, dsb=0.5, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('lower NI default', 'lowerNI', {}),
     ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
     ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
@@ -151,41 +159,22 @@ CASES = [
     ('selectall, cumjump 5, thr 0.01', 'wellington', dict(selectall=1, cumjump=5.0, thr=0.01)),
     ('selectall, cumjump 1.5, thr 0.01', 'wellington', dict(selectall=1, cumjump=1.5, thr=0.01)),
     ('selectall, cumjump 5, beststress, thr 0.01', 'wellington', dict(selectall=1, cumjump=5.0, connection='beststress', thr=0.01)),
-    # the width rule (2026-12-11): a jump may not take the total jump past the departure subsection's down-dip width
-    ('widths, dist 30, thr 0.01', 'wellington', dict(widths=1, dist=30.0, thr=0.01)),
-    ('widths, dist 30, closest, thr 0.01', 'wellington', dict(widths=1, dist=30.0, connection='closest', thr=0.01)),
-    ('widths, dist 30, beststress, thr 0.01', 'wellington', dict(widths=1, dist=30.0, connection='beststress', thr=0.01)),
-    ('widths, dist 30, all, thr 0.03', 'wellington', dict(widths=1, dist=30.0, connection='all', thr=0.03)),
-    ('widths, selectall, dist 30, thr 0.01', 'wellington', dict(widths=1, selectall=1, dist=30.0, thr=0.01)),
-    ('widths, selectall, dist 30, beststress, thr 0.01', 'wellington', dict(widths=1, selectall=1, dist=30.0, connection='beststress', thr=0.01)),
-    ('widths, selectall, cumjump 12, dist 30, thr 0.01', 'wellington', dict(widths=1, selectall=1, cumjump=12.0, dist=30.0, thr=0.01)),
-    ('widths, cff_01, selectall, dist 50, kagan 90, thr 0', 'wellington', dict(widths=1, rule='cff_01', selectall=1, dist=50.0, kagan=90.0, thr=0.0)),
-    ('widths, cff_01, selectall, dist 50, kagan 90, thr 0.1', 'wellington', dict(widths=1, rule='cff_01', selectall=1, dist=50.0, kagan=90.0, thr=0.1)),
-    ('lower NI widths, cff_01, selectall (dist 50, kagan 90, thr 0)', 'lowerNI', dict(widths=1, rule='cff_01', selectall=1, dist=50.0, kagan=90.0, thr=0.0)),
-    ('kaikoura widths, closest (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(widths=1, connection='closest', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
-    ('kaikoura widths, beststress (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(widths=1, connection='beststress', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
-    # the width rule 'single' (2026-12-11): each jump no longer than the departure subsection's width; the total by cumjump
-    ('widths single, cumjump 30, dist 30, thr 0.01', 'wellington', dict(widths=1, width_mode='single', cumjump=30.0, dist=30.0, thr=0.01)),
-    ('widths single, closest, cumjump 30, dist 30, thr 0.01', 'wellington', dict(widths=1, width_mode='single', connection='closest', cumjump=30.0, dist=30.0, thr=0.01)),
-    ('widths single, beststress, cumjump 30, dist 30, thr 0.01', 'wellington', dict(widths=1, width_mode='single', connection='beststress', cumjump=30.0, dist=30.0, thr=0.01)),
-    ('widths single, selectall, cumjump 30, dist 30, thr 0.01', 'wellington', dict(widths=1, width_mode='single', selectall=1, cumjump=30.0, dist=30.0, thr=0.01)),
-    ('widths single, selectall, beststress, cumjump 30, dist 30, thr 0.01', 'wellington', dict(widths=1, width_mode='single', selectall=1, connection='beststress', cumjump=30.0, dist=30.0, thr=0.01)),
-    ('lower NI widths single, cff_01, selectall (cumjump 30, dist 50, kagan 90, thr 0)', 'lowerNI', dict(widths=1, width_mode='single', rule='cff_01', selectall=1, cumjump=30.0, dist=50.0, kagan=90.0, thr=0.0)),
-    ('kaikoura notebook 2026-12-11 (cff_01, selectall, widths, dist 100, kagan 90, thr 0)', 'kaikoura', dict(widths=1, rule='cff_01', selectall=1, dist=100.0, kagan=90.0, thr=0.0)),
+    # larger radii (2026-12-18, the width rule's cases without it): the trace distances depart most from the 3D ones there
+    ('dist 30, thr 0.01', 'wellington', dict(dist=30.0, thr=0.01)),
+    ('dist 30, closest, thr 0.01', 'wellington', dict(dist=30.0, connection='closest', thr=0.01)),
+    ('dist 30, beststress, thr 0.01', 'wellington', dict(dist=30.0, connection='beststress', thr=0.01)),
+    ('dist 30, all, thr 0.03', 'wellington', dict(dist=30.0, connection='all', thr=0.03)),
+    ('selectall, cumjump 12, dist 30, thr 0.01', 'wellington', dict(selectall=1, cumjump=12.0, dist=30.0, thr=0.01)),
+    ('selectall, beststress, cumjump 30, dist 30, thr 0.01', 'wellington', dict(selectall=1, connection='beststress', cumjump=30.0, dist=30.0, thr=0.01)),
+    ('cff_01, selectall, dist 50, kagan 90, thr 0.1', 'wellington', dict(rule='cff_01', selectall=1, dist=50.0, kagan=90.0, thr=0.1)),
+    ('lower NI cff_01, selectall (cumjump 30, dist 50, kagan 90, thr 0)', 'lowerNI', dict(rule='cff_01', selectall=1, cumjump=30.0, dist=50.0, kagan=90.0, thr=0.0)),
+    ('kaikoura closest (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(connection='closest', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
+    ('kaikoura beststress (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(connection='beststress', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
+    ('lower NI empirical, posterior, selectall (dist 50, cumjump 50, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, selectall=1, dist=50.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('lower NI selectall (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
     ('lower NI selectall, cumjump 8 (dist 21, shear-or-unclamping, thr 0)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=8.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
     ('kaikoura notebook 2026-12-10 (selectall, dist 100, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(selectall=1, dist=100.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
 ]
-
-
-def widths_file(work, tmp):
-    """The subsections' down-dip widths (section_areas.py) of the geometry cache's fault sections, written once into tmp."""
-    f = os.path.join(tmp, 'section_widths.csv')
-    if not os.path.exists(f):
-        sys.path.insert(0, os.path.join(HERE, '..'))
-        from section_areas import write_widths
-        write_widths(json.load(open(os.path.join(work, 'cache.json')))['fault_sections'], f)
-    return f
 
 
 def areas_file(work, tmp):
@@ -227,14 +216,16 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
     cons, emp = cfg['prob'] == 'conserved', cfg['prob'] == 'empirical'
-    if cfg['landing'] != 'subsection' or cfg['widths'] or cons or emp:
+    if cfg['landing'] != 'subsection' or cons or emp:
         args += ['distance', '0', '0', 'none', 'coulomb', cfg['landing']]   # (args 20-24: placeholders since 2026-12-14)
-    if cfg['widths'] or cons or emp:
-        args += [widths_file(work, tmp), cfg['width_mode']] if cfg['widths'] else ['none', 'total']
+    if cons or emp:
+        args += ['none', 'total']   # (args 26-27: placeholders since 2026-12-18, the width rule retired)
     if cons:   # the conserved probability (args 28-31), at the notebook's parameters (Reference's defaults)
         args += ['conserved', areas_file(work, tmp)] + ([nodes_file(tmp)] if cfg['pnodes'] else ['0.87', '8.75'])
     if emp:    # the empirical probability (args 28-32)
         args += ['empirical'] + ([posterior_file(tmp)] if cfg['post'] else [repr(x) for x in TEST_PLAM])
+        if cfg['dsb'] is not None:   # the weight on dip-slip bends charged (2026-12-18 late)
+            args += [repr(float(cfg['dsb']))]
     try:   # timeout (the mutation tests): a broken Build can loop forever inside a stress test, where its own deadline is not checked
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -244,8 +235,6 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     import re
     m = re.search(r'emitted (\d+), unique (\d+); jump tests (\d+), passed (\d+)', r.stdout)
     counts = dict(emitted=int(m.group(1)), unique=int(m.group(2)), tests=int(m.group(3)), passed=int(m.group(4)))
-    mw = re.search(r'width rule \(total\): (\d+) of \d+ ruptures removed', r.stdout)   # (unique: before the removal)
-    counts['width_removed'] = int(mw.group(1)) if mw else 0
     rp = os.path.join(tmp, 'java_relp.bin')                     # the relative Coulomb P per rupture ('bestpair', 2026-12-14)
     counts['relp'] = None
     if os.path.exists(rp):
@@ -262,7 +251,7 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     counts['pexp'] = None
     if os.path.exists(px):
         import numpy as np
-        counts['pexp'] = np.fromfile(px, dtype='>f8').astype(float).reshape(-1, 4)
+        counts['pexp'] = np.fromfile(px, dtype='>f8').astype(float).reshape(-1, 5)   # (X_BEND_SS the fifth since 2026-12-18 late)
         os.remove(px)
     return (read_ruptures(out), counts), r.stdout
 
@@ -271,14 +260,14 @@ def compare(java, ref):
     (jr, jc) = java
     a = {tuple(sorted(x)) for x in jr}
     b = {tuple(sorted(x)) for x in ref.out}
-    rc = dict(ref.counts, width_removed=ref.counts.get('width_removed', 0))
-    rc['unique'] = len(ref.out) + rc['width_removed']   # (Build's unique: before the width rule's removal)
+    rc = dict(ref.counts)
+    rc['unique'] = len(ref.out)
     problems = []
     if len(jr) != len(a):
         problems.append(f'Build wrote {len(jr) - len(a)} duplicate ruptures')
     if a != b:
         problems.append(f'ruptures differ: {len(a - b)} only in Build, {len(b - a)} only in the reference')
-    for k in ('emitted', 'unique', 'tests', 'passed', 'width_removed'):
+    for k in ('emitted', 'unique', 'tests', 'passed'):
         if jc[k] != rc[k]:
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
     # the relative Coulomb P ('bestpair', 2026-12-14): each rupture's, to the bit (the same sums, medians and products).
@@ -326,7 +315,11 @@ def compare(java, ref):
                     key = tuple(sorted(r)); pr = pm[key]
                     if differ(ref.p_exp(tuple(float(v) for v in row)), pr):
                         nbad += 1
-                    if ref.plam is not None and any(abs(u - v) > 1e-9 * max(1.0, abs(v)) for u, v in zip(row, ref.pbest[key][1])):
+                    # X_BEND_SS (the fifth) only where it enters P (dip-slip bends' weight below 1): at 1, paths of one P
+                    # may differ in it alone (a rupture walked either way over a junction), and the last bit of X_BEND, which
+                    # Java and Python may round apart, then picks the path (found 2026-12-18 late)
+                    nx = 5 if ref.ebc < 1 else 4
+                    if ref.plam is not None and any(abs(u - v) > 1e-9 * max(1.0, abs(v)) for u, v in zip(row[:nx], ref.pbest[key][1][:nx])):
                         nbad2 += 1
                 if nbad:
                     problems.append(f'empirical exposures: {nbad} of {len(jr)} ruptures\' exposures do not give their P')
@@ -352,11 +345,12 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         work, sf, cfg['dist'], cfg['thr'], cfg['turn'], cfg['connection'], cfg['minper'], cfg['kagan'],
         bool(cfg['glob']), bool(cfg['noindirect']), cfg['tol'], cfg['mumax'], stiff=stiff_cache[sub],
         cumjump=cfg['cumjump'], taper=cfg['taper'], rule=cfg['rule'], landing=cfg['landing'], selectall=cfg['selectall'],
-        widths=widths_file(work, tmp) if cfg['widths'] else None, width_mode=cfg['width_mode'], prob=cfg['prob'],
+        prob=cfg['prob'],
         areas=areas_file(work, tmp) if cfg['prob'] == 'conserved' else None,
         pnodes=nodes_file(tmp) if cfg['pnodes'] else None,
         posterior=posterior_file(tmp) if cfg['prob'] == 'empirical' and cfg['post'] else None,
-        plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None).run()
+        plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None,
+        ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb']).run()
 
 
 def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None, ref_cache=None, stop_on_fail=False,

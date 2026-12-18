@@ -2,9 +2,11 @@
 shapes its contents, so that a change to any of them gives a new folder and nothing is ever overwritten or reused wrongly.
 
   geometry_fs-<fault sections>_near<NEAR_KM>_code-<code>/    geom.csv, near.csv, geom2.csv, mech.csv, kagan.csv,
-                                                              contacts.csv, edge_gaps.csv (and their logs)
-      shaped by: the fault-sections file's contents; NEAR_KM (how far near.csv lists pairs: max(100, DIST_KM), so the
-      knobs' DIST_KM does not change it below 100 km); the code: Geom.java, Geom2.java, kagan_pairs.py,
+                                                              contacts.csv, edge_gaps.csv, traces.csv, trace_dist.csv
+                                                              (2026-12-18) (and their logs)
+      shaped by: the fault-sections file's contents; NEAR_KM (how far near.csv lists pairs: max(100, DIST_KM + 1), so the
+      knobs' DIST_KM does not change it below 99 km; the candidates within DIST_KM on the traces, never closer than in 3D,
+      are all among them); the code: Geom.java, Geom2.java, kagan_pairs.py,
       exact_geometry.py, and the OpenSHA jar (by file name).
   stiffness_fs-<fault sections>_r<SOURCE_RADIUS_KM>_code-<code>/    stiff_*.bin, receivers.txt (receivers computed so far)
       shaped by: the fault-sections file's contents; SOURCE_RADIUS_KM; Stiff.java and the jar. (Patch size, Lame
@@ -28,7 +30,8 @@ import tokenize
 GEOMETRY_CODE = ['java/Geom.java', 'java/Geom2.java', 'kagan_pairs.py', 'exact_geometry.py']
 STIFFNESS_CODE = ['java/Stiff.java']
 NEAR_KM_MIN = 100.0
-GEOMETRY_FILES = ['geom.csv', 'near.csv', 'geom2.csv', 'mech.csv', 'kagan.csv', 'contacts.csv', 'edge_gaps.csv']
+GEOMETRY_FILES = ['geom.csv', 'near.csv', 'geom2.csv', 'mech.csv', 'kagan.csv', 'contacts.csv', 'edge_gaps.csv', 'traces.csv',
+                  'trace_dist.csv']
 
 
 def _strip_java(src):
@@ -105,7 +108,7 @@ def _folder(work, kind, label, info):
 def geometry_cache(work, scripts, fault_sections, jar, dist_km):
     """The geometry cache folder for these inputs (made if new; filled by the notebook's step 1)."""
     fs = file_sha(fault_sections)
-    near_km = max(NEAR_KM_MIN, float(dist_km))
+    near_km = max(NEAR_KM_MIN, float(dist_km) + 1.0)   # (2026-12-18: + 1 km, the candidates on the traces: near.csv's 3D grid distance reads up to ~0.7 km long)
     code, parts = _code_hash(scripts, GEOMETRY_CODE, jar)
     label = f'fs-{fs[:8]}_near{near_km:g}_code-{code[:8]}'
     return _folder(work, 'geometry', label, dict(kind='geometry', fault_sections=fault_sections, fault_sections_sha256=fs,
