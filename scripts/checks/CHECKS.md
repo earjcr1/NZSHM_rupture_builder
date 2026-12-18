@@ -50,16 +50,17 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    relative Coulomb P, or the conserved P under `PROBABILITY` 'conserved'; the build log must state the conserved P's
    parameters as settings.json records them; with parameter nodes, the run folder's `prob_nodes.csv` must hold
    settings.json's NODES, `ruptures_all_pnodes.bin` one float per node per rupture, and the nodes' weighted mean of its
-   values Build's P to 1e-5). The thinning by cost (`MAX_DROP_COST`, 2026-12-18; no filter): of the build's ruptures,
-   those with P ≤ x left out (their count against `n_low`) and those with P > x kept or left out (`pruned`), each once;
-   P kept against `P_kept`; the order (`order`, over the ruptures with P > x) recomputed: P never rising, then the
+   values Build's P to 1e-5). The jump-to-length filter (`MAX_JUMP_TO_LENGTH`; `thinning.npz` `max_jump_ratio`; 0 or
+   absent: none, as on the afternoon of 2026-12-18) recomputed from `scalars_all.npz` (R_m ≤ ratio × length_km × 1000),
+   its count against `n_over_ratio` and, under the thinning by cost, the sum of its P against `P_over_ratio`. The
+   thinning by cost (`MAX_DROP_COST`, 2026-12-18): of the build's ruptures passing the filter, those with P ≤ x left out
+   (their count against `n_low`) and those with P > x kept or left out (`pruned`), each once; P kept against `P_kept`;
+   the order (`order`, over the ruptures passing the filter with P > x; −1 for the rest) recomputed: P never rising, then the
    total jump's cell (`cell_m`, round(√2 × `MAPPING_TOL_KM` × 1000) m) never falling, then the hash of the sorted
    subsections never falling; every left-out rupture's stand-in kept and before it in the order, its J recomputed from
    the subsection areas (to 1e-9) and P (1 − J) ≤ x; for 200 kept ruptures (100 of them with P ≥ 100 x, edges 0.99 or
    more), the largest J to any rupture kept before them recomputed by brute force (a plain pass over every rupture, no
-   area window or prefix filter): P (1 − J) > x (J within 1e-12 of the edge left unjudged). The jump-to-length filter
-   (2026-12-14 to 12-18; `thinning.npz` `max_jump_ratio`; 0 or absent: none) recomputed from `scalars_all.npz`
-   (R_m ≤ ratio × length_km × 1000). The one-shot cost cut (`COST_CUT`, 2026-12-18 morning): of the
+   area window or prefix filter): P (1 − J) > x (J within 1e-12 of the edge left unjudged). The one-shot cost cut (`COST_CUT`, 2026-12-18 morning): of the
    ruptures passing the filter, those with P ≤ x cut (their count against `n_low`) and those with P > x kept or cut for
    a near-copy (`near`), each once; P kept against `P_kept`; for 200 kept and 200 cut ones, the largest area-weighted J
    to any other rupture passing the filter recomputed by brute force (a plain pass over every rupture, no area window

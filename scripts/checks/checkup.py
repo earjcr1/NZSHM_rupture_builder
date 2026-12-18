@@ -34,8 +34,8 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    thinning.py alone, both steps in thinning.npz, method 'sample'; runs with ruptures_all.bin and thinning.npz): parts
    1-3 then check the build's own
    set, ruptures_all.bin, and part 2 the thinned ruptures.bin too; here: the relative Coulomb P (2026-12-14), which Build
-   writes as ruptures_all_relp.bin: the jump-to-length filter (2026-12-14 to 12-18; thinning.npz max_jump_ratio: total
-   jump at most that times the on-fault length; 0 or absent: none) recomputed; then the Jaccard thinning by P (2026-12-15, check_jaccard): the
+   writes as ruptures_all_relp.bin: the jump-to-length filter (thinning.npz max_jump_ratio: total jump at most that times
+   the on-fault length; 0 or absent: none; off on 2026-12-18 afternoon only) recomputed; then the Jaccard thinning by P (2026-12-15, check_jaccard): the
    candidates kept or pruned once each; the decision order by P, then R cell; stand-ins kept, decided earlier, above the
    J edge (magnitudes within 0.1); no two kept ruptures neighbours, on samples; with sampling.npz (or thinning.npz's
    method 'sample', 2026-12-16, check_sample) that for the Jaccard thinning's kept set (thinning.npz kept; greedy_kept
@@ -51,8 +51,8 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    a retired thinning (Jaccard by total jump, 2026-12-10 to 12-11; jump distance, 12-11 to 12-14; relative_p.py, 12-14;
    the count cut, 12-14 to 12-16, commit f42d480) is flagged: check it with the code of its own commit.
    The thinning by cost (scripts/cost_cut.py, thinning.npz method 'greedy_cost', 2026-12-18; check_greedy_cost), in place
-   of the Jaccard thinning and the sampling, with no filter: the ruptures with P > x kept or left out once each, in the
-   order (P, then total jump's cell, then the hash of the subsections, recomputed); every left-out one's stand-in kept,
+   of the Jaccard thinning and the sampling: of the ruptures passing the filter (none on 2026-12-18 afternoon), those
+   with P > x kept or left out once each, in the order (P, then total jump's cell, then the hash of the subsections, recomputed); every left-out one's stand-in kept,
    before it, its J recomputed and P (1 - J) <= x; for 200 kept ones (half with P >= 100 x), the largest J to any rupture
    kept before them recomputed by brute force: P (1 - J) > x.
    The one-shot cost cut (cost_cut.py at commit d6ab777, thinning.npz method 'cost_cut', 2026-12-18; check_cost_cut) in place of the Jaccard
@@ -510,7 +510,10 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
             bad.append(f'{int((~ok).sum()):,} ruptures over the jump-to-length ratio recomputed; thinning.npz '
                        f'{int(t["n_over_ratio"]):,}')
     if str(t['method']) == 'greedy_cost':
-        check_greedy_cost(run, t, kept, n, P, R, buf, off, say, bad, seed)
+        if ratio and 'P_over_ratio' in t.files and abs(math.fsum(P[~ok].tolist()) - float(t['P_over_ratio'])) > 1e-9 * max(float(t['P_over_ratio']), 1):
+            bad.append(f'the sum of P over the jump-to-length ratio recomputed {math.fsum(P[~ok].tolist()):,.6f}; thinning.npz '
+                       f'{float(t["P_over_ratio"]):,.6f}')
+        check_greedy_cost(run, t, kept, n, P, R, buf, off, say, bad, seed, ok=ok)
     elif str(t['method']) == 'cost_cut':
         check_cost_cut(run, t, kept, n, P, ok, buf, off, say, bad, seed)
     elif samp is not None:
@@ -812,25 +815,27 @@ def _pair_J(buf, off, area, a, b, nsub, nth):
     return out
 
 
-def check_greedy_cost(run, t, kept, n, P, R, buf, off, say, bad, seed, n_kept=200, tie=1e-12):
-    """The thinning by cost (cost_cut.py, 2026-12-18): the ruptures with P > x in the order (P highest first, then total
-    jump's cell, then the hash of the subsections, each recomputed); each kept or left out once (P <= x left out, their
-    count against n_low); P kept against P_kept; every left-out one's stand-in kept and before it in the order, its J
+def check_greedy_cost(run, t, kept, n, P, R, buf, off, say, bad, seed, n_kept=200, tie=1e-12, ok=None):
+    """The thinning by cost (cost_cut.py, 2026-12-18): of the ruptures passing the jump-to-length filter (ok, recomputed
+    by check_relp; None: all), those with P > x in the order (P highest first, then total jump's cell, then the hash of
+    the subsections, each recomputed); each kept or left out once (P <= x left out, their count against n_low); P kept against P_kept; every left-out one's stand-in kept and before it in the order, its J
     recomputed and P (1 - J) <= x; for 200 kept ones (half with P >= 100 x, the edge 0.99 or more), the largest J to any
     rupture kept before them recomputed by brute force (a plain pass over every rupture): P (1 - J) > x. Within tie of
     the edge 1 - x / P, J is left unjudged (the areas summed in another order)."""
     x = float(t['cut'])
-    cand = P > x
-    low = int((~cand).sum())
+    if ok is None:
+        ok = np.ones(n, bool)
+    cand = ok & (P > x)
+    low = int((ok & ~(P > x)).sum())
     pr, si = t['pruned'].astype(np.int64), t['stand_in'].astype(np.int64)
     J, pos = t['J'].astype(np.float64), t['order'].astype(np.int64)
-    say(f'  thinning by cost, x = {x:g}: {n:,} ruptures, {low:,} with P <= {x:g} (left out); of the {int(cand.sum()):,} with '
-        f'P > {x:g}, kept {len(kept):,}, left out for a rupture kept before them {len(pr):,}')
+    say(f'  thinning by cost, x = {x:g}: {n:,} ruptures, {int(ok.sum()):,} passing the filter, {low:,} of them with P <= {x:g} '
+        f'(left out); of the {int(cand.sum()):,} with P > {x:g}, kept {len(kept):,}, left out for a rupture kept before them {len(pr):,}')
     if int(t['n_low']) != low:
         bad.append(f'thinning by cost: {low:,} ruptures with P <= x recomputed, thinning.npz n_low {int(t["n_low"]):,}')
     if (len(si) != len(pr) or len(J) != len(pr) or len(pos) != n
             or not np.array_equal(np.sort(np.concatenate([kept, pr])), np.flatnonzero(cand))):
-        bad.append('thinning by cost: kept and pruned are not the ruptures with P > x, once each (or stand_in, J, order the wrong length)')
+        bad.append('thinning by cost: kept and pruned are not the ruptures passing the filter with P > x, once each (or stand_in, J, order the wrong length)')
         return
     pk = math.fsum(P[kept].tolist())
     if abs(pk - float(t['P_kept'])) > 1e-9 * max(pk, 1):
@@ -844,7 +849,7 @@ def check_greedy_cost(run, t, kept, n, P, R, buf, off, say, bad, seed, n_kept=20
     a, b, h = -P[seq], R[seq] // cell, _set_hash(buf, off, seq)
     up = (a[:-1] < a[1:]) | ((a[:-1] == a[1:]) & ((b[:-1] < b[1:]) | ((b[:-1] == b[1:]) & (h[:-1] <= h[1:]))))
     say(f'  the order: P, then total jump in cells of {cell} m, then the hash of the subsections: '
-        + ('a ranking of the ruptures with P > x' if perm else 'NOT a ranking of the ruptures with P > x')
+        + ('a ranking of the candidates (passing the filter, P > x)' if perm else 'NOT a ranking of the candidates (passing the filter, P > x)')
         + f'; {int((~up).sum())} consecutive pairs out of order')
     if not perm or (~up).any() or int(t['cell_m']) != cell:
         bad.append(f'thinning by cost: the order is not P, then total jump in {cell} m cells, then the hash '

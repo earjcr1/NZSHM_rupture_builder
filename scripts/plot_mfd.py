@@ -73,6 +73,9 @@ def legend_order(ax, **kw):
 def set_label(t, n):
     """The legend's name for the set of n ruptures a thinning.npz (t) keeps."""
     if 'method' in t.files and str(t['method']) == 'greedy_cost':
+        ratio = float(t['max_jump_ratio']) if 'max_jump_ratio' in t.files else 0.0   # the jump-to-length filter, if any
+        if ratio:
+            return f'After MAX_JUMP_TO_LENGTH {ratio:g}, MAX_DROP_COST {fmt_cut(float(t["cut"]))}: {n:,}'
         return f'After the thinning by cost, MAX_DROP_COST {fmt_cut(float(t["cut"]))}: {n:,}'
     if 'method' in t.files and str(t['method']) == 'cost_cut':
         return f'After the cost cut, P(1 - J_nn) > {float(t["cut"]):g}: {n:,}'
