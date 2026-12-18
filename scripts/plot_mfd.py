@@ -1,11 +1,12 @@
 """Ruptures per 0.1-magnitude bin (2026-12-10): the thinned set (blue bars, on top) against the NZSHM22 387k set (red
 bars), and the build's set before thinning (grey line); since 2026-12-16 (the user's request) also the set after the
 thinning's first step, the Jaccard thinning (dark blue line), when the sampling (its second step) followed it; since
-2026-12-18 the cost cut (scripts/cost_cut.py, thinning.npz method 'cost_cut') is named in the legend. M =
-log10(area) + 4.2 (scripts/thinning.py's scalars_all.npz); the 387k set's magnitudes from its properties.csv. Bins at
-x.x0, as NZSHM22's.
+2026-12-18 the cost cut (scripts/cost_cut.py, thinning.npz method 'cost_cut'; since that afternoon the thinning by cost,
+'greedy_cost') is named in the legend, and other thinnings of the same build can be drawn beside it (others: their
+thinning.npz, each a line; the user's request, 2026-12-18, for MAX_DROP_COST 1e-5 and 1e-4). M = log10(area) + 4.2
+(scripts/thinning.py's scalars_all.npz); the 387k set's magnitudes from its properties.csv. Bins at x.x0, as NZSHM22's.
 
-    python plot_mfd.py RUN_DIR REFERENCE_RUPSET.zip [OUT.png] [TITLE]
+    python plot_mfd.py RUN_DIR REFERENCE_RUPSET.zip [OUT.png] [TITLE] [--others THINNING.npz ...]
 """
 import csv, io, os, sys, zipfile
 import numpy as np
@@ -30,17 +31,55 @@ def kept_sets(run_dir):
     return None, t['kept']
 
 
+OTHER_COLOURS = ['#002f6c', '#5a8fd0', '#7a3fa0']     # the other thinnings' lines, in order (dark blue first)
+
+
+def other_sets(others):
+    """For each thinning.npz path of others (the same build's), its kept rows and legend label."""
+    out = []
+    for f in others or []:
+        t = np.load(f)
+        out.append((t['kept'].astype(np.int64), set_label(t, len(t['kept']))))
+    return out
+
+
 def final_label(run_dir, jac, n):
     """The legend's name for the final set of n ruptures (jac: kept_sets' first value)."""
     if jac is not None:
         return f'After the sampling (step 2): {n:,}'
-    t = np.load(os.path.join(run_dir, 'thinning.npz'))
+    return set_label(np.load(os.path.join(run_dir, 'thinning.npz')), n)
+
+
+def fmt_cut(x):
+    """x in powers of ten, as 1e-05 (and 2.5e-05), the same at every scale."""
+    m, e = f'{x:.6e}'.split('e')
+    return f"{float(m):g}e{'-' if int(e) < 0 else '+'}{abs(int(e)):02d}"
+
+
+def legend_order(ax, **kw):
+    """The legend: the build first, the Jaccard thinning, the thinned sets by size (largest first), the reference last."""
+    hs, ls = ax.get_legend_handles_labels()
+    def key(i):
+        l = ls[i]
+        if l.startswith('Before'): return (0, 0)
+        if 'Jaccard' in l: return (1, 0)
+        if l.startswith('NZSHM22'): return (3, 0)
+        try: return (2, -int(l.rsplit(': ', 1)[1].replace(',', '')))
+        except ValueError: return (2, 0)
+    o = sorted(range(len(hs)), key=key)
+    return ax.legend([hs[i] for i in o], [ls[i] for i in o], **kw)
+
+
+def set_label(t, n):
+    """The legend's name for the set of n ruptures a thinning.npz (t) keeps."""
+    if 'method' in t.files and str(t['method']) == 'greedy_cost':
+        return f'After the thinning by cost, MAX_DROP_COST {fmt_cut(float(t["cut"]))}: {n:,}'
     if 'method' in t.files and str(t['method']) == 'cost_cut':
         return f'After the cost cut, P(1 - J_nn) > {float(t["cut"]):g}: {n:,}'
     return f'Thinned: {n:,}'
 
 
-def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6):
+def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6, others=None):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -63,6 +102,9 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6):
                 label=f'After the Jaccard thinning (step 1): {len(jac):,}')
     ax.bar(x[n_kept > 0], n_kept[n_kept > 0], width=w, color='#0060c0', alpha=0.6, linewidth=0, zorder=3,
            label=final_label(run_dir, jac, len(kept)))
+    for (rows, lab), c in zip(other_sets(others), OTHER_COLOURS):
+        yo = h(M[rows]).astype(float); yo[yo == 0] = np.nan
+        ax.step(xb, np.r_[yo, yo[-1]], where='post', color=c, lw=1.8, zorder=5, label=lab)
     ax.bar(x[n_ref > 0], n_ref[n_ref > 0], width=w, color='#e40f0f', alpha=0.4, linewidth=0, zorder=2,
            label=f'NZSHM22 387k rupture set: {len(Mref):,}')
     ax.set_yscale('log')
@@ -73,7 +115,7 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6):
     ax.set_ylabel('Ruptures per bin', fontsize=12)
     ax.grid(color='0.9', linewidth=0.8)
     ax.set_axisbelow(True)
-    ax.legend(loc='upper left', fontsize=10, frameon=True)
+    legend_order(ax, loc='upper left', fontsize=10, frameon=True)
     fig.suptitle(title or 'Ruptures per magnitude bin', fontsize=13, fontweight='bold')
     out = out or os.path.join(run_dir, 'mfd.png')
     fig.savefig(out)
@@ -82,4 +124,7 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6):
 
 
 if __name__ == '__main__':
-    print(plot_mfd(sys.argv[1], sys.argv[2], *(sys.argv[3:5])))
+    a = sys.argv[1:]; oth = None
+    if '--others' in a:
+        i = a.index('--others'); oth = a[i + 1:]; a = a[:i]
+    print(plot_mfd(a[0], a[1], *(a[2:4]), others=oth))

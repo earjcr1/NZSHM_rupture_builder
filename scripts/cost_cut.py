@@ -1,46 +1,49 @@
-"""The thinning by cost (2026-12-18, the user's choice; the notebook's COST_CUT): a Build rupture set cut to the ruptures
-whose probability no near-copy carries, P x (1 - J_nn) > x.
+"""The thinning by cost (2026-12-18, the user's choice; the notebook's MAX_DROP_COST): a Build rupture set thinned greedily,
+the most probable rupture first, each one left out when a rupture kept before it can stand for it at a cost of at most x.
 
 Each rupture's P is the probability Build computes in its walk (ruptures_all_relp.bin; the notebook's PROBABILITY). J is
 the area-weighted Jaccard similarity of two ruptures (the area of the subsections they share over the area of those
-either has), and a rupture's J_nn its largest J to any other rupture of the build that passes the jump-to-length filter,
-kept or not. P (1 - J_nn) is what leaving the rupture out costs: the probability it holds, times how far it is from the
-most similar rupture left to stand for it (the deletion cost of scenario reduction). The product does not depend on
-the scale of P, and taking it on log scales ranks ruptures the same way.
+either has); 1 - J is a distance (the Marczewski-Steinhaus metric). Leaving a rupture out, with another to stand for it,
+costs P (1 - J): the probability it holds, times how far the other is from it (the deletion cost of scenario reduction).
 
-1. The jump-to-length filter (--max-jump-ratio X, the notebook's MAX_JUMP_TO_LENGTH, 1 by default): a rupture whose
-   total jump R is more than X times its on-fault length is left out, as a candidate and as a neighbour.
-2. The cut (--cut x): a rupture that passes the filter is kept when P > x and no other rupture that passes it has
-   J >= t = 1 - x / P. Each rupture is decided on its own P and the build's geometry: there is no order and no tie
-   to break, and the kept set is the same whatever order the build wrote. A rupture is cut for having a near-copy
-   whether or not that near-copy is kept, so a family of near-copies can lose every member; thinning.log says how
-   much P that leaves without a kept rupture within J >= t.
+1. The order: P, highest first; equal P by total jump R in cells of round(sqrt(2) MAPPING_TOL_KM) metres (212 m), the
+   lowest first; then by a hash of the rupture's subsections. Nothing depends on the order the build wrote.
+2. The thinning (--max-drop-cost x): in that order, a rupture with P > x is kept unless a rupture kept before it has
+   P (1 - J) <= x with it, that is J >= t = 1 - x / P: its edge, from the cost (0.8 at P = 5x, 0.9 at 10x, 0.99 at 100x).
+   A rupture with P <= x is left out: whatever stands for it, its cost is at most x. So x sets the edge and the floor
+   together, and every rupture left out costs at most x. No kept rupture is within the edge of one kept after it.
+A rupture's fate depends only on the ruptures before it in the order (as probable or more). The kept set holds every
+rupture with P (1 - J_nn) > x, J_nn its largest J to any other rupture of the build: the one-shot cost cut (2026-12-18,
+the knob COST_CUT; commit d6ab777), which also left out ruptures whose near-copies it left out. No jump-to-length filter (2026-12-14 to
+12-18): a rupture with a long jump for its length is decided by its cost like any other.
+
 The search is exact (an exact similarity join): any j with J(i, j) >= t has an area within [t A_i, A_i / t] and holds at
 least one subsection of any set T of i's subsections with area(T) > (1 - t) A_i (otherwise j misses more than (1 - t) A_i
 of i); so the candidates are the area window of the posting lists of such a T, i's subsections with the shortest windows
-first, each checked exactly, and the query stops at the first j that reaches t. Checked against the exact nearest
-neighbours of 6,400 sampled ruptures of the 70 km build (2026-12-17: the same membership at x = 1e-8 to 1e-5), and the
-checkup recomputes J_nn by brute force for a sample.
+first, each scanned outward from i's own area and checked exactly, stopping at the first j within the edge. In blocks of
+--block candidates in the order: each block searched in parallel against the ruptures kept before it, then the rest of
+the block decided one by one against the block's own kept ruptures. The checkup recomputes the stand-ins' J and, for a
+sample of kept ruptures, the largest J to any rupture kept before them, by brute force.
 
-    python cost_cut.py RUN_DIR GEOM_DIR FAULT_SECTIONS --cut X [--tol MAPPING_TOL_KM] [--max-jump-ratio X]
+    python cost_cut.py RUN_DIR GEOM_DIR FAULT_SECTIONS --max-drop-cost X [--tol MAPPING_TOL_KM] [--block N]
 reads RUN_DIR/ruptures_all.bin (the build) and ruptures_all_relp.bin, and writes in RUN_DIR:
     ruptures.bin        the kept ruptures, in the build's order, in the same format (the final set)
     thinning.npz        kept (the kept ruptures' indices in ruptures_all.bin, ascending; row k of ruptures.bin is
-                        kept[k]); method ('cost_cut'), cut (x), source ('build'), P_sum (over the ruptures passing the
-                        filter), P_kept, max_jump_ratio (0: none), n_over_ratio, n_low (passing the filter, P <= x);
-                        near (the rows with P > x cut for a near-copy, ascending) and orphan (per row of near: no kept
-                        rupture has J >= t with it)
+                        kept[k]); method ('greedy_cost'), cut (x), source ('build'), cell_m, P_sum (over the build),
+                        P_kept, n_low (P <= x); order (each rupture's place in the order among those with P > x, -1 for the
+                        rest); pruned (the ruptures with P > x left out, ascending), stand_in (for each, the kept rupture
+                        before it found within its edge: the first found, not necessarily the most similar) and J (to it)
     scalars_all.npz     per rupture of ruptures_all.bin: R_m (total jump, metres, integer), M, length_km, n_faults
     thinning.log        the summary
-Memory: 12.7 GB at its peak for the 30.5 million ruptures of the 75 km build (about 415 bytes per rupture); about 2 minutes
-there on 7 threads.
+Memory: about 11 GB at its peak for the 30.5 million ruptures of the 75 km build; about 2 minutes there on 7 threads, most
+of it reading the build.
 """
 import argparse, json, math, os, sys, time
 import numpy as np
 import numba as nb
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from thinning import read_bin, offsets, parse, scalars, gather, prob_name, read_relp, ratio_ok, rupture_weights, jump_brackets
+from thinning import read_bin, offsets, parse, scalars, gather, prob_name, read_relp, rupture_weights, hashes, jump_brackets
 
 
 @nb.njit(cache=True)
@@ -77,91 +80,129 @@ def upper(idx, a, b, Asort, v):
     return a
 
 
+@nb.njit(cache=True)
+def search(x, Ai, t, so, S, A, Asort, rows, ptr, idx, kflag, use_flag, mark, seen, stamp, L, lo, hi, mid, ss):
+    """A rupture of rows (sorted by area; only those with kflag set, if use_flag) with J >= t to rupture x (area Ai):
+    its position in rows and the J, or -1. x's subsections are taken by the length of their area windows, shortest first,
+    each window scanned outward from Ai, until those taken hold more than (1 - t) Ai."""
+    m = so[x + 1] - so[x]
+    for k in range(m):
+        s = S[so[x] + k]; ss[k] = s; mark[s] = True
+        a = lower(idx, ptr[s], ptr[s + 1], Asort, t * Ai); b = upper(idx, ptr[s], ptr[s + 1], Asort, Ai / t)
+        lo[k] = a; hi[k] = b; L[k] = b - a; mid[k] = lower(idx, a, b, Asort, Ai)
+    order = np.argsort(L[:m])
+    need = (1.0 - t) * Ai; got = 0.0; hit = -1; hJ = -1.0
+    for oi in range(m):
+        k = order[oi]
+        dn = mid[k] - 1; up = mid[k]
+        while (dn >= lo[k] or up < hi[k]) and hit < 0:
+            for side in range(2):
+                if side == 0:
+                    if up >= hi[k]: continue
+                    p = up; up += 1
+                else:
+                    if dn < lo[k]: continue
+                    p = dn; dn -= 1
+                r = idx[p]
+                if seen[r] == stamp or (use_flag and not kflag[r]):
+                    continue
+                seen[r] = stamp
+                y = rows[r]; I = 0.0
+                for kk in range(so[y], so[y + 1]):
+                    if mark[S[kk]]: I += A[S[kk]]
+                J = I / (Ai + Asort[r] - I)
+                if J >= t:
+                    hit = r; hJ = J
+                    break
+        if hit >= 0:
+            break
+        got += A[ss[k]]
+        if got > need:
+            break
+    for k in range(m): mark[ss[k]] = False
+    return hit, hJ
+
+
 @nb.njit(parallel=True, cache=True)
-def exists(tx, tA, tself, tt, so, S, A, Asort, rows, ptr, idx, nsub, nth):
-    """For target ruptures tx (areas tA; tself their position in rows, -1 if not there) and thresholds tt: whether any
-    other rupture of rows has J >= t (stopping at the first), and how many candidates were checked. Each target's
-    subsections are taken by the length of their area windows, shortest first, each window scanned outward from the
-    target's own area, until those taken hold more than (1 - t) of its area."""
-    n = len(rows)
-    hit = np.zeros(len(tx), np.bool_); ncand = np.zeros(len(tx), np.int64)
+def probe(tx, tA, tt, so, S, A, Asort, rows, ptr, idx, nsub, mmax, nth):
+    """Each target (rupture tx, area tA, edge tt) against every rupture of rows: a hit's position in rows and its J, or -1."""
+    hr = np.full(len(tx), -1, np.int64); hJ = np.full(len(tx), -1.0)
+    kflag = np.zeros(1, np.bool_)
     for th in nb.prange(nth):
-        mark = np.zeros(nsub, np.bool_); seen = np.zeros(n, np.int32)
-        L = np.empty(4096, np.int64); lo = np.empty(4096, np.int64); hi = np.empty(4096, np.int64)
-        mid = np.empty(4096, np.int64); ss = np.empty(4096, np.int64)
+        mark = np.zeros(nsub, np.bool_); seen = np.zeros(len(rows), np.int32)
+        L = np.empty(mmax, np.int64); lo = np.empty(mmax, np.int64); hi = np.empty(mmax, np.int64)
+        mid = np.empty(mmax, np.int64); ss = np.empty(mmax, np.int64)
         for q in range(th, len(tx), nth):
-            x = tx[q]; Ai = tA[q]; t = tt[q]; ri = tself[q]; stamp = q + 1
-            m = so[x + 1] - so[x]
-            for k in range(m):
-                s = S[so[x] + k]; ss[k] = s; mark[s] = True
-                a = lower(idx, ptr[s], ptr[s + 1], Asort, t * Ai); b = upper(idx, ptr[s], ptr[s + 1], Asort, Ai / t)
-                lo[k] = a; hi[k] = b; L[k] = b - a; mid[k] = lower(idx, a, b, Asort, Ai)
-            order = np.argsort(L[:m])
-            need = (1.0 - t) * Ai; got = 0.0; nc = 0; found = False
-            for oi in range(m):
-                k = order[oi]
-                dn = mid[k] - 1; up = mid[k]
-                while (dn >= lo[k] or up < hi[k]) and not found:
-                    for side in range(2):
-                        if side == 0:
-                            if up >= hi[k]: continue
-                            p = up; up += 1
-                        else:
-                            if dn < lo[k]: continue
-                            p = dn; dn -= 1
-                        r = idx[p]
-                        if r == ri or seen[r] == stamp:
-                            continue
-                        seen[r] = stamp; nc += 1
-                        y = rows[r]; I = 0.0
-                        for kk in range(so[y], so[y + 1]):
-                            if mark[S[kk]]: I += A[S[kk]]
-                        if I / (Ai + Asort[r] - I) >= t:
-                            found = True
-                            break
-                if found:
-                    break
-                got += A[ss[k]]
-                if got > need:
-                    break
-            for k in range(m): mark[ss[k]] = False
-            hit[q] = found; ncand[q] = nc
-    return hit, ncand
+            r, J = search(tx[q], tA[q], tt[q], so, S, A, Asort, rows, ptr, idx, kflag, False, mark, seen, q + 1, L, lo, hi, mid, ss)
+            hr[q] = r; hJ[q] = J
+    return hr, hJ
 
 
-def query(tx, tt, tself, Aw, so, S, A, rows, nsub, nth, log, what, chunk=500_000):
-    """exists() against the ruptures rows (any order), in chunks of targets by descending t (the slow ones first)."""
-    o = np.argsort(Aw[rows], kind='stable'); rs = rows[o]; Asort = Aw[rs]
-    ptr, idx = postings(so, S, rs, nsub)
-    pos = None
-    if tself is not None:                     # the targets are in rows: their positions in the area order
-        rank = np.empty(len(rows), np.int64); rank[o] = np.arange(len(rows)); pos = rank[tself]
-    hit = np.empty(len(tx), bool); t1 = time.time()
-    oq = np.argsort(-tt, kind='stable')
-    for c0 in range(0, len(oq), chunk):
-        sl = oq[c0:c0 + chunk]
-        h, nc = exists(tx[sl], Aw[tx[sl]], pos[sl] if pos is not None else np.full(len(sl), -1, np.int64), tt[sl],
-                       so, S, A, Asort, rs, ptr, idx, nsub, nth)
-        hit[sl] = h
-        log(f'  {what}: {min(c0 + chunk, len(oq)):,} of {len(oq):,} queried (t down to {tt[sl].min():.4f}); candidates '
-            f'checked median {int(np.median(nc))}, largest {nc.max():,}; {time.time() - t1:.0f} s')
-    return hit
+@nb.njit(cache=True)
+def resolve(sv, tA, tt, lrows, lpos, so, S, A, Asort, ptr, idx, nsub, mmax):
+    """A block's ruptures left by probe (sv, in the order; lrows the same sorted by area, lpos each one's place there),
+    one at a time, each against those of them kept before it."""
+    n = len(sv); kflag = np.zeros(n, np.bool_)
+    keep = np.zeros(n, np.bool_); rep = np.full(n, -1, np.int64); rJ = np.full(n, -1.0)
+    mark = np.zeros(nsub, np.bool_); seen = np.zeros(n, np.int32)
+    L = np.empty(mmax, np.int64); lo = np.empty(mmax, np.int64); hi = np.empty(mmax, np.int64)
+    mid = np.empty(mmax, np.int64); ss = np.empty(mmax, np.int64)
+    for i in range(n):
+        r, J = search(sv[i], tA[i], tt[i], so, S, A, Asort, lrows, ptr, idx, kflag, True, mark, seen, i + 1, L, lo, hi, mid, ss)
+        if r >= 0:
+            rep[i] = lrows[r]; rJ[i] = J
+        else:
+            keep[i] = True; kflag[lpos[i]] = True
+    return keep, rep, rJ
+
+
+def thin(cand, x, P, Aw, so, S, A, nsub, nth, log, block=100_000):
+    """The greedy over cand (in the order, all with P > x). Returns kept flags over cand, and each left-out rupture's
+    stand-in (a row of the build) and J to it (-1 where kept)."""
+    n = len(cand); t = 1.0 - x / P[cand]; tA = Aw[cand]
+    assert (t > 0).all() and (t < 1).all()
+    mmax = int(np.diff(so).max())
+    keep = np.zeros(n, bool); rep = np.full(n, -1, np.int64); rJ = np.full(n, -1.0)
+    krows = np.empty(0, np.int64); t0 = time.time()
+    for b0 in range(0, n, block):
+        b1 = min(b0 + block, n); mem = cand[b0:b1]
+        if len(krows):                               # against the ruptures kept before the block
+            kA = Aw[krows]; o = np.argsort(kA, kind='stable'); rows = krows[o]; Asort = kA[o]
+            ptr, idx = postings(so, S, rows, nsub)
+            hr, hJ = probe(mem, tA[b0:b1], t[b0:b1], so, S, A, Asort, rows, ptr, idx, nsub, mmax, nth)
+            hit = hr >= 0
+            rep[b0:b1][hit] = rows[hr[hit]]; rJ[b0:b1][hit] = hJ[hit]
+        else:
+            hit = np.zeros(b1 - b0, bool)
+        si = np.flatnonzero(~hit)                    # the rest, in the order, against the block's own kept ruptures
+        sv = mem[si]
+        lo_ = np.argsort(Aw[sv], kind='stable'); lrows = sv[lo_]
+        lpos = np.empty(len(sv), np.int64); lpos[lo_] = np.arange(len(sv))
+        lptr, lidx = postings(so, S, lrows, nsub)
+        k2, r2, j2 = resolve(sv, Aw[sv], t[b0:b1][si], lrows, lpos, so, S, A, Aw[lrows], lptr, lidx, nsub, mmax)
+        keep[b0 + si[k2]] = True; rep[b0 + si[~k2]] = r2[~k2]; rJ[b0 + si[~k2]] = j2[~k2]
+        krows = np.concatenate([krows, sv[k2]])
+        log(f'  block {b0 // block + 1} of {-(-n // block)} (P {P[mem[0]]:.3g} to {P[mem[-1]]:.3g}, edge {t[b0]:.4f} to '
+            f'{t[b1 - 1]:.4f}): {b1 - b0:,}; {int(hit.sum()):,} within the edge of a rupture kept before the block, '
+            f'{int((~k2).sum()):,} of one kept in it; kept {int(k2.sum()):,}, {len(krows):,} in all; {time.time() - t0:.0f} s')
+    return keep, rep, rJ
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('run'); ap.add_argument('geom'); ap.add_argument('fault_sections')
-    ap.add_argument('--cut', type=float, required=True, help='keep ruptures with P x (1 - J_nn) above this (COST_CUT)')
-    ap.add_argument('--tol', type=float, default=0.15, help='MAPPING_TOL_KM: junctions (a junction jump counts 0)')
-    ap.add_argument('--max-jump-ratio', type=float, default=0.0,
-                    help='leave out ruptures whose total jump exceeds this times their on-fault length (0: none)')
+    ap.add_argument('--max-drop-cost', type=float, required=True,
+                    help='x (MAX_DROP_COST): leave a rupture out when that costs at most x, P (1 - J) to a rupture kept before it, or P')
+    ap.add_argument('--tol', type=float, default=0.15,
+                    help='MAPPING_TOL_KM: junctions (a junction jump counts 0), and the order\'s cells of total jump')
+    ap.add_argument('--block', type=int, default=100_000, help='candidates per block (the result does not depend on it)')
     a = ap.parse_args()
-    if not a.cut > 0:
-        raise SystemExit('--cut must be above 0')
+    if not a.max_drop_cost > 0:
+        raise SystemExit('--max-drop-cost must be above 0')
     lines = []
     def log(s):
         print(s, flush=True); lines.append(s)
-    t0 = time.time(); x = a.cut; nth = nb.get_num_threads()
+    t0 = time.time(); x = a.max_drop_cost; nth = nb.get_num_threads()
     buf = read_bin(os.path.join(a.run, 'ruptures_all.bin')); so = offsets(buf)
     R, M, Lt, nf, A = scalars(buf, so, a.geom, a.fault_sections, a.tol)
     np.savez(os.path.join(a.run, 'scalars_all.npz'), R_m=R.astype(np.int32), M=M, length_km=Lt, n_faults=nf.astype(np.int16))
@@ -171,39 +212,50 @@ def main():
     if len(P) != n:
         raise SystemExit(f'the P ({src}) has {len(P):,} ruptures, ruptures_all.bin {n:,}')
     so2, S = parse(buf); assert np.array_equal(so2, so); del buf, so2       # the build is read again for ruptures.bin
-    ok = ratio_ok(R, Lt, a.max_jump_ratio)
-    if a.max_jump_ratio:
-        log(f'total jump at most {a.max_jump_ratio:g} x on-fault length: {int((~ok).sum()):,} of {n:,} ruptures left out '
-            f'(sum of their P {math.fsum(P[~ok].tolist()):,.2f})')
     nsub = len(json.load(open(a.fault_sections))['features'])
     Aw = rupture_weights(so, S, A)
     assert np.abs(np.log10(Aw) + 4.2 - M).max() < 1e-9, 'subsection areas do not reproduce M'
-    g = np.flatnonzero(ok)
-    rows = g[P[g] > x]
-    log(f'cost cut by {dict(relative="the relative Coulomb", conserved="the conserved", empirical="the empirical").get(prob_name(a.run), prob_name(a.run))} '
-        f'P ({src}): P x (1 - J_nn) > {x:g}; {len(g):,} ruptures pass the filter, {len(rows):,} with P > {x:g} '
-        f'({len(g) - len(rows):,} with P <= {x:g} cut, sum of their P {math.fsum(P[g][P[g] <= x].tolist()):,.2f}); {nth} threads')
-    hit = query(rows, 1.0 - x / P[rows], np.searchsorted(g, rows), Aw, so, S, A, g, nsub, nth, log, 'near-copies')
-    kept, near = rows[~hit], rows[hit]
-    # how much of the P cut for a near-copy has no kept rupture within J >= t
-    orphan = ~query(near, 1.0 - x / P[near], None, Aw, so, S, A, kept, nsub, nth, log, 'kept near-copies') if len(near) and len(kept) \
-        else np.ones(len(near), bool)
-    Ps, Pk = math.fsum(P[g].tolist()), math.fsum(P[kept].tolist())
-    log(f'kept {len(kept):,} of {len(g):,} ({len(kept) / len(g):.2%}); P kept {Pk:,.2f} of {Ps:,.2f} ({Pk / Ps:.2%}); cut for a '
-        f'near-copy {len(near):,} (sum of their P {math.fsum(P[near].tolist()):,.2f}), of which {int(orphan.sum()):,} have no kept '
-        f'rupture within J >= t (sum of their P {math.fsum(P[near[orphan]].tolist()):,.2f}, the largest {P[near[orphan]].max() if orphan.any() else 0:.3g})')
-    np.savez(os.path.join(a.run, 'thinning.npz'), method='cost_cut', kept=kept.astype(np.int32), cut=x, source=src,
-             P_sum=Ps, P_kept=Pk, max_jump_ratio=a.max_jump_ratio, n_over_ratio=int((~ok).sum()),
-             n_low=int(len(g) - len(rows)), near=near.astype(np.int32), orphan=orphan)
+    # the order: P highest first, then the total jump's cell (lowest first), then the hash of the subsections
+    cell_m = int(round(math.sqrt(2) * a.tol * 1000))
+    rq = R.astype(np.int64) // cell_m
+    cand = np.flatnonzero(P > x)
+    hp = hashes(so, S)[cand]
+    o = np.lexsort((hp, rq[cand], -P[cand])); cand = cand[o]; hp = hp[o]
+    pos = np.full(n, -1, np.int32); pos[cand] = np.arange(len(cand))
+    same = (P[cand][1:] == P[cand][:-1]) & (rq[cand][1:] == rq[cand][:-1])
+    low = ~(P > x)
+    Ps = math.fsum(P.tolist())
+    log(f'thinning by cost, {dict(relative="the relative Coulomb", conserved="the conserved", empirical="the empirical").get(prob_name(a.run), prob_name(a.run))} '
+        f'P ({src}), x = {x:g}: a rupture left out when a rupture kept before it has P (1 - J) <= x with it; {len(cand):,} of '
+        f'{n:,} with P > {x:g} ({int(low.sum()):,} with P <= {x:g} left out, sum of their P {math.fsum(P[low].tolist()):,.2f} '
+        f'of {Ps:,.2f}); order: P, then total jump in cells of {cell_m} m ({int(same.sum()):,} share both with the rupture '
+        f'before them; the hash decides, {int((hp[1:] == hp[:-1])[same].sum())} hashes alike), then the hash; {nth} threads')
+    keep, rep, rJ = thin(cand, x, P, Aw, so, S, A, nsub, nth, log, a.block)
+    kept = np.sort(cand[keep]); pr = cand[~keep]; o = np.argsort(pr); pr, si, J = pr[o], rep[~keep][o], rJ[~keep][o]
+    Pk = math.fsum(P[kept].tolist()); cost = math.fsum((P[pr] * (1 - J)).tolist()); Plow = math.fsum(P[low].tolist())
+    log(f'kept {len(kept):,} of {n:,} ({len(kept) / n:.2%}); P kept {Pk:,.2f} of {Ps:,.2f} ({Pk / Ps:.2%}); the kept P from '
+        f'{P[kept].min():.3g}, median {np.median(P[kept]):.3g}; {len(pr):,} with P > {x:g} left out for a rupture kept before '
+        f'them (sum of their P {math.fsum(P[pr].tolist()):,.2f}; J to it median {np.median(J) if len(J) else 0:.3f}, least '
+        f'{J.min() if len(J) else 0:.3f}); the cost of all left out, sum of P (1 - J) and of P <= x, {cost + Plow:,.2f} '
+        f'({(cost + Plow) / Ps:.3%} of the sum of P; the Kantorovich distance from the build is at most this)')
+    np.savez(os.path.join(a.run, 'thinning.npz'), method='greedy_cost', kept=kept.astype(np.int32), cut=x, source=src,
+             cell_m=cell_m, P_sum=Ps, P_kept=Pk, n_low=int(low.sum()), order=pos, pruned=pr.astype(np.int32),
+             stand_in=si.astype(np.int32), J=J)
     del S
     buf = read_bin(os.path.join(a.run, 'ruptures_all.bin'))
     out = gather(buf, so, kept); out.byteswap(inplace=True); out.tofile(os.path.join(a.run, 'ruptures.bin'))
     del buf, out
-    log(f'kept per 10 km of total jump: {jump_brackets(R, kept, g)} (of the ruptures passing the filter)')
+    Pc = P[cand]
+    for lo, hi in [(0.5, 1.0), (1e-1, 0.5), (1e-2, 1e-1), (1e-3, 1e-2), (1e-4, 1e-3), (1e-5, 1e-4), (1e-6, 1e-5), (1e-7, 1e-6)]:
+        lo = max(lo, x); m = (Pc > lo) & (Pc <= hi)
+        if m.any():
+            log(f'  P {lo:g} to {hi:g} (edge {1 - x / lo:.6f} to {1 - x / hi:.6f}): {int(m.sum()):,}, kept '
+                f'{int((keep & m).sum()):,} ({(keep & m).sum() / m.sum():.1%})')
+    log(f'kept per 10 km of total jump: {jump_brackets(R, kept, np.arange(n))} (of the build)')
     bins = np.floor(M * 10 + 1e-9) / 10
     log('ruptures per magnitude: ' + ', '.join(f'M{lo:.0f}-{lo + 1:.0f} {((bins >= lo) & (bins < lo + 1))[kept].sum():,} of '
                                                f'{((bins >= lo) & (bins < lo + 1)).sum():,}' for lo in range(5, 9))
-        + f'; M >= 8 {int((M[kept] >= 8).sum()):,}')
+        + f'; M >= 8 {int((M[kept] >= 8).sum()):,}, the largest M {M[kept].max():.2f}')
     log(f'done in {time.time() - t0:.0f} s')
     open(os.path.join(a.run, 'thinning.log'), 'w').write('\n'.join(lines) + '\n')
 

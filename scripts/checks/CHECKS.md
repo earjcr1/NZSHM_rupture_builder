@@ -44,13 +44,22 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    `indices.csv` the same ruptures as `ruptures.bin`, in order of travel; the build's own fault sections; average slips
    as the Gibbs workflow checks them (`10^(1.5 M + 9.05) / (3e10 A)`, to 1e-9). The same for `rupture_set_jaccard/`
    against `ruptures_jaccard.bin` (the Jaccard thinning's set, exported since 2026-12-16), when the run has them.
-6. The thinning (runs with `thinning.npz`: since 2026-12-18 from `scripts/cost_cut.py`, method 'cost_cut'; or from
-   `scripts/thinning.py`, with since 2026-12-16 `sampling.npz` from `scripts/sampling.py`), from Build's P (`ruptures_all_relp.bin`: the
+6. The thinning (runs with `thinning.npz`: since 2026-12-18 from `scripts/cost_cut.py`, method 'greedy_cost' (or, that
+   morning, the one-shot 'cost_cut'); or from `scripts/thinning.py`, with since 2026-12-16 `sampling.npz` from
+   `scripts/sampling.py`), from Build's P (`ruptures_all_relp.bin`: the
    relative Coulomb P, or the conserved P under `PROBABILITY` 'conserved'; the build log must state the conserved P's
    parameters as settings.json records them; with parameter nodes, the run folder's `prob_nodes.csv` must hold
    settings.json's NODES, `ruptures_all_pnodes.bin` one float per node per rupture, and the nodes' weighted mean of its
-   values Build's P to 1e-5). The jump-to-length filter (`thinning.npz` `max_jump_ratio`; 0 or absent: none)
-   recomputed from `scalars_all.npz` (R_m ≤ ratio × length_km × 1000). The cost cut (`COST_CUT`, 2026-12-18): of the
+   values Build's P to 1e-5). The thinning by cost (`MAX_DROP_COST`, 2026-12-18; no filter): of the build's ruptures,
+   those with P ≤ x left out (their count against `n_low`) and those with P > x kept or left out (`pruned`), each once;
+   P kept against `P_kept`; the order (`order`, over the ruptures with P > x) recomputed: P never rising, then the
+   total jump's cell (`cell_m`, round(√2 × `MAPPING_TOL_KM` × 1000) m) never falling, then the hash of the sorted
+   subsections never falling; every left-out rupture's stand-in kept and before it in the order, its J recomputed from
+   the subsection areas (to 1e-9) and P (1 − J) ≤ x; for 200 kept ruptures (100 of them with P ≥ 100 x, edges 0.99 or
+   more), the largest J to any rupture kept before them recomputed by brute force (a plain pass over every rupture, no
+   area window or prefix filter): P (1 − J) > x (J within 1e-12 of the edge left unjudged). The jump-to-length filter
+   (2026-12-14 to 12-18; `thinning.npz` `max_jump_ratio`; 0 or absent: none) recomputed from `scalars_all.npz`
+   (R_m ≤ ratio × length_km × 1000). The one-shot cost cut (`COST_CUT`, 2026-12-18 morning): of the
    ruptures passing the filter, those with P ≤ x cut (their count against `n_low`) and those with P > x kept or cut for
    a near-copy (`near`), each once; P kept against `P_kept`; for 200 kept and 200 cut ones, the largest area-weighted J
    to any other rupture passing the filter recomputed by brute force (a plain pass over every rupture, no area window
@@ -70,7 +79,7 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    weights 1 / chance, the expected count; the kept count within 5 sd of its expected value and the draws uniform
    (Kolmogorov-Smirnov at 0.1%). A run thinned by the count cut (`THINNING` 'count', 2026-12-14 to 12-16, retired) is
    flagged: check it with the code of commit f42d480. `ruptures.bin` the final set's rows of `ruptures_all.bin`. (The
-   P cutoffs of the notebook's step 4, `plot_thresholds.py`, are a diagnostic, and not checked.) The P of 50 sampled ruptures (20 with the small sample) recomputed (to the bit for the relative P,
+   P cutoffs of `plot_thresholds.py`, a diagnostic (the notebook's step 4 until 2026-12-18), are not checked.) The P of 50 sampled ruptures (20 with the small sample) recomputed (to the bit for the relative P,
    within 1e-9 for the conserved P; with parameter nodes, each node's log10 P within 1e-6) by the
    reference builder's own walk kept within each rupture's subsections (`Reference.pmax_of`: the highest P over every
    path that builds it; only paths that can build it are walked: from an end of a fault's run, landing only at a run's

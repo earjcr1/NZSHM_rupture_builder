@@ -2,7 +2,8 @@
 (ruptures_all.bin, before the jump-to-length filter) cut at P >= each threshold, and each cut set's ruptures per
 0.1-magnitude bin (thresholds_mfd.png, with the NZSHM22 387k set) and per 1 km of total jump distance
 (thresholds_jump.png); one row per threshold in thresholds.csv. A diagnostic only: nothing downstream reads it, and the
-Jaccard thinning (thinning.py) starts from the whole set. P is Build's (ruptures_all_relp.bin); M and the total jump R
+Jaccard thinning (thinning.py) starts from the whole set. The notebook's step 4 until 2026-12-18, when the user had it
+taken out of the notebook: now run by hand. P is Build's (ruptures_all_relp.bin); M and the total jump R
 from scalars_all.npz (computed here, by thinning.py's scalars(), if the run folder has none yet).
 
 With samples (2026-12-17, the user's request), the sampled sets of sampling.py (one sampling.npz per K, e.g. reruns of

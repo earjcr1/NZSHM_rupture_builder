@@ -11,8 +11,9 @@ and stopping taking the rest (Build.java's CONSERVED PROBABILITY; with parameter
 Padilla et al.'s) steps and bends, averaged over their length scales' posterior (Build.java's EMPIRICAL PROBABILITY). The
 thinning is the same for all three.
 
-1. The jump-to-length filter (2026-12-14; --max-jump-ratio X, the notebook's MAX_JUMP_TO_LENGTH, 1 by default): a
-   rupture whose total jump R is more than X times its on-fault length L (R_m > X * length_km * 1000) is left out.
+1. The jump-to-length filter (2026-12-14 to 12-18; --max-jump-ratio X, 0 by default: none; the notebook's
+   MAX_JUMP_TO_LENGTH, 1, until 2026-12-18): a rupture whose total jump R is more than X times its on-fault length L
+   (R_m > X * length_km * 1000) is left out.
 2. The Jaccard thinning by P (2026-12-15, the user's choice): two ruptures are neighbours when their area-weighted
    Jaccard similarity J = (area of the subsections they share) / (area of the subsections either has) is above
    10^-0.1 = 0.794, so their magnitudes (M = log10(area) + 4.2) differ by less than 0.1, exactly (A_small / A_large >= J).
