@@ -127,11 +127,12 @@ def settings_key(raw):
         sys.path.insert(0, SCRIPTS)
         from caches import file_sha
         sub = [os.path.basename(sub), file_sha(sub)[:12] if os.path.isfile(sub) else None]
-    # the thinning's knobs are not rules of the build (MAX_JUMP_TO_LENGTH a fixed rule since 2026-12-19); DCFF_MIN_MPA
+    # the thinning's knobs are not rules of the build (MAX_JUMP_TO_LENGTH a fixed rule since 2026-12-19, JUMP_TO_LENGTH_PENALTY a
+    # knob since); DCFF_MIN_MPA
     # (a knob until 2026-12-16, then a fixed rule) is compared wherever it is recorded
     fixed = {k: v for k, v in raw['fixed_rules'].items() if k not in ('THINNING', 'DCFF_MIN_MPA', 'MAX_JUMP_TO_LENGTH', 'DIST_KM')}
     knobs = {k: v for k, v in raw['knobs'].items() if k not in ('THINNING', 'SAMPLE_RUNS', 'COST_CUT', 'MAX_DROP_COST',
-                                                                'MAX_JUMP_TO_LENGTH')}
+                                                                'MAX_JUMP_TO_LENGTH', 'JUMP_TO_LENGTH_PENALTY')}
     if 'DCFF_MIN_MPA' in raw['fixed_rules']:
         knobs['DCFF_MIN_MPA'] = raw['fixed_rules']['DCFF_MIN_MPA']
     # DIST_KM: a fixed rule from 2026-12-14 to 12-19, a knob since; compared wherever it is recorded
@@ -493,6 +494,64 @@ def p_differs(x, w, tol):
     return (x == 0) != (w == 0) or abs(x - w) > tol * max(abs(x), abs(w))
 
 
+@nb.njit(cache=True)
+def _mean_per_rupture(buf, off, v):
+    """Each rupture's mean of v over its subsections (a .bin's values)."""
+    out = np.empty(len(off))
+    for i in range(len(off)):
+        k = off[i]; m = buf[k]; acc = 0.0
+        for q in range(m):
+            acc += v[buf[k + 1 + q]]
+        out[i] = acc / m
+    return out
+
+
+def check_jump_to_length(run, t, n, P, R, Lt, buf, off, say, bad):
+    """The jump-to-length penalty h(x) (2026-12-19; thinning.npz jl_fit, the fit cost_cut.py read): the fit refitted from
+    Biasi & Wesnousky's ruptures (calibration/bw2016_events.csv: per class, ln x of those with a jump, its mean and
+    root-mean-square deviation) and compared; h recomputed here for every rupture (x = R_m / 1000 / length_km from
+    scalars_all.npz; the strike-slip share, the mean cos^2(rake) over the subsections, from the fault sections; the
+    Student t's survival function, doubled and capped at 1, blended in logs); the count with h < 1 - 1e-9 and the sum of P h
+    against thinning.npz n_h and P_sum, Build's P summed against P_sum_build. Returns h (None if the thinning has none)."""
+    jl = str(t['jl_fit']) if 'jl_fit' in t.files else ''
+    if not jl:
+        say('  no jump-to-length penalty')
+        return None
+    from scipy import stats
+    import csv as _csv
+    fit = json.loads(jl)
+    cal = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'calibration', 'bw2016_events.csv')
+    lx = {'SS': [], 'DS': []}
+    with open(cal) as f:
+        for r in _csv.DictReader(l for l in f if not l.startswith('#')):
+            g = sum(float(v) for v in r['gaps_km'].split(';') if v); st_ = sum(float(v) for v in r['steps_km'].split(';') if v)
+            if g + st_ > 0:
+                lx['SS' if r['mech'] == 'S' else 'DS'].append(math.log((g + st_) / (float(r['length_km']) - g)))
+    for c in ('SS', 'DS'):
+        v = np.array(lx[c]); mu = v.mean(); sg = math.sqrt(((v - mu) ** 2).mean())
+        if len(v) != int(fit[c]['n']) or abs(mu - fit[c]['mu']) > 1e-9 or abs(sg - fit[c]['sigma']) > 1e-9:
+            bad.append(f'jump-to-length penalty: the {c} fit refitted (n {len(v)}, mu {mu:.9f}, sigma {sg:.9f}) is not '
+                       f'thinning.npz jl_fit\'s (n {fit[c]["n"]}, mu {fit[c]["mu"]:.9f}, sigma {fit[c]["sigma"]:.9f})')
+    st = run_settings(run)
+    rake = np.array([f['properties']['Rake'] for f in json.load(open(st['fault_sections']))['features']], float)
+    w = _mean_per_rupture(buf, off, np.cos(rake * math.pi / 180.0) ** 2)
+    x = R.astype(np.float64) / 1000.0 / Lt
+    lh = np.zeros(n); j = x > 0
+    for c, wc in (('SS', w[j]), ('DS', 1.0 - w[j])):
+        q = fit[c]
+        sf = stats.t.sf((np.log(x[j]) - q['mu']) / (q['sigma'] * math.sqrt(1.0 + 1.0 / q['n'])), q['n'] - 1)
+        lh[j] += wc * np.log(np.minimum(1.0, 2.0 * sf))
+    h = np.exp(lh)
+    nh = int((h < 1 - 1e-9).sum()); ps = math.fsum((P * h).tolist()); pb = math.fsum(P.tolist())
+    say(f'  jump-to-length penalty h(x), recomputed for {n:,} ruptures: h < 1 - 1e-9 for {nh:,} (thinning.npz {int(t["n_h"]):,}), '
+        f'below 0.01 for {int((h < 0.01).sum()):,}; the sum of P h {ps:,.4f} (thinning.npz {float(t["P_sum"]):,.4f}), '
+        f'of Build\'s P {pb:,.4f}; median ratios {math.exp(fit["SS"]["mu"]):.4f} (strike-slip), {math.exp(fit["DS"]["mu"]):.4f} (dip-slip)')
+    if nh != int(t['n_h']) or abs(ps - float(t['P_sum'])) > 1e-9 * max(ps, 1) or abs(pb - float(t['P_sum_build'])) > 1e-9 * max(pb, 1):
+        bad.append(f'jump-to-length penalty: recomputed {nh:,} with h < 1 - 1e-9, the sum of P h {ps:,.6f}, of P {pb:,.6f}; '
+                   f'thinning.npz {int(t["n_h"]):,}, {float(t["P_sum"]):,.6f}, {float(t["P_sum_build"]):,.6f}')
+    return h
+
+
 def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1, R=None, Lt=None, jac=None, samp=None):
     """The thinning by P: the jump-to-length filter (thinning.npz max_jump_ratio, 0 or absent: none; total jump R_m
     at most that times length_km, from scalars_all.npz) recomputed; then the thinning by cost (method 'greedy_cost',
@@ -516,11 +575,13 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
         if 'n_over_ratio' in t.files and int(t['n_over_ratio']) != int((~ok).sum()):
             bad.append(f'{int((~ok).sum()):,} ruptures over the jump-to-length ratio recomputed; thinning.npz '
                        f'{int(t["n_over_ratio"]):,}')
+    h = check_jump_to_length(run, t, n, P, R, Lt, buf, off, say, bad) if str(t['method']) == 'greedy_cost' else None
+    Pt = P * h if h is not None else P   # the P the thinning took (with h, P h); Build's P (P) below
     if str(t['method']) == 'greedy_cost':
-        if ratio and 'P_over_ratio' in t.files and abs(math.fsum(P[~ok].tolist()) - float(t['P_over_ratio'])) > 1e-9 * max(float(t['P_over_ratio']), 1):
-            bad.append(f'the sum of P over the jump-to-length ratio recomputed {math.fsum(P[~ok].tolist()):,.6f}; thinning.npz '
+        if ratio and 'P_over_ratio' in t.files and abs(math.fsum(Pt[~ok].tolist()) - float(t['P_over_ratio'])) > 1e-9 * max(float(t['P_over_ratio']), 1):
+            bad.append(f'the sum of P over the jump-to-length ratio recomputed {math.fsum(Pt[~ok].tolist()):,.6f}; thinning.npz '
                        f'{float(t["P_over_ratio"]):,.6f}')
-        check_greedy_cost(run, t, kept, n, P, R, buf, off, say, bad, seed, ok=ok)
+        check_greedy_cost(run, t, kept, n, Pt, R, buf, off, say, bad, seed, ok=ok)
     elif str(t['method']) == 'cost_cut':
         check_cost_cut(run, t, kept, n, P, ok, buf, off, say, bad, seed)
     elif samp is not None:

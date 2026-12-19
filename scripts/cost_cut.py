@@ -10,6 +10,11 @@ costs P (1 - J): the probability it holds, times how far the other is from it (t
    to 12-18 morning and from 12-18 evening to 12-19 evening; retired then, None: B&W's ruptures give a fixed ratio no support): a rupture whose total jump R is more than X times
    its on-fault length L (R_m > X * length_km * 1000) is left out before the thinning, as a candidate and as a stand-in.
    It stops a short rupture reaching a distant fault by one long jump. The build's set, ruptures_all.bin, keeps it.
+1b. The jump-to-length penalty h(x) (--jump-to-length FIT_JSON; the notebook's JUMP_TO_LENGTH_PENALTY, from 2026-12-19,
+   the user's choice, in place of the filter): each rupture's P times h(x), x = R / L its total jump over its on-fault
+   length, h fitted to Biasi & Wesnousky's (2016) ruptures (calibration/jump_to_length.py, which writes FIT_JSON): 1 up
+   to the median ratio, then falling (0.015 strike-slip, 0.11 dip-slip at x = 1), blended in logs by the rupture's mean
+   cos^2(rake). From here on P means P h: the order, the floor and the costs. Build's P is unchanged.
 2. The order: P, highest first; equal P by total jump R in cells of round(sqrt(2) MAPPING_TOL_KM) metres (212 m), the
    lowest first; then by a hash of the rupture's subsections. Nothing depends on the order the build wrote.
 3. The thinning (--max-drop-cost x), of the ruptures that pass the filter: in that order, a rupture with P > x is kept
@@ -29,12 +34,14 @@ first, each scanned outward from i's own area and checked exactly, stopping at t
 the block decided one by one against the block's own kept ruptures. The checkup recomputes the stand-ins' J and, for a
 sample of kept ruptures, the largest J to any rupture kept before them, by brute force.
 
-    python cost_cut.py RUN_DIR GEOM_DIR FAULT_SECTIONS --max-drop-cost X [--max-jump-ratio X] [--tol MAPPING_TOL_KM] [--block N]
+    python cost_cut.py RUN_DIR GEOM_DIR FAULT_SECTIONS --max-drop-cost X [--max-jump-ratio X] [--jump-to-length FIT_JSON]
+                       [--tol MAPPING_TOL_KM] [--block N]
 reads RUN_DIR/ruptures_all.bin (the build) and ruptures_all_relp.bin, and writes in RUN_DIR:
     ruptures.bin        the kept ruptures, in the build's order, in the same format (the final set)
     thinning.npz        kept (the kept ruptures' indices in ruptures_all.bin, ascending; row k of ruptures.bin is
-                        kept[k]); method ('greedy_cost'), cut (x), source ('build'), cell_m, P_sum (over the build),
-                        P_kept; max_jump_ratio (0: none), n_over_ratio and P_over_ratio (the ruptures the filter left out,
+                        kept[k]); method ('greedy_cost'), cut (x), source ('build'), cell_m, P_sum (over the build;
+                        with h, of P h), P_kept; jl_fit (FIT_JSON's text, '' without h), P_sum_build (Build's P summed)
+                        and n_h (the ruptures with h < 1 - 1e-9); max_jump_ratio (0: none), n_over_ratio and P_over_ratio (the ruptures the filter left out,
                         and the sum of their P); n_low (passing the filter, P <= x); order (each rupture's place in the
                         order among those passing the filter with P > x, -1 for the rest); pruned (those left out,
                         ascending), stand_in (for each, the kept rupture before it found within its edge: the first found,
@@ -203,6 +210,9 @@ def main():
     ap.add_argument('--max-jump-ratio', type=float, default=0.0,
                     help='MAX_JUMP_TO_LENGTH: leave out, before the thinning, ruptures whose total jump exceeds this times '
                          'their on-fault length (0: none)')
+    ap.add_argument('--jump-to-length', default='',
+                    help='JUMP_TO_LENGTH_PENALTY: the fit of h(x) (calibration/jump_to_length.py); P times h before the '
+                         'thinning (none without)')
     ap.add_argument('--tol', type=float, default=0.15,
                     help='MAPPING_TOL_KM: junctions (a junction jump counts 0), and the order\'s cells of total jump')
     ap.add_argument('--block', type=int, default=100_000, help='candidates per block (the result does not depend on it)')
@@ -227,6 +237,23 @@ def main():
     nsub = len(json.load(open(a.fault_sections))['features'])
     Aw = rupture_weights(so, S, A)
     assert np.abs(np.log10(Aw) + 4.2 - M).max() < 1e-9, 'subsection areas do not reproduce M'
+    Pb = math.fsum(P.tolist())
+    jl, nh = '', 0
+    if a.jump_to_length:   # the jump-to-length penalty h(x) (2026-12-19): P h from here on
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calibration'))
+        from jump_to_length import log_h
+        jl = open(a.jump_to_length).read(); fit = json.loads(jl)
+        rake = np.array([f['properties']['Rake'] for f in json.load(open(a.fault_sections))['features']], float)
+        ss = np.add.reduceat(np.cos(np.radians(rake))[S] ** 2, so[:-1]) / np.diff(so)   # strike-slip share per rupture
+        x_ = R.astype(np.int32) / 1000.0 / Lt          # as scalars_all.npz keeps them (R_m in whole metres)
+        lh = log_h(x_, ss, fit); nh = int((lh < math.log1p(-1e-9)).sum())   # h < 1 - 1e-9: not rounding
+        P0 = P; P = P * np.exp(lh)
+        log(f'jump-to-length penalty h(x) ({a.jump_to_length}; strike-slip median ratio {math.exp(fit["SS"]["mu"]):.3f}, '
+            f'dip-slip {math.exp(fit["DS"]["mu"]):.3f}): {nh:,} of {n:,} ruptures with h < 1 - 1e-9 (h below 0.1 for '
+            f'{int((lh < math.log(0.1)).sum()):,}, below 0.01 for {int((lh < math.log(0.01)).sum()):,}); the sum of P '
+            f'{Pb:,.2f}, of P h {math.fsum(P.tolist()):,.2f}; with P > {x:g}: {int((P0 > x).sum()):,}, with '
+            f'P h > {x:g}: {int((P > x).sum()):,}. From here on P is P h')
+        del ss, x_, lh, P0
     Ps = math.fsum(P.tolist())
     ok = ratio_ok(R, Lt, a.max_jump_ratio)               # the jump-to-length filter (all pass without a ratio)
     Pover = math.fsum(P[~ok].tolist())
@@ -236,6 +263,8 @@ def main():
             f'{P[~ok].max() if (~ok).any() else 0:.3g})')
     else:
         log('no jump-to-length filter')
+    if not a.jump_to_length:
+        log('no jump-to-length penalty')
     # the order: P highest first, then the total jump's cell (lowest first), then the hash of the subsections
     cell_m = int(round(math.sqrt(2) * a.tol * 1000))
     rq = R.astype(np.int64) // cell_m
@@ -247,7 +276,7 @@ def main():
     low = ok & ~(P > x)
     Pok = math.fsum(P[ok].tolist())
     log(f'thinning by cost, {dict(relative="the relative Coulomb", conserved="the conserved", empirical="the empirical").get(prob_name(a.run), prob_name(a.run))} '
-        f'P ({src}), x = {x:g}: a rupture left out when a rupture kept before it has P (1 - J) <= x with it; of the '
+        f'P ({src}{", times h(x)" if jl else ""}), x = {x:g}: a rupture left out when a rupture kept before it has P (1 - J) <= x with it; of the '
         f'{int(ok.sum()):,} passing the filter, {len(cand):,} with P > {x:g} ({int(low.sum()):,} with P <= {x:g} left out, '
         f'sum of their P {math.fsum(P[low].tolist()):,.2f}); order: P, then total jump in cells of {cell_m} m '
         f'({int(same.sum()):,} share both with the rupture before them; the hash decides, '
@@ -263,7 +292,7 @@ def main():
         f'{cost + Plow:,.2f} ({(cost + Plow) / Pok:.3%} of the sum of P passing the filter; the Kantorovich distance '
         f'from the ruptures passing the filter is at most this)')
     np.savez(os.path.join(a.run, 'thinning.npz'), method='greedy_cost', kept=kept.astype(np.int32), cut=x, source=src,
-             cell_m=cell_m, P_sum=Ps, P_kept=Pk, max_jump_ratio=a.max_jump_ratio, n_over_ratio=int((~ok).sum()),
+             cell_m=cell_m, P_sum=Ps, P_kept=Pk, jl_fit=jl, P_sum_build=Pb, n_h=nh, max_jump_ratio=a.max_jump_ratio, n_over_ratio=int((~ok).sum()),
              P_over_ratio=Pover, n_low=int(low.sum()), order=pos, pruned=pr.astype(np.int32),
              stand_in=si.astype(np.int32), J=J)
     del S

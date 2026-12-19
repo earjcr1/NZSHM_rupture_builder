@@ -57,6 +57,15 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    values Build's P to 1e-5). The jump-to-length filter (`MAX_JUMP_TO_LENGTH`; `thinning.npz` `max_jump_ratio`; 0 or
    absent: none, as on the afternoon of 2026-12-18 and since the evening of 2026-12-19) recomputed from `scalars_all.npz` (R_m ≤ ratio × length_km × 1000),
    its count against `n_over_ratio` and, under the thinning by cost, the sum of its P against `P_over_ratio`. The
+   jump-to-length penalty h(x) (`JUMP_TO_LENGTH_PENALTY`, 2026-12-19; `thinning.npz` `jl_fit`, the fit the thinning
+   read; empty or absent: none): the fit refitted from Biasi & Wesnousky's ruptures (`scripts/calibration/bw2016_events.csv`:
+   per class, the mean and root-mean-square deviation of ln x over those with a jump; n, mu and sigma to 1e-9), and h
+   recomputed here for every rupture, by the checkup's own code (x from `scalars_all.npz`; the strike-slip share, the
+   mean cos²(rake) over the subsections, from the fault sections; the Student t's survival function, doubled, capped at
+   1 and blended in logs): the count with h < 1 − 1e-9 against `n_h`, the sum of P h against `P_sum` (to 1e-9) and of
+   Build's P against `P_sum_build`. The thinning's checks below then take P h as P, so an h other than the recorded
+   one breaks the order and the counts (tested 2026-12-19: a thinning with the strike-slip median ratio 10% higher,
+   recording the true fit, is flagged three ways). The
    thinning by cost (`MAX_DROP_COST`, 2026-12-18): of the build's ruptures passing the filter, those with P ≤ x left out
    (their count against `n_low`) and those with P > x kept or left out (`pruned`), each once; P kept against `P_kept`;
    the order (`order`, over the ruptures passing the filter with P > x; −1 for the rest) recomputed: P never rising, then the

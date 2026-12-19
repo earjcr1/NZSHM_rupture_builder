@@ -70,6 +70,16 @@ def legend_order(ax, **kw):
     return ax.legend([hs[i] for i in o], [ls[i] for i in o], **kw)
 
 
+def suptitle(fig, title, drop=0.03):
+    """The figure's title, broken after its first ': ' when one line would be wider than the figure (2026-12-19: with the
+    jump-to-length penalty's name, the step-4 titles ran past both edges); the axes then move down by drop."""
+    t = fig.suptitle(title, fontsize=13, fontweight='bold')
+    if ': ' in title and t.get_window_extent(fig.canvas.get_renderer()).width > 0.97 * fig.bbox.width:
+        t.set_text(title.replace(': ', ':\n', 1))
+        fig.subplots_adjust(top=fig.subplotpars.top - drop)
+    return t
+
+
 def set_label(t, n):
     """The legend's name for the set of n ruptures a thinning.npz (t) keeps."""
     if 'method' in t.files and str(t['method']) == 'greedy_cost':
@@ -119,7 +129,7 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6, others=None):
     ax.grid(color='0.9', linewidth=0.8)
     ax.set_axisbelow(True)
     legend_order(ax, loc='upper left', fontsize=10, frameon=True)
-    fig.suptitle(title or 'Ruptures per magnitude bin', fontsize=13, fontweight='bold')
+    suptitle(fig, title or 'Ruptures per magnitude bin')
     out = out or os.path.join(run_dir, 'mfd.png')
     fig.savefig(out)
     plt.close(fig)

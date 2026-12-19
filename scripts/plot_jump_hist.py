@@ -11,7 +11,7 @@ import os, sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from plot_mfd import kept_sets, final_label, other_sets, OTHER_COLOURS, fmt_cut, legend_order
+from plot_mfd import kept_sets, final_label, other_sets, OTHER_COLOURS, fmt_cut, legend_order, suptitle
 
 
 def plot_jump_hist(run_dir, out=None, title=None, bw=1.0, others=None):
@@ -54,7 +54,7 @@ def plot_jump_hist(run_dir, out=None, title=None, bw=1.0, others=None):
     bx.set_axisbelow(True)
     bx.set_xlabel(f'Total jump distance R (km, {bw:g} km bins)', fontsize=12)
     bx.set_xlim(xb[0], xb[-1])
-    fig.suptitle(title or 'Ruptures per total jump distance, before and after thinning', fontsize=13, fontweight='bold')
+    suptitle(fig, title or 'Ruptures per total jump distance, before and after thinning')
     fig.text(0.97, 0.01, f'R = 0 (no jumps): {(R == 0).sum():,} before thinning, '
              + (f'{(R[jac] == 0).sum():,} after the Jaccard thinning, ' if jac is not None else '')
              + f'{(R[kept] == 0).sum():,} kept'

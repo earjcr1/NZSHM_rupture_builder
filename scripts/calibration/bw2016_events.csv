@@ -1,0 +1,80 @@
+# Biasi & Wesnousky (2016, BSSA 106(3)), Tables 1-2: per event, the mechanism (S strike-slip, N normal, R reverse),
+# the surface rupture length (km), M, and the sizes (km) of the gaps and of the steps the rupture crossed, ";"-separated
+# (none, or "n.d.": empty). Parsed from the paper's text on 2026-12-18 (dev/bw2016_ratio.py); copied 2026-12-19 for
+# jump_to_length.py, the jump-to-length penalty h(x).
+event,name,mech,length_km,M,gaps_km,steps_km
+1,"Ft Tejon, California",S,339.0,7.9,,1
+2,"Sonora (Pitacayachi), Mexico",N,102.0,7.5,7,2;5
+3,"Neo–Dani, Japan",S,80.0,7.3,,3;2
+4,"Rikuu, Japan",R,37.0,7.2,8,2;12
+5,"Pleasant Valley, Nevada",N,61.0,7.3,,4;4;7
+6,"Kita–Izu, Japan",S,35.0,6.7,5,
+7,"Erzincan, Turkey",S,300.0,7.7,,1;4
+8,"Imperial, California",S,60.0,6.9,,
+9,"Erbaa–Niksar, Turkey",S,28.0,6.8,,1;2;1
+10,"Tosya, Turkey",S,275.0,7.6,,1;1;1.5
+11,"Tottori, Japan",S,10.5,6.3,3,2
+12,"Gerede–Bolu, Turkey",S,155.0,7.4,,
+13,"Mikawa, Japan",R,4.0,6.2,,
+14,"Hebgen Lake, Montana",N,25.0,7.0,,5
+15,"Fairview Peak, Nevada",N,62.0,7.0,,2;10;3;1
+16,"Dixie Valley, Nevada",N,47.0,6.8,4;2,3
+17,"Mudurnu Valley, Turkey",S,60.0,6.7,8;3,
+18,"Borrego Mountain, California",S,31.0,6.1,,1.5
+19,"San Fernando, California",R,15.0,6.7,3;1,1
+20,"Cadoux, Australia",R,10.0,6.1,,
+21,"Imperial Valley, California",S,36.0,6.3,,
+22,"El Asnam, Algeria",R,27.3,6.7,1,
+23,"Sirch, Iran",S,64.0,6.4,1,
+24,"Borah Peak, Idaho",N,34.0,6.9,5,4
+25,"Marryat, Australia",R,13.0,5.9,,
+26,"Superstition Hills, California",S,25.0,6.2,,
+27,"Edgecumbe, New Zealand",N,15.5,6.3,,2;3;3;1.5;3
+28,"Tennant Creek, Australia",R,30.0,6.6,,6
+29,"Luzon, Philippines",S,112.0,7.6,1,1
+30,"Landers, California",S,63.2,7.2,,1.5;2;3
+31,"Fandoqa, Iran",S,25.0,6.6,1,1
+32,"Chi-Chi, Taiwan",R,72.0,7.4,,
+33,"Hector Mine, California",S,44.0,6.9,,2.5
+34,"Izmit, Turkey",S,107.0,7.1,7,3;2;2.5
+35,"Düzce, Turkey",S,40.0,7.0,2;1,2.5
+36,"Kunlun, China",S,421.0,7.8,,3
+37,"Denali, Alaska",S,341.0,7.9,,3
+38,"Laguna Salada, Baja, California",S,42.0,7.2,,
+39,"Bulnay, Mongolia",S,375.0,8.4,,
+40,"Chon-Kemin (Kebin), Kyrgyzstan",R,177.0,7.7,,10
+41,"Avezzano, Italy",N,40.0,7.0,,4;7
+42,"Haiyuan, China",S,237.0,8.3,,1;1;2;4;5
+43,"Tango (Kita-Tango), Japan",S,35.0,7.0,,1
+44,Laikipia–Subukia Kenya,N,40.0,6.9,,1
+45,"Fuyun, China",S,160.0,7.9,1.5;2.5,2
+46,"Changma, China",S,149.0,7.6,1;1;2;3,3;5
+47,"Yenice–Gonen, Turkey",S,60.0,7.2,,1;2
+48,"San Miguel, Mexico",S,20.0,6.7,,
+49,"Gobi-Altai, Mongolia",S,245.0,8.1,6,
+50,"Buyin Zara (Ipak fault), Iran",S,103.0,7.2,10;8,4;2.5;3
+51,"Mogod, Mongolia",S,48.5,7.1,2,
+52,"Dasht-e-Bayaz, Iran",S,74.0,7.1,,1
+53,"Gediz, Turkey",N,40.0,7.2,,1
+54,"Bob-Tangol, Iran",S,20.0,5.9,,
+55,"Tabas, Iran",R,95.0,7.3,3;6;7,8
+56,"Khuli-Buniabad, Iran",S,55.0,7.0,2,1
+57,"Irpinia, Italy",N,40.0,6.9,6;4,1
+59,"Gulf of Corinth, Greece",N,13.0,6.4,,2
+60,"Kalamata, Greece",N,6.0,5.8,,
+61,"Lancang, Yunnan, China",S,35.0,7.0,,2;2
+62,"Gengma, Yunnan, China",S,24.0,6.9,,
+63,"Spitak, Armenia",R,20.0,6.7,2,2
+64,"Rudbar, Iran",S,80.0,7.4,5,2;2
+65,"Neftegorsk (Sakhalin), Russia",S,36.0,7.0,,
+66,"Zirkuh, Iran",S,125.0,7.2,,1;1
+67,"Dahuiyeh (Zarand), Iran",R,13.0,6.4,5.5,
+68,"Kashmir, Pakistan",R,75.0,7.6,,
+69,"Wenchuan, China",R,240.0,8.0,4.5,10
+70,"Malawi, Africa",N,9.0,6.0,,
+71,"Sierra Mayor–Cucapah, Mexico",S,108.0,7.2,7,1;1;1;2
+72,"Yushu, China–1",S,32.0,6.8,,1
+73,"Yushu, China–2",S,18.0,6.1,,
+74,"Darwin, New Zealand",S,29.5,7.0,,1
+75,"Iwaki, (Fukushima–Hamadori), Japan",N,29.0,6.7,,2
+76,"Napa, California",S,12.5,6.0,,
