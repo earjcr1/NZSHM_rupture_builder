@@ -412,7 +412,11 @@ public class Build {
     // each set of subsections is stored once, by the path that builds it with the smallest total jump distance (the
     // highest P; 2026-12-09: the first path to arrive depended on the order of exploration and on thread timing). Paths are
     // written to a temporary file when their set is new or improves on its best so far, then one pass keeps each set's best.
-    LongMin seen = new LongMin(1<<24, PCONS ? PK : 1, PEMP ? NX : 0);
+    // the table's starting size, 2^seenlog2 slots (default 2^24; it doubles when half full, holding both copies while it
+    // copies): -Dseenlog2=28 sizes it once for ~130M ruptures, so a 100 km budget's build needs no doubling (2026-12-19)
+    int seenLog2 = Integer.getInteger("seenlog2", 24);
+    if (seenLog2 < 10 || seenLog2 > 30) throw new IllegalArgumentException("seenlog2 "+seenLog2+": from 10 to 30");
+    LongMin seen = new LongMin(1<<seenLog2, PCONS ? PK : 1, PEMP ? NX : 0);
     File tmp = outFile.equals("none") ? null : new File(outFile+".paths.tmp");
     DataOutputStream out = tmp == null ? null : new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp), 1<<20));
     AtomicInteger nextStart = new AtomicInteger(); long t0 = System.currentTimeMillis();
