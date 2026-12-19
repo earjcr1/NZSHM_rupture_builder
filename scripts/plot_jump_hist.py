@@ -11,7 +11,7 @@ import os, sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from plot_mfd import kept_sets, final_label, other_sets, OTHER_COLOURS, fmt_cut, legend_order, suptitle
+from plot_mfd import kept_sets, final_label, other_sets, OTHER_COLOURS, fmt_cut, legend_order, suptitle, build_label
 
 
 def plot_jump_hist(run_dir, out=None, title=None, bw=1.0, others=None):
@@ -26,7 +26,7 @@ def plot_jump_hist(run_dir, out=None, title=None, bw=1.0, others=None):
     fig, (ax, bx) = plt.subplots(2, 1, figsize=(10.5, 7.6), dpi=110, sharex=True,
                                  gridspec_kw=dict(height_ratios=[3, 1.3], hspace=0.08))
     fig.subplots_adjust(left=0.09, right=0.97, bottom=0.10, top=0.90)
-    ax.stairs(np.where(na > 0, na, np.nan), xb, color='0.6', lw=1.6, label=f'Before thinning: {len(R):,}')
+    ax.stairs(np.where(na > 0, na, np.nan), xb, color='0.6', lw=1.6, label=build_label(run_dir, len(R)))
     x, w, m = xb[:-1] + bw / 2, bw * 0.86, nk > 0
     if jac is not None:
         nj = np.histogram(R[jac], bins=xb)[0]
@@ -38,6 +38,7 @@ def plot_jump_hist(run_dir, out=None, title=None, bw=1.0, others=None):
     for no, lab, c, _ in oth:
         ax.stairs(np.where(no > 0, no, np.nan), xb, color=c, lw=1.8, zorder=5, label=lab)
     ax.set_yscale('log')
+    ax.set_ylim(top=ax.get_ylim()[1] * 10)   # a decade of headroom for the legend (2026-12-20: it hid the build's line)
     ax.set_ylabel('Ruptures per bin', fontsize=12)
     ax.grid(color='0.9', linewidth=0.8)
     ax.set_axisbelow(True)

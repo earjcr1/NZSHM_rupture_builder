@@ -56,12 +56,22 @@ def fmt_cut(x):
     return f"{float(m):g}e{'-' if int(e) < 0 else '+'}{abs(int(e)):02d}"
 
 
+def build_label(run_dir, n):
+    """The legend's name for the build's set: after the build's P floor (build_floor.json, 2026-12-20), the ruptures above it."""
+    f = os.path.join(run_dir, 'build_floor.json')
+    if os.path.exists(f):
+        import json
+        fl = json.load(open(f))
+        return f'Built, P above {fmt_cut(fl["p_floor"])}: {n:,} (of {fl["n_built"]:,})'
+    return f'Before thinning: {n:,}'
+
+
 def legend_order(ax, **kw):
     """The legend: the build first, the Jaccard thinning, the thinned sets by size (largest first), the reference last."""
     hs, ls = ax.get_legend_handles_labels()
     def key(i):
         l = ls[i]
-        if l.startswith('Before'): return (0, 0)
+        if l.startswith(('Before', 'Built')): return (0, 0)
         if 'Jaccard' in l: return (1, 0)
         if l.startswith('NZSHM22'): return (3, 0)
         try: return (2, -int(l.rsplit(': ', 1)[1].replace(',', '')))
@@ -107,7 +117,7 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6, others=None):
     fig, ax = plt.subplots(figsize=(10.5, 6.4), dpi=110)
     fig.subplots_adjust(left=0.09, right=0.97, bottom=0.12, top=0.9)
     y = n_all.astype(float); y[y == 0] = np.nan
-    ax.step(xb, np.r_[y, y[-1]], where='post', color='0.6', lw=1.6, label=f'Before thinning: {len(M):,}')
+    ax.step(xb, np.r_[y, y[-1]], where='post', color='0.6', lw=1.6, label=build_label(run_dir, len(M)))
     x, w = xb[:-1] + MB / 2, MB * 0.86
     if jac is not None:
         yj = h(M[jac]).astype(float); yj[yj == 0] = np.nan

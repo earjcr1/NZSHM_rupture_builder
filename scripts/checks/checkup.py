@@ -14,7 +14,9 @@ RELP_QUICK with the small one (--relp-sample N sets it).
 
 Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
 1. The run: settings.json against the build log's own statement of its rules; the build complete (every start done,
-   not stopped by MAX_MINUTES or MAX_RUPTURES); ruptures.bin's count against the log's unique count.
+   not stopped by MAX_MINUTES or MAX_RUPTURES); ruptures.bin's count against the log's unique count. After the build's
+   P floor (build_floor.json, scripts/floor_build.py, 2026-12-20): its count of ruptures built against the log's, the
+   count kept against ruptures_all.bin's, and in part 6 every P above the floor and their sum as recorded.
 2. Shape, every rupture (vectorised): runs along each fault contiguous and one-way, no fault twice, at least
    MIN_PER_FAULT subsections on each fault (all of a smaller one), at least 2 subsections, only faults in the subset,
    no duplicates (order-free 128-bit keys).
@@ -23,7 +25,10 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    rupture so far (direction, Kagan, no indirect paths, no detour); the Coulomb test (both models above DCFF_MIN_MPA); under
    'bestpair', the switch the best-scoring pair for its next fault, planned on entering the departing fault.
    And prefix closure: Build records a rupture at every step once its last fault has MIN_PER_FAULT subsections, so
-   every such prefix of a rupture must be in the set too.
+   every such prefix of a rupture must be in the set too. After the P floor, a prefix need not be: the path written is
+   the one with the least total jump, but P is the highest over a set's paths, so a prefix of the path written can be
+   below the floor while its rupture is above it (found 2026-12-20). Such a prefix is looked for in build_full/ (if
+   kept), where it must be, with P at or below the floor; without build_full/ it is counted, not flagged.
 4. Margins: the Coulomb scores' distance above the threshold (in MPa); the odds that Build's 64-bit dedupe hash dropped a rupture
    (a collision); the size of the set.
 5. The exported rupture set, rupture_set/ (2026-12-08; what the Gibbs sampler reads): the files an NZSHM22 rupture set
@@ -198,6 +203,44 @@ def read_flat(path):
     keep = np.ones(len(raw), bool)
     keep[off] = False
     return raw[keep].astype(np.int32), off - np.arange(len(off)), lens
+
+
+@nb.njit(cache=True)
+def find_keys(buf, c1, c2, q1s, q2s, row0, found):
+    """(2026-12-20) A chunk of a .bin's values (native int16, from a rupture's start): each rupture whose order-free key
+    (the sums of c1, c2 over its subsections) is (q1s[k], q2s[k]) has its row written to found[k]. Returns where the
+    last whole rupture ends and the next row."""
+    i = 0
+    row = row0
+    n = len(buf)
+    while i < n and i + 1 + buf[i] <= n:
+        m = buf[i]
+        a = np.uint64(0)
+        b = np.uint64(0)
+        for q in range(1, m + 1):
+            a += c1[buf[i + q]]
+            b += c2[buf[i + q]]
+        for k in range(len(q1s)):
+            if a == q1s[k] and b == q2s[k]:
+                found[k] = row
+        i += m + 1
+        row += 1
+    return i, row
+
+
+def rows_in_full_build(path, c1, c2, q1s, q2s, chunk=1 << 26):
+    """(2026-12-20) The row of each key (q1s[k], q2s[k]) in a .bin too large to read whole (build_full/), -1 if absent."""
+    found = np.full(len(q1s), -1, np.int64)
+    row, carry = 0, np.empty(0, np.int16)
+    with open(path, 'rb') as f:
+        while True:
+            c = np.fromfile(f, dtype='>i2', count=chunk)
+            buf = np.concatenate([carry, c.astype(np.int16)])
+            end, row = find_keys(buf, c1, c2, q1s, q2s, row, found)
+            carry = buf[end:].copy()
+            if len(c) == 0:
+                break
+    return found
 
 
 def rupture(buf, off, i):
@@ -568,6 +611,17 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
     if len(P) != n:
         bad.append(f'ruptures_all_relp.bin has {len(P):,} ruptures for {n:,}')
         return
+    fl = os.path.join(run, 'build_floor.json')
+    if os.path.exists(fl):   # (2026-12-20) the build's P floor: every P above it, the sum as recorded, the floor below every cutoff
+        floor = json.load(open(fl))
+        low = int((P <= floor['p_floor']).sum())
+        if low:
+            bad.append(f'{low:,} ruptures with P at or below the floor {floor["p_floor"]:g} (build_floor.json)')
+        if abs(math.fsum(P.tolist()) - floor['P_sum_kept']) > 1e-9 * floor['P_sum_kept']:
+            bad.append(f'the sum of P {math.fsum(P.tolist()):.6f}, build_floor.json {floor["P_sum_kept"]:.6f}')
+        if 'cut' in t.files and float(t['cut']) < floor['p_floor']:
+            bad.append(f'the thinning\'s cutoff {float(t["cut"]):g} is below the P floor {floor["p_floor"]:g}: not exact')
+        say(f'  the P floor {floor["p_floor"]:g}: every P above it; the sum {floor["P_sum_kept"]:,.2f} of the build\'s {floor["P_sum_built"]:,.2f}')
     ratio = float(t['max_jump_ratio']) if 'max_jump_ratio' in t.files else 0.0
     ok = R <= ratio * Lt * 1000.0 if ratio else np.ones(n, bool)
     if ratio:
@@ -1237,7 +1291,16 @@ def main():
     buf = read_raw(built_bin)
     off = offsets(buf)
     n = len(off)
-    if cnt and n != cnt['unique'] - cnt.get('width_removed', 0):
+    fl = os.path.join(a.run, 'build_floor.json')
+    floor = json.load(open(fl)) if os.path.exists(fl) else None
+    if floor:   # (2026-12-20) the build's P floor: ruptures_all.bin holds those with Build's P above it
+        say(f'  the P floor {floor["p_floor"]:g} (build_floor.json): {floor["n_kept"]:,} of the {floor["n_built"]:,} ruptures built '
+            f'kept for the thinning')
+        if cnt and floor['n_built'] != cnt['unique'] - cnt.get('width_removed', 0):
+            flags.append(f'build_floor.json counts {floor["n_built"]:,} ruptures built, the log {cnt["unique"]:,}')
+        if n != floor['n_kept']:
+            flags.append(f'{os.path.basename(built_bin)} has {n:,} ruptures, build_floor.json says {floor["n_kept"]:,} kept')
+    elif cnt and n != cnt['unique'] - cnt.get('width_removed', 0):
         flags.append(f'{os.path.basename(built_bin)} has {n:,} ruptures, the log says {cnt["unique"]:,} less {cnt.get("width_removed", 0):,} removed by the width rule')
     if cnt.get('width_removed') is not None:
         say(f'  the width rule (total) removed {cnt["width_removed"]:,} of {cnt["unique"]:,} ruptures')
@@ -1310,6 +1373,7 @@ def main():
             i += 1
         return False
     missing_prefix = width_prefix = 0
+    floor_prefix = {}                          # (2026-12-20) after the P floor: a prefix not in the floored set, by its key
     _G.update(ref=ref, buf=buf, off=off)
     for q, (v, k, sc, cj) in zip(pick, pmap(_switch_job, pick, a.threads)):
         r = rupture(buf, off, q)
@@ -1338,15 +1402,47 @@ def main():
                     width_prefix += 1
                     continue
                 if not in_set(np.array(r[:L])):
+                    if floor:
+                        sub = np.array(r[:L])
+                        with np.errstate(over='ignore'):
+                            floor_prefix.setdefault((int(c1[sub].sum(dtype=np.uint64)), int(c2[sub].sum(dtype=np.uint64))), (r, L))
+                        continue
                     missing_prefix += 1
                     examples.setdefault('prefix missing', (r, L))
             pos += len(x)
+    floor_say = None
+    if floor_prefix:   # (2026-12-20) each looked for in the full build (if kept): there, with P at or below the floor
+        full = floor.get('full_build')
+        if full and os.path.exists(os.path.join(full, 'ruptures_all.bin')):
+            t1 = time.time()
+            keys = list(floor_prefix)
+            rows = rows_in_full_build(os.path.join(full, 'ruptures_all.bin'), c1, c2,
+                                      np.array([k[0] for k in keys], np.uint64), np.array([k[1] for k in keys], np.uint64))
+            Pf = np.memmap(os.path.join(full, 'ruptures_all_relp.bin'), dtype='>f8', mode='r')
+            below = 0
+            for k, rw in zip(keys, rows):
+                if rw < 0:
+                    missing_prefix += 1
+                    examples.setdefault('prefix missing', floor_prefix[k])
+                elif Pf[rw] > floor['p_floor']:
+                    viol['a prefix above the P floor not in the floored set'] += 1
+                    examples.setdefault('a prefix above the P floor not in the floored set', floor_prefix[k] + (float(Pf[rw]),))
+                else:
+                    below += 1
+            floor_say = (f'  prefixes not in the floored set: {len(keys):,}, {below:,} of them in the full build with P at or below the '
+                         f'floor {floor["p_floor"]:g} (the path written is the one with the least total jump; its P, the set\'s, '
+                         f'the highest over its paths); looked for in build_full/ in {time.time() - t1:.0f} s')
+        else:
+            floor_say = (f'  prefixes not in the floored set: {len(floor_prefix):,}, not looked for (the full build not kept): '
+                         f'below the P floor {floor["p_floor"]:g}, or missing')
     if missing_prefix:
         viol['a prefix that Build should have recorded is not in the set'] = missing_prefix
     say(f'3. THE RULES AT EVERY SWITCH, AND PREFIX CLOSURE ({len(pick):,} of {len(multi):,} multi-fault ruptures of '
         f'{os.path.basename(built_bin)}, {nj:,} switches)')
     if width_prefix:
         say(f'  prefixes past their own mean width along this path (the width rule, total; not looked for): {width_prefix:,}')
+    if floor_say:
+        say(floor_say)
     say(f'  sample: {why}')
     say(f'  violations: {dict(viol) if viol else "none"}')
     if viol:
