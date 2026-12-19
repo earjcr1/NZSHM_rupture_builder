@@ -11,10 +11,13 @@ Build.java's documented order: candidates in near.csv's order, the first of equa
         [--rule cff|shear_or_unclamping|cff_01] [--landing subsection|minimum]
         [--prob relative|conserved --areas AREAS.csv [--pm0 0.87] [--pdsig 8.75] [--pnodes NODES.csv]]
         [--prob empirical (--posterior POSTERIOR.csv | --plam LAM_SS LAM_DS LAM_BEND LAM_GAP) [--jumps-3d]]
+        [--runlen [jump|total] --cumjump KM]   (the running-length rule, 2026-12-19: Build's distKm 'running_length', or
+        'running_length_total' with total)
 
 Writes OUT.json: the ruptures (each as its subsections in order of travel), and the counters.
 """
 import argparse
+import csv
 import json
 import math
 import os
@@ -43,8 +46,34 @@ class Reference:
                  rule='cff', landing='subsection',
                  selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
-                 gaps_any_mechanism=True):
+                 gaps_any_mechanism=True, runlen=False):
         W = self.W = Work(work, subset, stiff_dir)
+        # the running-length rule (2026-12-19, the user's; Build's distKm 'running_length'): a jump's 3D distance (near.csv,
+        # metres) may not exceed the length the rupture has travelled since its last jump (runlen 1 or True; revised that
+        # evening): the summed lengths (geom.csv's lenkm, rounded to metres) of its subsections from the landing of its last
+        # jump of more than tol on the traces (one the total counts: a junction within tol does not end the stretch) to the
+        # departing one, included; from its start before its first such jump. runlen 2 (Build's 'running_length_total', that
+        # afternoon): the rupture's whole length so far. A landing beyond it is not a candidate at that departure: left out
+        # before 'bestpair' and 'beststress' choose. The candidates' reach (dist) is then the total budget (cumjump).
+        self.runlen = int(runlen)
+        if self.runlen not in (0, 1, 2):
+            raise ValueError(f'runlen {runlen!r}: 0 (off), 1 (since the last jump) or 2 (the whole rupture)')
+        if self.runlen == 1 and not jumps_on_traces:
+            raise ValueError('the running-length rule since the last jump needs the jumps on the traces')
+        if self.runlen:
+            if not cumjump:
+                raise ValueError('the running-length rule needs a total jump budget (cumjump): the candidates reach')
+            dist = cumjump
+            with open(os.path.join(work, 'geom.csv'), newline='') as f:
+                rd = csv.reader(f)
+                h = next(rd)
+                k = h.index('lenkm')
+                rows = [t for t in rd if t]
+            self.lenm = [0] * W.n
+            for t in rows:
+                self.lenm[int(t[0])] = int(math.floor(float(t[k]) * 1000 + 0.5))   # as Build's Math.round
+            if len(rows) != W.n:
+                raise ValueError(f'geom.csv: {len(rows)} rows for {W.n} subsections')
         if rule not in ('cff', 'shear_or_unclamping', 'cff_01'):
             raise ValueError(f'rule {rule!r}: cff, shear_or_unclamping or cff_01 (cff_01_C removed 2026-12-14)')
         # 'cff_01' (2026-12-10): the median dCFF over the patches at the most favourable friction of the sweep, the same in
@@ -159,6 +188,7 @@ class Reference:
         self.cand = {k: [(x[0], x[1]) for x in v] for k, v in cand.items()}
         self.candm = {k: [x[3] for x in v] for k, v in cand.items()}   # each entry's jump distance toward the total, metres (jump_m)
         self.candj = {k: [x[4] for x in v] for k, v in cand.items()}   # each entry at a junction?
+        self.cand3 = {k: [x[2] for x in v] for k, v in cand.items()}   # each entry's 3D distance, metres (near.csv; the running-length rule)
         self.jumpm = {(s, j): dm for s in range(W.n) for j, dm in nb[s]}      # every pair's jump distance, metres
         self.seen = set()
         self.out = []
@@ -657,6 +687,20 @@ class Reference:
             return False
         return self.width_m is None or not self.width_single or dm <= self.width_m[s]
 
+    def reach_ok(self, path, d3):
+        """The running-length rule: may a jump of 3D distance d3 metres leave the rupture path (its last subsection the
+        departure)? Not farther than the rupture's along-strike length since its last jump of more than the mapping
+        tolerance on the traces (runlen 1), or so far (runlen 2)."""
+        if not self.runlen:
+            return True
+        k = 0
+        if self.runlen == 1:   # the stretch starts at the landing of the last jump the total counts
+            par = self.W.parent
+            k = len(path) - 1
+            while k > 0 and not (par[path[k]] != par[path[k - 1]] and self.tdist[(path[k - 1], path[k])] > 0):
+                k -= 1
+        return d3 <= sum(self.lenm[i] for i in path[k:])
+
     def plan(self, path, dirs, visited, s0, d, cum=0, hist=()):
         """'bestpair': on entering a fault at s0, for each neighbouring fault the departure point ahead and landing with
         the highest score among those that pass (score_dirs: model 1's, since 2026-12-14)."""
@@ -682,8 +726,10 @@ class Reference:
         while True:
             if cl >= min(self.minper, W.psize[x]) and len(p) > 1:
                 scored = set()
-                for (j, e), dm in zip(self.cand[(x, d)], self.candm[(x, d)]):
+                for (j, e), dm, d3 in zip(self.cand[(x, d)], self.candm[(x, d)], self.cand3[(x, d)]):
                     if W.parent[j] in visited or not self.has_stiff(j) or j in scored:
+                        continue
+                    if not self.reach_ok(p, d3):   # the running-length rule: not a candidate at this departure
                         continue
                     if not self.selectall and not self.fits(cum, dm, x):
                         continue
@@ -768,10 +814,12 @@ class Reference:
                 jumps.append((j, e, dm))
         elif self.connection == 'beststress':
             bestJ, scored = {}, set()
-            for (j, e), dm in zip(self.cand[(s, d)], self.candm[(s, d)]):
+            for (j, e), dm, d3 in zip(self.cand[(s, d)], self.candm[(s, d)], self.cand3[(s, d)]):
                 if W.parent[j] in visited or not self.has_stiff(j) or j in scored:
                     continue
                 if not self.selectall and not self.fits(cum, dm, s):
+                    continue
+                if not self.reach_ok(path, d3):
                     continue
                 if not any(self.run_ok(jj, ee) and self.whole_ok(path, dirs, jj, ee) for jj, ee in self.cand[(s, d)] if jj == j):
                     continue
@@ -790,10 +838,12 @@ class Reference:
                             continue
                         jumps.append((j, e, dm))
         else:                                          # 'closest' and 'all': every passing candidate
-            for (j, e), dm in zip(self.cand[(s, d)], self.candm[(s, d)]):
+            for (j, e), dm, d3 in zip(self.cand[(s, d)], self.candm[(s, d)], self.cand3[(s, d)]):
                 if W.parent[j] in visited or not self.run_ok(j, e):
                     continue
                 if not self.fits(cum, dm, s):
+                    continue
+                if not self.reach_ok(path, d3):
                     continue
                 if not self.whole_ok(path, dirs, j, e):
                     continue
@@ -851,6 +901,9 @@ def main():
     ap.add_argument('--plam', type=float, nargs=4, default=None, help='empirical: LAM_SS km, LAM_DS km, LAM_BEND deg, LAM_GAP km (in place of --posterior)')
     ap.add_argument('--jumps-3d', action='store_true', help='empirical: jumps by the 3D distance, the gap share at mid-depth (the model before 2026-12-18)')
     ap.add_argument('--ds-bend-charged', type=float, default=1.0, help="empirical: the weight on dip-slip bends charged (Build's arg after the length scales; 1 by default)")
+    ap.add_argument('--runlen', nargs='?', const='jump', default=None, choices=('jump', 'total'),
+                    help="the running-length rule: jump (the default; Build's distKm 'running_length'), the length since the last "
+                         "jump; total ('running_length_total'), the whole rupture's; needs --cumjump, the candidates' reach in place of --dist")
     ap.add_argument('--gaps-strike-slip-only', action='store_true', help='empirical: the rule before 2026-12-19 (a dip-slip jump charged LAM_DS whole, gap or step)')
     a = ap.parse_args()
     t0 = time.time()
@@ -860,7 +913,7 @@ def main():
                   landing=a.landing, selectall=a.selectall, widths=a.widths, width_mode=a.width_mode,
                   prob=a.prob, areas=a.areas, pm0=a.pm0, pdsig=a.pdsig, pnodes=a.pnodes, posterior=a.posterior, plam=a.plam,
                   jumps_on_traces=not a.jumps_3d, ds_bend_charged=a.ds_bend_charged,
-                  gaps_any_mechanism=not a.gaps_strike_slip_only).run()
+                  gaps_any_mechanism=not a.gaps_strike_slip_only, runlen={None: 0, 'jump': 1, 'total': 2}[a.runlen]).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

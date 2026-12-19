@@ -18,7 +18,8 @@ import differential as D
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, '..', 'java', 'Build.java')
 
-# (name, text in Build.java, replacement): each text must occur exactly once
+# (name, text in Build.java, replacement): each text must occur exactly once. (2026-12-19) Or (name, [texts], [replacements]):
+# several edits, applied in order, for a bug that moves a rule from one place to another
 MUTANTS = [
     ('Coulomb: model 2 keeps the last subsection',
      'int L2 = sums(r, plen-1, T2, S2);\n      return gate(L2',
@@ -469,6 +470,55 @@ MUTANTS = [
     ('Ranking: a passing landing scored below THR taken as failing (cff_01, shear-or-unclamping)',
      'static boolean ok(double v) { return v > FAIL; }',
      'static boolean ok(double v) { return v >= THR; }'),
+    # the running-length rule (2026-12-19): a jump no farther in 3D than the length since the rupture's last jump (RUNLEN 1,
+    # that evening), or than its whole length so far (RUNLEN 2, that afternoon)
+    ('Running length: the rule off',
+     'return RUNLEN == 0 || cand3[s][d][q/3] <= (RUNLEN == 1 ? segAt[len-1] : lenAt[len-1]); }',
+     'return true; }'),
+    ('Running length: the departing subsection left out of the length',
+     'return RUNLEN == 0 || cand3[s][d][q/3] <= (RUNLEN == 1 ? segAt[len-1] : lenAt[len-1]); }',
+     'return RUNLEN == 0 || cand3[s][d][q/3] <= (RUNLEN == 1 ? segAt[len-1] : lenAt[len-1]) - LENM[path[len-1]]; }'),
+    ('Running length: the landing subsection counted in the length',
+     'return RUNLEN == 0 || cand3[s][d][q/3] <= (RUNLEN == 1 ? segAt[len-1] : lenAt[len-1]); }',
+     'return RUNLEN == 0 || cand3[s][d][q/3] <= (RUNLEN == 1 ? segAt[len-1] : lenAt[len-1]) + LENM[cand[s][d][q]]; }'),
+    ('Running length: the jump on the traces, not in 3D',
+     'return RUNLEN == 0 || cand3[s][d][q/3] <= (RUNLEN == 1 ? segAt[len-1] : lenAt[len-1]); }',
+     'return RUNLEN == 0 || candM[s][d][q/3] <= (RUNLEN == 1 ? segAt[len-1] : lenAt[len-1]); }'),
+    ('Running length: the two rules swapped (since the last jump and the whole rupture)',
+     'return RUNLEN == 0 || cand3[s][d][q/3] <= (RUNLEN == 1 ? segAt[len-1] : lenAt[len-1]); }',
+     'return RUNLEN == 0 || cand3[s][d][q/3] <= (RUNLEN == 2 ? segAt[len-1] : lenAt[len-1]); }'),
+    ('Running length (since the last jump): never restarted (the whole rupture\'s length)',
+     'segAt[len] = (len > 0 && !(parent[x] != parent[path[len-1]] && cumM > cumAt[len-1]) ? segAt[len-1] : 0) + LENM[x];',
+     'segAt[len] = (len > 0 ? segAt[len-1] : 0) + LENM[x];'),
+    ('Running length (since the last jump): a junction (a jump within the mapping tolerance) restarts it too',
+     'segAt[len] = (len > 0 && !(parent[x] != parent[path[len-1]] && cumM > cumAt[len-1]) ? segAt[len-1] : 0) + LENM[x];',
+     'segAt[len] = (len > 0 && !(parent[x] != parent[path[len-1]]) ? segAt[len-1] : 0) + LENM[x];'),
+    ('Running length (since the last jump): restarted without the landing subsection',
+     'segAt[len] = (len > 0 && !(parent[x] != parent[path[len-1]] && cumM > cumAt[len-1]) ? segAt[len-1] : 0) + LENM[x];',
+     'segAt[len] = len > 0 && !(parent[x] != parent[path[len-1]] && cumM > cumAt[len-1]) ? segAt[len-1] + LENM[x] : (len > 0 ? 0 : LENM[x]);'),
+    ('Running length (whole rupture): the length on the current fault only',
+     'lenAt[len] = (len > 0 ? lenAt[len-1] : 0) + LENM[x];',
+     'lenAt[len] = (len > 0 && parent[path[len-1]] == parent[x] ? lenAt[len-1] : 0) + LENM[x];'),
+    ('Running length: the bestpair plan measures every departure at the fault\'s entry',
+     'if (!reachOK(x, d, q)) { sw[7]++;',
+     'if (RUNLEN > 0 && cand3[x][d][q/3] > (RUNLEN == 1 ? segAt[len0-1] : lenAt[len0-1])) { sw[7]++;'),
+    ('Running length: bestpair applies it after the plan\'s choice (an out-of-reach landing wins its fault, then is refused)',
+     ['if (!reachOK(x, d, q)) { sw[7]++; sc.put(j, Double.NaN); continue; }',
+      'long dm = (long)je[2]; if (over(s, dm)) continue; cumM += dm;'],
+     ['',
+      'long dm = (long)je[2]; if (over(s, dm)) continue; { boolean far = false; int[] c_ = cand[s][d]; for (int q=0;q<c_.length;q+=3) if (c_[q] == j && !reachOK(s, d, q)) far = true; if (far) continue; } cumM += dm;']),
+    ('Running length: beststress without it',
+     'if (!reachOK(s, d, q)) continue;   // RUNLEN (one distance per pair: j\'s other direction the same)',
+     ''),
+    ('Running length: closest and all without it',
+     'if (!reachOK(s, d, q)) continue;   // RUNLEN\n',
+     ''),
+    ('Running length: lenkm read from the npatch column',
+     'LENM[i] = (int)Math.round(Double.parseDouble(t[t.length-3])*1000);',
+     'LENM[i] = (int)Math.round(Double.parseDouble(t[t.length-4])*1000);'),
+    ('Running length: the candidates\' reach left at 15 km, not the budget',
+     'DIST = CUMJUMP_M / 1000.0; }',
+     '}'),
 ]
 
 # the cases each mutant faces (a subset of differential.CASES chosen to reach every rule)
@@ -511,7 +561,8 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'lower NI empirical, posterior, selectall (dist 50, cumjump 50, kagan 90, thr 0)',
                                          'empirical, dip-slip bends 0.3 charged',
                                          'lower NI empirical, posterior, dip-slip bends 50/50 (dist 21, cumjump 21, kagan 90, thr 0)',
-                                         'kaikoura empirical, posterior, dip-slip bends 50/50, selectall (dist 100, cumjump 50, kagan 90, thr 0)')]
+                                         'kaikoura empirical, posterior, dip-slip bends 50/50, selectall (dist 100, cumjump 50, kagan 90, thr 0)')
+         or c[2].get('runlen')]   # (2026-12-19) every running-length case
 
 
 def compile_mutant(src_text, jar, outdir):
@@ -542,10 +593,14 @@ def run(work, jar, log=print, stiff_dir=None, workers=4, threads=2, mutants=None
 
     def one(m):
         name, old, new = m
-        if src.count(old) != 1:
-            return dict(mutant=name, status='stale'), f'  SKIP  {name}: its line is not in Build.java exactly once (update mutation.py)'
+        olds, news = (old, new) if isinstance(old, (list, tuple)) else ([old], [new])
+        txt = src
+        for o, nw in zip(olds, news):   # each edit's text once in the source as the edits before it left it
+            if txt.count(o) != 1:
+                return dict(mutant=name, status='stale'), f'  SKIP  {name}: its line is not in Build.java exactly once (update mutation.py)'
+            txt = txt.replace(o, nw)
         with tempfile.TemporaryDirectory() as tmp:
-            ok, err = compile_mutant(src.replace(old, new), jar, tmp)
+            ok, err = compile_mutant(txt, jar, tmp)
             if not ok:
                 return dict(mutant=name, status='no compile'), f'  SKIP  {name}: does not compile: {err.strip().splitlines()[0] if err.strip() else ""}'
             with lock:

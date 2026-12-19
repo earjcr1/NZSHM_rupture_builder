@@ -55,7 +55,7 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    parameters as settings.json records them; with parameter nodes, the run folder's `prob_nodes.csv` must hold
    settings.json's NODES, `ruptures_all_pnodes.bin` one float per node per rupture, and the nodes' weighted mean of its
    values Build's P to 1e-5). The jump-to-length filter (`MAX_JUMP_TO_LENGTH`; `thinning.npz` `max_jump_ratio`; 0 or
-   absent: none, as on the afternoon of 2026-12-18) recomputed from `scalars_all.npz` (R_m ≤ ratio × length_km × 1000),
+   absent: none, as on the afternoon of 2026-12-18 and since the evening of 2026-12-19) recomputed from `scalars_all.npz` (R_m ≤ ratio × length_km × 1000),
    its count against `n_over_ratio` and, under the thinning by cost, the sum of its P against `P_over_ratio`. The
    thinning by cost (`MAX_DROP_COST`, 2026-12-18): of the build's ruptures passing the filter, those with P ≤ x left out
    (their count against `n_low`) and those with P > x kept or left out (`pruned`), each once; P kept against `P_kept`;
@@ -98,12 +98,16 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    every core).
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
-Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 114
+Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 130
 settings, each knob and fixed rule moved in turn (selectall and cff_01 since 2026-12-10; the cases of the stress jump
 limit and cff_01_C removed with them on 2026-12-14; the width rule's, 2026-12-11 to 12-18, then run without it at the same
 larger radii, 30-50 km, where the trace distances depart most from the 3D ones). Since 2026-12-18 both builders measure
 every jump on the fault traces (trace_dist.csv): the candidates' radius, the total jump (and with it the detour rule) and
-the empirical P. Each case must give the
+the empirical P. The running-length rules (2026-12-19; `--runlen` in the reference) have 12 cases: 9 of `DIST_KM`
+'RUNNING_LENGTH' (Build's distKm 'running_length': no jump farther in 3D than the length the rupture has travelled since
+its last jump of more than the mapping tolerance), under every connection and on all three regions, and 3 of
+'RUNNING_LENGTH_TOTAL' ('running_length_total': than its whole length so far). Build's log counts the landings it leaves
+out, which shows the rule binding (118 to 1,058,758 per bestpair case). Each case must give the
 same ruptures and the same internal counts (starts, emitted, jump tests, passed), and each
 rupture must be stored by a path with its smallest total jump. Under bestpair (since 2026-12-14) each rupture's relative
 Coulomb probability (`ruptures_all_relp.bin`) must equal the reference's exactly: the reference scores every path it
@@ -130,7 +134,14 @@ table and stored exposures, and its gap share's angle, power, sign, direction, p
 on the traces: the candidates' jumps 3D and 0 at a junction (as before), a junction counted 0 although its traces are
 apart, the radius by the 3D distance or exclusive, the mapping tolerance not applied, the distance truncated, the trace
 ends swapped, the gap share's path to the wrong trace end or from the mid-depth edges; the conserved P's margin, slip, area, options, shares and budget; its parameter nodes' weights,
-normalisation, pairing, factors and stored path; an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, the fast sign test one friction value short, the landing's receivers run the wrong way, selectall's budget skipped, cff_01 without the shared friction, the fast cff_01 test's counts and ties off by one, the cached source sums, bestpair ranked by the old score or by model 2, an undecided comparison ranked by the test's own score, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach. (Last full run 2026-12-18, on 69 cases: 129 of 132 caught, ~51 minutes. The three survivors are the relative P's (`PROBABILITY` 'relative', no longer the default): the options compared at a switch include jumps to faults already in the rupture, jumps the whole-rupture checks refuse, or jumps the detour rule refuses. Run against all 114 differential cases they still survive, and there is no record of their being caught before (a targeted run on 2026-12-15 left them surviving too). They change only the best option's score that the relative P divides by; a case with such an option scoring highest at some switch is still to be found. Targeted runs on 2026-12-19, on 72 cases, of the empirical-P mutants (`--only 'Empirical P'`): the 27 then (the five for the mixture of dip-slip bends among them), 27 caught, ~21 minutes; and, with every mechanism's gaps charged LAM_GAP, the 29 (two new for the gap rule), 29 caught, 1288 s. Before: 2026-12-14, on 54 cases, 80 of 81 caught; the survivor broke a code path that had become unreachable, and was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
+normalisation, pairing, factors and stored path; an off-by-one, a flipped edge, a rule switched off, the taper's weights shifted, the fast sign test one friction value short, the landing's receivers run the wrong way, selectall's budget skipped, cff_01 without the shared friction, the fast cff_01 test's counts and ties off by one, the cached source sums, bestpair ranked by the old score or by model 2, an undecided comparison ranked by the test's own score, ...), one at a time, and each broken copy must fail at least one differential case. A mutant that survives marks a rule the tests don't reach. (Last full run 2026-12-18, on 69 cases: 129 of 132 caught, ~51 minutes. The three survivors are the relative P's (`PROBABILITY` 'relative', no longer the default): the options compared at a switch include jumps to faults already in the rupture, jumps the whole-rupture checks refuse, or jumps the detour rule refuses. Run against all 114 differential cases they still survive, and there is no record of their being caught before (a targeted run on 2026-12-15 left them surviving too). They change only the best option's score that the relative P divides by; a case with such an option scoring highest at some switch is still to be found. Targeted runs on 2026-12-19, on 72 cases, of the empirical-P mutants (`--only 'Empirical P'`): the 27 then (the five for the mixture of dip-slip bends among them), 27 caught, ~21 minutes; and, with every mechanism's gaps charged LAM_GAP, the 29 (two new for the gap rule), 29 caught, 1288 s; and, on 81 cases
+(the 9 running-length ones added), the 11 running-length mutants of the first rule (the whole length so far), 11 caught,
+1747 s; and, on 84 cases, the 15 of both rules (`--only 'Running length'`: the rule off, the length without the departing
+subsection or with the landing one, the jump on the traces, the two rules swapped, the stretch never restarted, restarted
+at a junction too, or restarted without the landing subsection, the whole length on the current fault only, the plan
+measuring every departure at the fault's entry, the rule applied after bestpair's choice, beststress and closest/all
+without it, the lengths from the wrong column, the candidates' reach not the budget), 15 caught, 2012 s. A
+mutant may now be several edits (a list), for a bug that moves a rule from one place to another. Before: 2026-12-14, on 54 cases, 80 of 81 caught; the survivor broke a code path that had become unreachable, and was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under

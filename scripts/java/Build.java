@@ -17,6 +17,14 @@
 // (near.csv). Before, all were 3D (near.csv's OpenSHA surface distance), and a junction counted 0 toward the total: it now
 // counts its traces' distance, 0 only where they meet. The traces' distance is never shorter than the 3D one (the surfaces
 // hold the traces), so near.csv (3D, to NEAR_KM) holds every pair within DIST on the traces while DIST < NEAR_KM - 1.
+// RUNNING LENGTH (2026-12-19, the user's rule; distKm 'running_length', the notebook's DIST_KM 'RUNNING_LENGTH'; revised
+// that evening): no jump farther, in 3D (near.csv), than the length of fault the rupture has travelled since its last jump:
+// the summed trace lengths (geom.csv lenkm) of its subsections from the landing of its last jump of more than TOL on the
+// traces (one that counts toward the total: a junction within TOL does not end the stretch) to the departing subsection,
+// included; before its first such jump, from its start. distKm 'running_length_total' (the rule of that afternoon): against
+// the whole rupture's length so far. A landing beyond it is left out before 'bestpair' (and 'beststress') choose a fault's
+// landing, as if it were not a candidate at that departure; the candidates' reach DIST is then the total budget
+// (totalJumpKm, required).
 // MINPER (2026-12-07, the user's choice, default 2): at least that many subsections in every fault cluster (all of a
 // smaller fault): no switch, and no rupture recorded, until the current cluster has it.
 // CONNECTION 'closest' (2026-12-07, the user's choice; the notebook's default is now 'bestpair'): one connection per pair of faults and direction of
@@ -173,6 +181,13 @@ public class Build {
   static int[][][] RUN; static boolean[][] RUNOK; static int RECV_MAX = 1;   // RUN[j][e]: the receivers scored for a landing on j continuing in direction e (one shared array when just j); RUNOK: all have stiffness
   static long CUMJUMP_M = Long.MAX_VALUE;   // the most a rupture may jump in total, metres (the sum of its jumps' distances on the traces, 2026-12-18); no limit by default
   static int[][][] candM;           // candM[s][d][q/3]: the jump distance of cand[s][d]'s entry q on the traces (trace_dist.csv, metres; 0 within TOL; 2026-12-18; before, near.csv's 3D, 0 at a junction)
+  // RUNNING LENGTH (2026-12-19, the user's rule; distKm 'running_length'): a rupture may jump no farther, in 3D (near.csv's
+  // distance between the two subsections' surfaces), than its along-strike length so far: the summed trace lengths of its
+  // subsections (geom.csv's lenkm), the departing one included. A landing beyond it is not a candidate at that departure
+  // (left out before bestpair and beststress choose a fault's landing). The candidates' reach (DIST) is then the total budget.
+  static int RUNLEN = 0;             // 0: off; 1: since the last jump (distKm 'running_length'); 2: the whole rupture ('running_length_total')
+  static int[] LENM;                // RUNLEN: each subsection's length along strike, metres (geom.csv's lenkm, rounded)
+  static int[][][] cand3;           // RUNLEN: cand3[s][d][q/3], the 3D distance of cand[s][d]'s entry q (near.csv, metres)
   static Map<Long, Integer> TRM;    // the traces' distance per pair of subsections (both ways), metres, 0 within TOL
   static double[][] U;                 // unit forward (increasing index) travel vector of each subsection
   static int[] tpar; static boolean[][] TOUCH;   // tpar: each subsection's fault section, 0..; TOUCH: the touching set as a table
@@ -211,12 +226,15 @@ public class Build {
     // (args 20-24 are placeholders since 2026-12-14, JUMP_LIMIT 'stress' and 'cff_01_C' removed: distance 0 0 none coulomb)
     // taperFrom: the friction from which each value's weight in the pooled median falls linearly to 0 at muMax (0 or absent: no taper)
     // distKm: the farthest single jump (candidate landings); totalJumpKm: the most a rupture may jump in total (0 or absent: no limit); both on the fault traces (2026-12-18)
+    // distKm 'running_length' (2026-12-19 evening): each jump's 3D distance <= the length travelled since the rupture's last jump; 'running_length_total' (that afternoon): <= its whole length so far (RUNNING LENGTH, above); the candidates within totalJumpKm
     // dir: the geometry cache (geom2, near, contacts, edge_gaps, kagan, mech); stiffDir: the stiffness cache (stiff_*.bin; default dir)
     String dir = a[0]; String subsetFile = a[1]; maxEmit = Long.parseLong(a[2]); int nth = Integer.parseInt(a[3]);
     deadline = System.currentTimeMillis() + (long)(Double.parseDouble(a[4])*60000); String outFile = a[5];
     // strictly above the threshold passes (2026-12-11): THR = nextUp(THR_IN), so v >= THR is exactly v > THR_IN, in every test
-    DIST = Double.parseDouble(a[7]); THR_IN = Double.parseDouble(a[8]); THR = Math.nextUp(THR_IN); MAXTURN = Double.parseDouble(a[9]);
+    if (a[7].equalsIgnoreCase("running_length")) RUNLEN = 1; else if (a[7].equalsIgnoreCase("running_length_total")) RUNLEN = 2; else DIST = Double.parseDouble(a[7]); THR_IN = Double.parseDouble(a[8]); THR = Math.nextUp(THR_IN); MAXTURN = Double.parseDouble(a[9]);
     if (a.length > 10) CONNECTION = a[10]; if (a.length > 11) MINPER = Integer.parseInt(a[11]); if (a.length > 12) MAXKAGAN = Double.parseDouble(a[12]); if (a.length > 13) GLOBAL = !a[13].equals("0"); if (a.length > 14) NOINDIRECT = !a[14].equals("0"); if (a.length > 15) TOL = Double.parseDouble(a[15]); String stiffDir = a.length > 16 ? a[16] : dir; if (a.length > 17 && Double.parseDouble(a[17]) > 0) CUMJUMP_M = Math.round(Double.parseDouble(a[17])*1000);
+    if (RUNLEN > 0) { if (CUMJUMP_M == Long.MAX_VALUE) throw new IllegalArgumentException("distKm running_length needs a total jump limit (arg 17 > 0): the candidates' reach");
+      DIST = CUMJUMP_M / 1000.0; }
     if (a.length > 20 && !a[20].equals("distance")) throw new IllegalArgumentException("jump limit must be distance (JUMP_LIMIT 'stress' was removed on 2026-12-14): "+a[20]);
     if (a.length > 25) { if (a[25].equals("minimum")) LANDMIN = true; else if (!a[25].equals("subsection"))
       throw new IllegalArgumentException("landing receiver must be subsection or minimum: "+a[25]); }
@@ -246,6 +264,8 @@ public class Build {
     System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? "; no indirect paths (non-consecutive faults may not touch"+(CONNECTION.equals("bestpair") ? "; no detour: no landing on a fault that an earlier fault's plan crossed to directly in less jump distance" : "")+")" : "")+"; mapping tolerance "+TOL+" km (junctions, touching)"
         +(SELECTALL ? "; selectall: bestpair and beststress choose each fault's landing among all candidates, the jump budget then applied" : ""));
     System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km" : "; no total jump limit"));
+    if (RUNLEN == 2) System.out.println("running length: a jump's 3D distance (near.csv) <= the rupture's along-strike length so far (its subsections' trace lengths, geom.csv lenkm, the departing one included); landings beyond it left out before a fault's landing is chosen");
+    if (RUNLEN == 1) System.out.println("running length: a jump's 3D distance (near.csv) <= the along-strike length the rupture has travelled since its last jump (its subsections' trace lengths, geom.csv lenkm, from the landing of its last jump of more than the mapping tolerance on the traces, junctions within it not ending the stretch, to the departing subsection, included; from its start before its first such jump); landings beyond it left out before a fault's landing is chosen");
     System.out.println("jump distances on the fault traces (trace_dist.csv: the closest approach of the two traces in map view, 0 within the mapping tolerance): the candidates, the total jump and the empirical probability; the junction and touching tests and the turn tests in 3D");
     NMU = (int)Math.round(Double.parseDouble(a[6])*100) + 1;
     if (NMU > NM || NMU < 2) throw new IllegalArgumentException("muMax must be in 0.01..1.0 (the friction grid: 0..1.0, step 0.01): "+a[6]);
@@ -284,6 +304,12 @@ public class Build {
       for (String l : java.nio.file.Files.readAllLines(new File(subsetFile).toPath())) if (!l.isBlank()) ps.add(Integer.parseInt(l.trim()));
       for (int i=0;i<n;i++) inSubset[i] = ps.contains(parent[i]); }
     loadTraces(dir);
+    if (RUNLEN > 0) { LENM = new int[n]; int rows = 0;   // geom.csv: id,parent,"name",cx,cy,cz,fx,fy,npatch,lenkm,dip,rake (the name quoted: lenkm counted from the end)
+      try (BufferedReader br = new BufferedReader(new FileReader(dir+"/geom.csv"))) { String h = br.readLine(); String[] hc = h.split(",");
+        if (!hc[hc.length-3].equals("lenkm")) throw new IllegalStateException("geom.csv: lenkm is not the third column from the end: "+h); String l;
+        while ((l=br.readLine())!=null) { if (l.isBlank()) continue; String[] t = l.split(","); int i = Integer.parseInt(t[0]);
+          if (i != rows) throw new IllegalStateException("geom.csv out of order at "+t[0]); LENM[i] = (int)Math.round(Double.parseDouble(t[t.length-3])*1000); rows++; } }
+      if (rows != n) throw new IllegalStateException("geom.csv: "+rows+" rows for "+n+" subsections"); }
     // candidate switches: near.csv's pairs (in its order) within DIST on the traces (2026-12-18); dm the 3D distance ('closest' ranks by it)
     List<List<int[]>> nb = new ArrayList<>(); for (int i=0;i<n;i++) nb.add(new ArrayList<>());
     long distM = Math.round(DIST*1000);
@@ -337,11 +363,12 @@ public class Build {
     for (int s=0;s<n;s++) for (int d=0;d<2;d++) { int[] cl = cand[s][d]; for (int q=0;q<cl.length;q+=4) {
       long key = ((long)parent[s]*2 + d)*1000003L + parent[cl[q]]; best.merge(key, cl[q+3], Math::min); } }
     long kept = 0, all = 0;
-    candM = new int[n][2][];
-    for (int s=0;s<n;s++) for (int d=0;d<2;d++) { int[] cl = cand[s][d]; List<Integer> f2 = new ArrayList<>(), m2 = new ArrayList<>();
+    candM = new int[n][2][]; if (RUNLEN > 0) cand3 = new int[n][2][];
+    for (int s=0;s<n;s++) for (int d=0;d<2;d++) { int[] cl = cand[s][d]; List<Integer> f2 = new ArrayList<>(), m2 = new ArrayList<>(), c2 = new ArrayList<>();
       for (int q=0;q<cl.length;q+=4) { all++; long key = ((long)parent[s]*2 + d)*1000003L + parent[cl[q]];
-        if (!CONNECTION.equals("closest") || cl[q+3] == best.get(key)) { f2.add(cl[q]); f2.add(cl[q+1]); f2.add(cl[q+2]); m2.add(traceM(s, cl[q])); kept++; } }   // the jump on the traces (2026-12-18; 0 within TOL; before, 3D, 0 at a junction)
-      cand[s][d] = f2.stream().mapToInt(Integer::intValue).toArray(); candM[s][d] = m2.stream().mapToInt(Integer::intValue).toArray(); }
+        if (!CONNECTION.equals("closest") || cl[q+3] == best.get(key)) { f2.add(cl[q]); f2.add(cl[q+1]); f2.add(cl[q+2]); m2.add(traceM(s, cl[q])); c2.add(cl[q+3]); kept++; } }   // the jump on the traces (2026-12-18; 0 within TOL; before, 3D, 0 at a junction); and in 3D (RUNLEN)
+      cand[s][d] = f2.stream().mapToInt(Integer::intValue).toArray(); candM[s][d] = m2.stream().mapToInt(Integer::intValue).toArray();
+      if (RUNLEN > 0) cand3[s][d] = c2.stream().mapToInt(Integer::intValue).toArray(); }
     System.out.printf("connections kept: %d of %d candidate landings (%d fault pairs x directions)%n", kept, all, best.size());
     if (PEMP) setupGapShares();
     System.out.println("candidate pairs (x direction) left out by the Kagan limit: "+kagOut);
@@ -436,7 +463,8 @@ public class Build {
     System.out.printf("starts done %d/%d; emitted %d, unique %d; jump tests %d, passed %d; %.0f s%n", Math.min(nextStart.get(),2*n), 2*n,
         nEmit.get(), nUnique.get(), nTests.get(), nPass.get(), (System.currentTimeMillis()-t0)/1000.0);
     System.out.println("best paths: "+nImproved.get()+" ruptures found again by a path with a smaller total jump"+(out != null ? " ("+nPaths+" paths written, "+nKept+" kept)" : ""));
-    if (CONNECTION.equals("bestpair")) { long[] sw = new long[7]; synchronized (walkers) { for (Walker w : walkers) for (int k=0;k<7;k++) sw[k] += w.sw[k]; }
+    if (CONNECTION.equals("bestpair")) { long[] sw = new long[8]; synchronized (walkers) { for (Walker w : walkers) for (int k=0;k<8;k++) sw[k] += w.sw[k]; }
+      if (RUNLEN > 0) System.out.printf("running length: %d landing subsections left out at a departure (a rupture so far x a departure subsection x a landing subsection) as farther in 3D than the rupture's length %s%n", sw[7], RUNLEN == 1 ? "since its last jump" : "so far");
       System.out.printf("switch options in the walk ('bestpair' plans: a rupture so far x a departure subsection x a landing subsection and direction, within the setup's limits): %d considered, %d passed; rejected against the rupture so far by the turn limit (some subsection's direction) %d, the Kagan limit (some fault section's) %d, both %d; an earlier fault touched (no indirect paths) %d; the detour rule (where the others pass) %d. Each rejection stops every rupture that would grow through it%n",
           sw[0], sw[6], sw[2], sw[3], sw[4], sw[1], sw[5]); }
     long peak = 0;   // (2026-12-15) the heap's use: each pool's peak, summed (an upper bound on the whole heap's peak)
@@ -730,6 +758,11 @@ public class Build {
     // the stamp at n-1 is unchanged only if no position before it was rewritten (that pops below it, then pushes it again)
     long[] pid = new long[4096]; long pidCtr = 0;
     long[] cumAt = new long[4096];   // the rupture's jump distance so far when each path position was pushed (NOINDIRECT's detour rule)
+    long[] lenAt = new long[4096];   // RUNLEN: the along-strike length of path[0..q], metres (LENM summed in path order)
+    long[] segAt = new long[4096];   // RUNLEN 1: the length of path[..q] since its last jump of more than TOL (from that jump's landing), metres
+    // RUNLEN: may cand[s][d]'s entry q be taken from the rupture path[0..len) (s = path[len-1])? Its 3D distance not
+    // farther than the rupture's length since its last jump (RUNLEN 1) or so far (2)
+    boolean reachOK(int s, int d, int q) { return RUNLEN == 0 || cand3[s][d][q/3] <= (RUNLEN == 1 ? segAt[len-1] : lenAt[len-1]); }   // (q: the entry's index in cand[s][d])
     double[] pAt = new double[4096];  // P of path[0..q] (bestpair; relative, or the conserved nodes' weighted mean): set by the walk after each push
     double[] pK = new double[4096*PK];   // the conserved probability: path[0..q]'s P at each parameter node, pK[q*PK + k]
     double[] fcK = new double[PK]; float[] fv = new float[PK];   // continuing's factor at each node (used at once); a path's log10 P per node (emit)
@@ -754,7 +787,8 @@ public class Build {
       int qi = -1; if (scored) for (int q=0;q<nOpt;q++) if (oj[q] == j) qi = q;
       if (qi < 0) { for (int k=0;k<PK;k++) pK[(len-1)*PK+k] = 0; pAt[len-1] = 0; }
       else setP(len-1, len-2, of, qi*PK); }
-    void push(int x) { path[len] = x; pid[len] = ++pidCtr; cumAt[len] = cumM; if (AREA != null) aAt[len] = (len > 0 ? aAt[len-1] : 0) + AREA[x]; len++; }
+    void push(int x) { path[len] = x; pid[len] = ++pidCtr; cumAt[len] = cumM; if (RUNLEN > 0) { lenAt[len] = (len > 0 ? lenAt[len-1] : 0) + LENM[x];
+        segAt[len] = (len > 0 && !(parent[x] != parent[path[len-1]] && cumM > cumAt[len-1]) ? segAt[len-1] : 0) + LENM[x]; } /* a jump counted in the total (> TOL on the traces: cumM grew) starts a new stretch */ if (AREA != null) aAt[len] = (len > 0 ? aAt[len-1] : 0) + AREA[x]; len++; }
     double[][] cT = new double[n][], cS = new double[n][], qT = new double[n][], qS = new double[n][];
     int[] cN = new int[n]; long[] cI = new long[n], qI = new long[n]; boolean[] qOK = new boolean[n];
     int recvSums(int j, int ns, double[] T, double[] S, int o) {
@@ -859,7 +893,7 @@ public class Build {
     Walker(LongMin seen, DataOutputStream out, AtomicLong nUnique) { this.seen = seen; this.out = out; this.nUnique = nUnique; }
     // (2026-12-17) the switch counters ('bestpair' plans): options considered, then those failing an earlier fault touched,
     // the turn limit, the Kagan limit, both of the last two, the detour rule (checked where the others pass), and passing
-    final long[] sw = new long[7];
+    final long[] sw = new long[8];   // sw[7]: RUNLEN, landing subsections left out at a departure as farther than the rupture's length so far
     // the jump budget: true where a jump of dm metres (on the traces) from subsection s may not be taken
     boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M; }
     void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; for (int k=0;k<NX;k++) xAt[k] = 0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
@@ -905,6 +939,7 @@ public class Build {
         if (cl >= Math.min(MINPER, parentSize[x]) && len > 1) {
           Map<Integer, Double> sc = new HashMap<>(); int[] cand_ = cand[x][d];
           for (int q=0; q<cand_.length; q+=3) { int j = cand_[q]; if (visitedParent[parent[j]] || recL[j]==0 || sc.containsKey(j)) continue;
+            if (!reachOK(x, d, q)) { sw[7]++; sc.put(j, Double.NaN); continue; }   // RUNLEN: farther than the rupture's length since its last jump (or so far): not a candidate here (j's other direction too: one distance per pair)
             if (!SELECTALL && over(x, candM[x][d][q/3])) continue;   // beyond the rupture's remaining jump budget
             boolean anyE = false;
             for (int r=0; r<cand_.length; r+=3) if (cand_[r]==j && RUNOK[j][cand_[r+1]]) { int gf = globalFails(j, cand_[r+1], len); sw[0]++;   // (counted: one option per landing direction)
@@ -1012,6 +1047,7 @@ public class Build {
         Map<Integer, Double> scoreJ = new HashMap<>();
         for (int q=0; q<cl.length; q+=3) { int j = cl[q]; if (visitedParent[parent[j]] || recL[j]==0 || scoreJ.containsKey(j)) continue;
           if (!SELECTALL && over(s, candM[s][d][q/3])) continue;
+          if (!reachOK(s, d, q)) continue;   // RUNLEN (one distance per pair: j's other direction the same)
           boolean anyE = false; for (int r=0; r<cl.length; r+=3) if (cl[r]==j && RUNOK[j][cl[r+1]] && globalOK(j, cl[r+1], len)) anyE = true;
           if (!anyE) continue;
           nTests.incrementAndGet();
@@ -1026,6 +1062,7 @@ public class Build {
       }
       for (int q=0; q<cl.length; q+=3) { int j = cl[q], e = cl[q+1], dm = candM[s][d][q/3]; if (visitedParent[parent[j]] || !RUNOK[j][e]) continue;
         if (over(s, dm)) continue;
+        if (!reachOK(s, d, q)) continue;   // RUNLEN
         if (!globalOK(j, e, len)) continue;
         nTests.incrementAndGet();
         if (!passes(RUN[j][e], len)) continue;

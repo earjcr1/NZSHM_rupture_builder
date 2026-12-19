@@ -127,13 +127,15 @@ def settings_key(raw):
         sys.path.insert(0, SCRIPTS)
         from caches import file_sha
         sub = [os.path.basename(sub), file_sha(sub)[:12] if os.path.isfile(sub) else None]
-    # the thinning's knobs are not rules of the build; DCFF_MIN_MPA (a knob until 2026-12-16, then a fixed rule) is
-    # compared wherever it is recorded
-    fixed = {k: v for k, v in raw['fixed_rules'].items() if k not in ('THINNING', 'DCFF_MIN_MPA')}
+    # the thinning's knobs are not rules of the build (MAX_JUMP_TO_LENGTH a fixed rule since 2026-12-19); DCFF_MIN_MPA
+    # (a knob until 2026-12-16, then a fixed rule) is compared wherever it is recorded
+    fixed = {k: v for k, v in raw['fixed_rules'].items() if k not in ('THINNING', 'DCFF_MIN_MPA', 'MAX_JUMP_TO_LENGTH', 'DIST_KM')}
     knobs = {k: v for k, v in raw['knobs'].items() if k not in ('THINNING', 'SAMPLE_RUNS', 'COST_CUT', 'MAX_DROP_COST',
                                                                 'MAX_JUMP_TO_LENGTH')}
     if 'DCFF_MIN_MPA' in raw['fixed_rules']:
         knobs['DCFF_MIN_MPA'] = raw['fixed_rules']['DCFF_MIN_MPA']
+    # DIST_KM: a fixed rule from 2026-12-14 to 12-19, a knob since; compared wherever it is recorded
+    knobs['DIST_KM'] = raw['knobs'].get('DIST_KM', raw['fixed_rules'].get('DIST_KM'))
     return dict(knobs=knobs, fixed_rules=fixed, subset=sub, caches=raw.get('caches'))
 
 
@@ -345,6 +347,9 @@ def check_switches(ref, r, thr, plans=None, info=None):
         okc = [(d, e) for d in ds for e in es if (j, e) in ref.cand.get((s, d), [])]
         if not okc:
             return 'landing not a candidate (distance, Kagan, jump path, pivot, turn, connection rule)', k, scores
+        if getattr(ref, 'runlen', False) and not ref.reach_ok(prefix, ref.jumpm[(s, j)]):   # (2026-12-19; the 3D distance)
+            return ('running length: a jump farther in 3D than the rupture\'s along-strike length '
+                    + ('since its last jump' if ref.runlen == 1 else 'so far')), k, scores
         okw = [(d, e) for d, e in okc if ref.whole_ok(prefix, dirs_for(d), j, e)]
         if not okw:
             return 'fails a check against the whole rupture so far (direction, Kagan, no indirect paths)', k, scores
@@ -1176,12 +1181,23 @@ def main():
     if cnt.get('width_removed') is not None:
         say(f'  the width rule (total) removed {cnt["width_removed"]:,} of {cnt["unique"]:,} ruptures')
 
+    # (2026-12-19) the running-length rule as the build applied it, from its log: 1 the length since the last jump (from that
+    # evening), 2 the whole length so far (that afternoon, when settings.json's 'RUNNING_LENGTH' meant it), 0 off
+    rl_log = (1 if 'travelled since its last jump' in log else
+              2 if "running length: a jump's 3D distance (near.csv) <= the rupture's along-strike length so far" in log else 0)
     ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
                     cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], landing=st['landing'],
                     selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'], **prob_args(st),
                     jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
-                    gaps_any_mechanism='- w g d/lamGap' not in log)   # (2026-12-19) gaps charged lamGap whatever the mechanism
+                    gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
+                    runlen=rl_log)
+    if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
+        flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
+    say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',
+                               2: 'in 3D, within the rupture\'s whole length so far (DIST_KM RUNNING_LENGTH_TOTAL, or RUNNING_LENGTH '
+                                  'before the evening of 2026-12-19); '}.get(rl_log, '')
+                              + f'the candidates within {st["dist"]:g} km on the traces'))
     if getattr(ref, 'pemp', False):   # the exposures per rupture: five from 2026-12-18 late (X_BEND_SS), as the build's log says
         ref.nx = 5 if 'X_BEND_SS' in log else len(ref.epar)
     # (2026-12-18) the jumps on the fault traces; before, by the 3D distance (the build's line says which)

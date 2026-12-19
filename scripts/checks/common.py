@@ -332,7 +332,14 @@ def run_settings(run_dir):
     jl = k.get('JUMP_LIMIT', 'distance')                 # (JUMP_LIMIT 'stress', 2026-12-08 to 12-14: recorded only to refuse its runs)
     stress = jl == 'stress'
     rule = k.get('STRESS_TEST') or f.get('STRESS_TEST') or 'cff'   # a knob until 2026-12-11, then a fixed rule ('cff_01')
-    return dict(dist=k.get('DIST_KM', tj), cumjump=None if stress else tj, jump_limit=jl,
+    # the candidates' reach: DIST_KM, a knob until 2026-12-14 (a number), then a fixed rule 'TOTAL_JUMP_KM' (settings.json's
+    # fixed_rules), and a knob again from 2026-12-19: 'RUNNING_LENGTH' (the running-length rule, the reach then the budget;
+    # runlen 1, the length since the last jump, from that evening; that afternoon, the whole length, as the build log says),
+    # 'RUNNING_LENGTH_TOTAL' (runlen 2, the whole length so far), 'TOTAL_JUMP_KM' or a number
+    dk = k.get('DIST_KM', f.get('DIST_KM'))
+    runlen = {'RUNNING_LENGTH': 1, 'RUNNING_LENGTH_TOTAL': 2}.get(dk, 0) if isinstance(dk, str) else 0
+    dist = tj if dk is None or isinstance(dk, str) else dk
+    return dict(dist=dist, runlen=runlen, cumjump=None if stress else tj, jump_limit=jl,
                 landing=k.get('LANDING_RECEIVER', 'subsection'),
                 taper=f.get('FRICTION_TAPER_FROM'),
                 thr=k['DCFF_MIN_MPA'] if 'DCFF_MIN_MPA' in k else f['DCFF_MIN_MPA'],   # (a fixed rule at 0 since 2026-12-16)

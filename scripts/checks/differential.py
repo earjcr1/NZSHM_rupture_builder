@@ -27,7 +27,9 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
-               prob='relative', pnodes=0, post=0, dsb=None)
+               prob='relative', pnodes=0, post=0, dsb=None, runlen=0)
+# runlen (2026-12-19): the running-length rule (needs cumjump, the candidates' reach): 1 the length since the last jump (Build's
+# distKm 'running_length'; from that evening), 2 the whole length so far ('running_length_total'; that afternoon)
 # the conserved probability's parameter nodes for the cases with pnodes 1 (Build's arg 30 a csv, 2026-12-15): M0 and dsig
 # spread well past the calibration's, and weights that do not sum to 1 (Build normalises them)
 TEST_NODES = [(0.6, 4.0, 1.0), (0.87, 8.75, 2.0), (1.3, 6.0, 1.0), (0.9, 14.0, 0.5)]
@@ -172,6 +174,19 @@ CASES = [
     ('kaikoura beststress (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(connection='beststress', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
     ('lower NI empirical, posterior, selectall (dist 50, cumjump 50, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, selectall=1, dist=50.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('lower NI selectall (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
+    # the running-length rule (2026-12-19): a jump no farther in 3D than the rupture's along-strike length so far
+    ('running length, selectall, cumjump 30, thr 0.01', 'wellington', dict(runlen=1, selectall=1, cumjump=30.0, thr=0.01)),
+    ('running length, cumjump 12, thr 0.01', 'wellington', dict(runlen=1, cumjump=12.0, thr=0.01)),
+    ('running length, minper 1, selectall, cumjump 30, thr 0.01', 'wellington', dict(runlen=1, minper=1, selectall=1, cumjump=30.0, thr=0.01)),
+    ('running length, beststress, selectall, cumjump 30, thr 0.01', 'wellington', dict(runlen=1, connection='beststress', selectall=1, cumjump=30.0, thr=0.01)),
+    ('running length, closest, cumjump 30, thr 0.01', 'wellington', dict(runlen=1, connection='closest', cumjump=30.0, thr=0.01)),
+    ('running length, all, cumjump 20', 'wellington', dict(runlen=1, connection='all', cumjump=20.0)),
+    ('running length, empirical, selectall, cumjump 30, kagan 90, thr 0.01', 'wellington', dict(runlen=1, prob='empirical', selectall=1, cumjump=30.0, kagan=90.0, thr=0.01)),
+    ('lower NI empirical, posterior, selectall, running length (cumjump 50, kagan 90, thr 0)', 'lowerNI', dict(runlen=1, prob='empirical', post=1, selectall=1, cumjump=50.0, kagan=90.0, thr=0)),
+    ('kaikoura empirical, posterior, selectall, running length (cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(runlen=1, prob='empirical', post=1, selectall=1, cumjump=50.0, kagan=90.0, thr=0)),
+    ('running length (whole rupture), selectall, cumjump 30, thr 0.01', 'wellington', dict(runlen=2, selectall=1, cumjump=30.0, thr=0.01)),
+    ('running length (whole rupture), closest, cumjump 30, thr 0.01', 'wellington', dict(runlen=2, connection='closest', cumjump=30.0, thr=0.01)),
+    ('lower NI empirical, posterior, selectall, running length (whole rupture, cumjump 50, kagan 90, thr 0)', 'lowerNI', dict(runlen=2, prob='empirical', post=1, selectall=1, cumjump=50.0, kagan=90.0, thr=0)),
     ('lower NI selectall, cumjump 8 (dist 21, shear-or-unclamping, thr 0)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=8.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
     ('kaikoura notebook 2026-12-10 (selectall, dist 100, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(selectall=1, dist=100.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
 ]
@@ -212,7 +227,7 @@ def posterior_file(tmp):
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None):
     out = os.path.join(tmp, 'java.bin')
     args = ['java', '-Xmx8g', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
-            str(threads), '30', out, f'{cfg["mumax"]}', f'{cfg["dist"]}', f'{cfg["thr"]}', f'{cfg["turn"]}',
+            str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
     cons, emp = cfg['prob'] == 'conserved', cfg['prob'] == 'empirical'
@@ -235,6 +250,9 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     import re
     m = re.search(r'emitted (\d+), unique (\d+); jump tests (\d+), passed (\d+)', r.stdout)
     counts = dict(emitted=int(m.group(1)), unique=int(m.group(2)), tests=int(m.group(3)), passed=int(m.group(4)))
+    m = re.search(r'running length: (\d+) landing subsections left out', r.stdout)   # (2026-12-19) Build's own count, not compared: shows the rule binds
+    if m:
+        counts['runlen_out'] = int(m.group(1))
     rp = os.path.join(tmp, 'java_relp.bin')                     # the relative Coulomb P per rupture ('bestpair', 2026-12-14)
     counts['relp'] = None
     if os.path.exists(rp):
@@ -350,7 +368,7 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         pnodes=nodes_file(tmp) if cfg['pnodes'] else None,
         posterior=posterior_file(tmp) if cfg['prob'] == 'empirical' and cfg['post'] else None,
         plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None,
-        ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb']).run()
+        ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb'], runlen=int(cfg['runlen'])).run()
 
 
 def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None, ref_cache=None, stop_on_fail=False,
@@ -387,7 +405,9 @@ def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=
             results.append(dict(case=name, subset=sub, config=cfg, ok=ok, problems=problems, reference=rc,
                                 java={k: v for k, v in java[1].items() if k not in ('relp', 'pnodes', 'pexp')} if java else None, java_s=round(t1 - t0, 1), ref_s=round(t2 - t1, 1)))
             log(f'  {"PASS" if ok else "FAIL"}  {name:32s} {sub:10s} unique {rc.get("unique", "-"):>6}  '
-                f'tests {rc.get("tests", "-"):>7}  ({t1 - t0:.0f} s / {t2 - t1:.0f} s)' + ('' if ok else '  ' + '; '.join(problems)))
+                f'tests {rc.get("tests", "-"):>7}  ({t1 - t0:.0f} s / {t2 - t1:.0f} s)'
+                + (f'  [running length: {java[1]["runlen_out"]:,} left out]' if java and 'runlen_out' in java[1] else '')
+                + ('' if ok else '  ' + '; '.join(problems)))
             if stop_on_fail and not ok:
                 break
     return results

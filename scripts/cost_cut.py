@@ -7,7 +7,7 @@ either has); 1 - J is a distance (the Marczewski-Steinhaus metric). Leaving a ru
 costs P (1 - J): the probability it holds, times how far the other is from it (the deletion cost of scenario reduction).
 
 1. The jump-to-length filter (--max-jump-ratio X, 0 by default: none; the notebook's MAX_JUMP_TO_LENGTH, 1: 2026-12-14
-   to 12-18 morning, and again from 12-18 evening, the user's choice): a rupture whose total jump R is more than X times
+   to 12-18 morning and from 12-18 evening to 12-19 evening; retired then, None: B&W's ruptures give a fixed ratio no support): a rupture whose total jump R is more than X times
    its on-fault length L (R_m > X * length_km * 1000) is left out before the thinning, as a candidate and as a stand-in.
    It stops a short rupture reaching a distant fault by one long jump. The build's set, ruptures_all.bin, keeps it.
 2. The order: P, highest first; equal P by total jump R in cells of round(sqrt(2) MAPPING_TOL_KM) metres (212 m), the
