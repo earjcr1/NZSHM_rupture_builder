@@ -31,7 +31,7 @@ As of 2026-12-18, with the notebook's current settings. The 387k set's zip does 
 | Short runs on a fault | At least `MIN_PER_FAULT` (2) subsections, or all of a smaller fault section, without exception. | At least 2, except where a shorter run is the only way to connect. |
 | Junctions | Edges within `MAPPING_TOL_KM` (150 m) in 3D are continuous: the path turn tests are skipped. A jump counts 0 km where the traces come within 150 m. | No mapping tolerance. |
 | Thinning | First, ruptures whose total jump exceeds their on-fault length are left out (`MAX_JUMP_TO_LENGTH`, 1). Then by cost (`MAX_DROP_COST`, x = 1e-5), with P from observed steps, gaps and bends rather than stresses. In order of P, a rupture is left out when a more probable kept rupture has P × (1 − J) ≤ x with it (J their area-weighted Jaccard similarity), or when P ≤ x. See Thinning. | None (thinning factor 0): every rupture that passes the filters is kept. |
-| Size | 9,882,309 ruptures built (75 km budget). After the jump-to-length filter, the thinning by cost keeps 174,929, 5,239 of them M8 or more (largest M 8.31). | 386,568 ruptures, 218,884 of them M8 or more (largest M 8.54). |
+| Size | 9,882,309 ruptures built (75 km budget). After the jump-to-length filter, the thinning by cost keeps 148,249, 5,107 of them M8 or more (largest M 8.31). | 386,568 ruptures, 218,884 of them M8 or more (largest M 8.54). |
 
 ## The rules
 
@@ -71,25 +71,25 @@ The build gives 9.9 million ruptures at the 75 km budget. Most are near-copies o
 
 `PROBABILITY = 'empirical'`: passing probabilities taken from observed ruptures, with no stress model. Every step of the walk passes with
 
-q = exp(−w (1 − g) d/λ_SS − w g d/λ_GAP − (1 − w) d/λ_DS − A/λ_BEND).
+q = exp(−w (1 − g) d/λ_SS − (1 − w) (1 − g) d/λ_DS − g d/λ_GAP − A/λ_BEND).
 
 A step is each subsection boundary the rupture crosses, along a fault as well as between faults. The terms:
 - **w** = cos²(rake) of the departing subsection, its strike-slip share. An oblique subsection blends the strike-slip and dip-slip rates.
 - **d** is the jump distance in km on the fault traces: the closest approach of the departing and landing subsections' surface traces in map view, as the observations were measured (0 along a fault, and within `MAPPING_TOL_KM`). The candidates and the budget take the same distance. Until 2026-12-18 all three took OpenSHA's 3D distance, 0 at a junction; for dipping faults that is shorter than the traces' separation.
-- **g** is the jump's gap share: cos² of the angle between the departing direction of travel and the jump path (from the leading trace end to the landing's trailing one, in map view), 0 at 90° or more. A jump straight ahead, between faults end to end, is a gap (g = 1). One sideways or back, between overlapping faults, is a step (g = 0). Dip-slip jumps take λ_DS on their whole distance, since there are no dip-slip gap data.
+- **g** is the jump's gap share: cos² of the angle between the departing direction of travel and the jump path (from the leading trace end to the landing's trailing one, in map view), 0 at 90° or more. A jump straight ahead, between faults end to end, is a gap (g = 1). One sideways or back, between overlapping faults, is a step (g = 0). A jump's gap share takes λ_GAP whatever the mechanism, and its step share λ_SS or λ_DS by the strike-slip share. There are no dip-slip gap data, so for dip-slip gaps λ_GAP is a choice, not a fit. Until 2026-12-19 dip-slip jumps took λ_DS on their whole distance, gap or step.
 - **A** is the turn between consecutive subsections in degrees, whatever the mechanism. λ_BEND is fitted to strike-slip bends, so for dip-slip bends it is a choice, not a fit.
 
-**Dip-slip bends** are charged like strike-slip ones (from 2026-12-17; before, only w A). `PROB_EMPIRICAL`'s `DS_BEND_CHARGED` (1) can mix in a model in which only a turn's strike-slip share is charged (w A/λ_BEND, so dip-slip bends pass). The mix is one choice for the whole model, so P averages over it exactly, as over the length scales: with weight c the bend factor is c f(Σ A) + (1 − c) f(Σ w A). An even mix was tried on 2026-12-18 and set aside: at x = 1e-5 it kept 631,880 ruptures, 3.6 times as many, mostly multi-fault dip-slip ruptures (M8 or more: 25,619).
+**Dip-slip bends** are charged like strike-slip ones (from 2026-12-17; before, only w A). `PROB_EMPIRICAL`'s `DS_BEND_CHARGED` (1) can mix in a model in which only a turn's strike-slip share is charged (w A/λ_BEND, so dip-slip bends pass). The mix is one choice for the whole model, so P averages over it exactly, as over the length scales: with weight c the bend factor is c f(Σ A) + (1 − c) f(Σ w A). An even mix was tried on 2026-12-18 and set aside: at x = 1e-5 it kept 631,880 ruptures, 3.6 times as many as every bend charged did then (174,929, with the gap rule before 2026-12-19), mostly multi-fault dip-slip ruptures (M8 or more: 25,619).
 
-Mechanism changes are left to `MAX_KAGAN_DEG`, the total jump to `TOTAL_JUMP_KM`, and stopping to the inversion. A path's P is the product of its steps' q. A rupture's P is the highest over the paths by which Build reaches it. That path's exposures (X_SS = Σ w (1 − g) d, X_GAP = Σ w g d, X_DS = Σ (1 − w) d, X_BEND = Σ A and, from 2026-12-18 late, X_BEND_SS = Σ w A) are written to `ruptures_all_pexp.bin`, so its P at any length scales follows from them.
+Mechanism changes are left to `MAX_KAGAN_DEG`, the total jump to `TOTAL_JUMP_KM`, and stopping to the inversion. A path's P is the product of its steps' q. A rupture's P is the highest over the paths by which Build reaches it. That path's exposures (X_SS = Σ w (1 − g) d, X_DS = Σ (1 − w) (1 − g) d, X_GAP = Σ g d, X_BEND = Σ A and, from 2026-12-18 late, X_BEND_SS = Σ w A; until 2026-12-19, X_DS = Σ (1 − w) d and X_GAP = Σ w g d) are written to `ruptures_all_pexp.bin`, so its P at any length scales follows from them.
 
 **The length scales** (`scripts/calibration/empirical_posterior.py`). Each is fitted as q = exp(−x/λ) to features passed and stopped, in Biasi & Wesnousky's convention (each data set with its own offset), with a flat prior on ln λ. Small features are nearly all breached, and they lie near the mapping's resolution. So λ_SS and λ_GAP each take an even mix of two posteriors: one from features of 1 km or more, and one from all. λ_BEND takes the bends Biasi & Wesnousky analysed themselves, those of 5° or more.
 
 | Length scale | Data | λ (90%) |
 |---|---|---|
 | λ_SS | Biasi & Wesnousky (2016)'s strike-slip steps, pooled with Rodriguez Padilla et al. (2024)'s strike-slip step-overs | 3.11 km (2.41–4.26) |
-| λ_GAP | Rodriguez Padilla et al. (2024)'s strike-slip gaps | 4.85 km (2.78–11.1) |
-| λ_DS | Biasi & Wesnousky (2016)'s normal and reverse steps, pooled (apart, normal gives 6.04 km and reverse 12.9 km, but reverse rests on two stops) | 7.51 km (4.80–13.7) |
+| λ_GAP | Rodriguez Padilla et al. (2024)'s strike-slip gaps; charged for every mechanism's gaps | 4.85 km (2.78–11.1) |
+| λ_DS | Biasi & Wesnousky (2016)'s normal and reverse steps, pooled; charged for dip-slip steps (apart, normal gives 6.04 km and reverse 12.9 km, but reverse rests on two stops) | 7.51 km (4.80–13.7) |
 | λ_BEND | Biasi & Wesnousky (2017)'s strike-slip bends of 5° or more (140 passed, 51 stopped) | 27.1° (22.5–33.2) |
 
 An exponential fits: a stretched exponential is barely better. Build averages each path's P over the four posteriors exactly (`prob_posterior.csv` in the run folder). At long jumps the average rests on the posteriors' upper tails: for 50 km of strike-slip steps, it is 19 times the P at the median λ.
@@ -116,16 +116,17 @@ The [appendix](#appendix-the-empirical-probability-in-figures) draws each situat
 
 **Budget invariance.** The jump budget is a rule of convenience, and the thinned set should not depend on it much. With the 3D jump distances of before 2026-12-18, from 70 to 75 km the kept set grew from 225,970 to 228,008 (+0.9%), 99.7% of the 70 km set in the 75 km one and 98.8% the other way. With the jumps on the traces, this is still to be redone.
 
-**The benchmark**, `j75_c0_t135_k90_m2_e150_bestpair_pe_dc1e-05_1797586386` (built and thinned 2026-12-18, λ_BEND 27.1° from Biasi and Wesnousky's bends alone).
-- **Kept.** Of the 9,882,309 ruptures it keeps 174,929 (1.77%), holding 99.08% of their ΣP.
-- **Left out by the filter.** 74,362 ruptures (ΣP 21.9, 0.41%). 46,372 of them have P > 1e-5, the largest 0.29.
-- **Left out by the cost.** Of those that pass the filter: 9,215,010 with P ≤ 1e-5 (ΣP 2.9), and 418,008 with a more probable kept rupture within their edge (ΣP 23.9; median J to it 0.77).
-- **Cost.** The summed cost of everything the thinning by cost leaves out is 5.9, 0.11% of the ΣP that passes the filter. This bounds the Kantorovich distance between the ruptures that pass the filter and the kept set, in units of P × Jaccard distance.
-- **By P:** of the ruptures that pass the filter, every one with P > 0.01 is kept (27,297), 98.4% from 1e-3 to 1e-2, 62.9% from 1e-4 to 1e-3 and 3.1% from 1e-5 to 1e-4.
-- **By total jump:** 9,074 of the 9,103 with no jump are kept, and 19,042 of 22,653 up to 10 km. The median is 29.9 km. Per 5 km from 50 to 75 km, 9,846, 7,477, 5,324, 3,696 and 2,115 are kept; without the filter, 12,532, 10,656, 9,044, 7,809 and 6,201.
-- **Against the NZSHM22 387k set:** about as many at M5–6 (553 against 525), and more from M5.5 up to M7.5 (at most 3.5 times per 0.1 bin, at M7.3). From M7.6 on it has fewer (5,239 against 218,884 at M8 or more). The largest kept magnitude is 8.31; the build reaches 8.67 and the 387k set 8.54.
-- **The filter's effect:** without it, the thinning by cost keeps 197,857. The filter removes 22 of them at M5–6, 9,766 at M6–7 (−30%) and 13,140 at M7–8 (−8%), and none at M8 or more.
-- **Against λ_BEND 24.8°** (B&W and RP bends pooled, the run before, 2026-12-18): 150,071 kept, 3,891 of them M8 or more (largest 8.29); median total jump 28.2 km; per 5 km from 50 to 75 km, 7,707, 5,711, 4,067, 2,767 and 1,526.
+**The benchmark**, `j75_c0_t135_k90_m2_e150_bestpair_pe_dc1e-05_1797637279` (built and thinned 2026-12-19, every mechanism's gaps charged λ_GAP).
+- **Kept.** Of the 9,882,309 ruptures it keeps 148,249 (1.50%), holding 99.29% of their ΣP.
+- **Left out by the filter.** 74,362 ruptures (ΣP 11.9, 0.23%). 41,449 of them have P > 1e-5, the largest 0.18.
+- **Left out by the cost.** Of those that pass the filter: 9,279,639 with P ≤ 1e-5 (ΣP 3.1), and 380,059 with a more probable kept rupture within their edge (ΣP 21.2; median J to it 0.77).
+- **Cost.** The summed cost of everything the thinning by cost leaves out is 5.8, 0.11% of the ΣP that passes the filter. This bounds the Kantorovich distance between the ruptures that pass the filter and the kept set, in units of P × Jaccard distance.
+- **By P:** of the ruptures that pass the filter, every one with P > 0.01 is kept (25,066), 98.3% from 1e-3 to 1e-2, 61.4% from 1e-4 to 1e-3 and 3.0% from 1e-5 to 1e-4.
+- **By total jump:** 9,074 of the 9,103 with no jump are kept, and 18,916 of 22,653 up to 10 km. The median is 26.0 km. Per 5 km from 50 to 75 km, 5,875, 4,179, 3,005, 2,116 and 1,347 are kept; without the filter, 8,219, 6,587, 5,451, 4,771 and 3,978.
+- **Against the NZSHM22 387k set:** about as many at M5–6 (553 against 525), and more from M5.5 up to M7.5 (at most 2.7 times per 0.1 bin, at M7.3). From M7.6 on it has fewer (5,107 against 218,884 at M8 or more). The largest kept magnitude is 8.31; the build reaches 8.67 and the 387k set 8.54.
+- **The filter's effect:** without it, the thinning by cost keeps 165,475. The filter removes 22 of them at M5–6, 7,648 at M6–7 (−27%) and 9,556 at M7–8 (−7%), and none at M8 or more.
+- **Against the gap rule before** (a dip-slip jump charged λ_DS on its whole distance; `..._1797586386`, 2026-12-18): 174,929 kept, 5,239 of them M8 or more (largest 8.31); median total jump 29.9 km; per 5 km from 50 to 75 km, 9,846, 7,477, 5,324, 3,696 and 2,115. The new rule cuts the long jumps most: per 10 km of total jump, the kept set shrinks by 1–6% under 30 km and by 36–43% from 50 km. At 70–75 km, most of the ruptures it drops are on the Taupō Rift's normal faults, whose end-to-end gaps had been charged λ_DS.
+- **The longest jumps.** Of the 1,347 kept ruptures with 70–75 km of total jump, 87% of the jump km is gap and 12% dip-slip step. 463 of them are two-fault ruptures that make the whole 70–75 km in one jump. Their P, around 1e-4, comes from the upper tails of the length scales' posteriors: at 70 km the posterior-mean f is 8.8e-4 for a gap and 1.4e-3 for a dip-slip step, against 5.4e-7 and 9.0e-5 at the median λ. At the median λs, only 39 of the 1,347 would pass x = 1e-5. The data reach 15.4 km for gaps (Rodriguez Padilla et al.'s largest breached) and 12 km for dip-slip steps (Biasi and Wesnousky's largest passed).
 
 The figures also show the thinning at x = 1e-4 and 1e-6 (`max_drop_cost_1e-04/` and `max_drop_cost_1e-06/` in the run folder).
 
@@ -138,7 +139,7 @@ The figures also show the thinning at x = 1e-4 and 1e-6 (`max_drop_cost_1e-04/` 
 Open `rupture_builder.ipynb`, set the knobs in its first code cell, and run all cells. The steps:
 1. Geometry, candidate pairs and exact contacts.
 2. Stiffness, only for receivers not yet computed.
-3. The build (`scripts/java/Build.java`): `ruptures_all.bin`, with each rupture's P (`ruptures_all_relp.bin`) and exposures (`ruptures_all_pexp.bin`). About 32 minutes at 75 km on 7 threads.
+3. The build (`scripts/java/Build.java`): `ruptures_all.bin`, with each rupture's P (`ruptures_all_relp.bin`) and exposures (`ruptures_all_pexp.bin`). About 35–40 minutes at 75 km on 7 threads.
 4. The jump-to-length filter and the thinning by cost (`scripts/cost_cut.py`): `ruptures.bin`, the final set. About a minute. Also, for comparison, at each of `COMPARE_DROP_COSTS` (1e-6 and 1e-4), in subfolders. With `MAX_DROP_COST` `None`, the earlier Jaccard thinning runs instead (`scripts/thinning.py`, about an hour).
 5. With `MAX_DROP_COST` `None` only: that thinning's sampling by P (`scripts/sampling.py`, `SAMPLE_RUNS`).
 6. The rupture list and summaries: ruptures per magnitude against the 387k set (`scripts/plot_mfd.py`) and per km of total jump (`scripts/plot_jump_hist.py`), each beside the thinnings at `COMPARE_DROP_COSTS`.
@@ -150,7 +151,7 @@ Requirements:
 - the NZSHM22 OpenSHA jar (`JAR`) and a Java JDK (20 here);
 - Python with numpy, numba, pandas and matplotlib, and nbclient to run the notebook from a script;
 - memory: Build runs with `-Xmx16g`. The thinning needs about 270 bytes per built rupture (2.7 GB at 75 km), so on a 24 GB machine a build of more than about 80 million ruptures will not thin;
-- disk: about 1.7 GB for the 75 km run folder (2026-12-18), the two COMPARE_DROP_COSTS subfolders included.
+- disk: about 1.8 GB for the 75 km run folder (2026-12-19), the two COMPARE_DROP_COSTS subfolders included.
 
 **Caches.** Steps 1 and 2 are cached in `WORK_DIR/caches/` (`scripts/caches.py`), in folders named after hashes of the fault-sections file and of the code that makes them: `geometry_fs-<hash>_near<km>_code-<hash>` and `stiffness_fs-<hash>_r<km>_code-<hash>`. A stale cache is thus never read. Each folder's `cache.json` says what made it, and each run's `settings.json` names the two it used.
 
@@ -159,7 +160,7 @@ Requirements:
 - the build's outputs:
   - `ruptures_all.bin`, the build's set: per rupture, its length, then its subsections in order of travel (big-endian int16);
   - `ruptures_all_relp.bin`: each rupture's P (big-endian double);
-  - `ruptures_all_pexp.bin`: its best path's X_SS, X_DS, X_BEND, X_GAP and X_BEND_SS (five big-endian doubles; four before 2026-12-18 late, as in the benchmark);
+  - `ruptures_all_pexp.bin`: its best path's X_SS, X_DS, X_BEND, X_GAP and X_BEND_SS (five big-endian doubles; four before 2026-12-18 late);
   - `prob_posterior.csv`: the length scales' posterior that Build read;
 - the thinning's outputs:
   - `ruptures.bin`, the final set (in the same format), and `ruptures.csv`;
@@ -193,7 +194,7 @@ Requirements:
 Not yet done for the current set. A rupture set lists what is possible, not how often it happens: its ruptures are not event frequencies until an inversion assigns rates. What the set is to be compared against:
 - **Jumps.** Biasi and Wesnousky (2016) found strike-slip ruptures crossing steps of at most ~5 km, with none crossing 6 km. Dip-slip ruptures crossed up to ~12 km.
 - **Turns at switches.** Biasi and Wesnousky (2017): 95% of strike-slip ruptures' largest interior bends are below 28°, and dip-slip bends reach ~50°. Rodriguez Padilla et al. (2024): the largest breached bends are 47° (single) and 42° (double). So the 135° limit is a backstop, and P decides below it. Kaikōura 2016 had such connections (77° between Hundalee and Jordan in this fault model).
-- **Curvature.** Biasi and Wesnousky (2017) divide the sum of absolute bends by the rupture's length. Strike-slip ruptures have a median of 0.5°/km and a 95th percentile of 1.5°/km; those with dip-slip faults, 1.6 and 5.6°/km. They measured between the longest straight sections that fit a rupture, so values measured on 5–7 km subsections will lean high. On the benchmark's kept set, with each rupture classed by its subsections' rakes and weighted by P, Build's bend exposure per km is 0.27°/km at the median and 1.08 at the 95th percentile for strike-slip ruptures, and 0.50 and 1.86 for dip-slip ones. Both are straighter than theirs. Single-fault ruptures hold 69% of the kept set's P, so the comparison waits on the inversion's rates. The ruptures Build offers are less curved than theirs too (by count, strike-slip median 0.69°/km, dip-slip 1.32 and 95th percentile 2.29), as the fault model's traces are smoother than mapped surface ruptures.
+- **Curvature.** Biasi and Wesnousky (2017) divide the sum of absolute bends by the rupture's length. Strike-slip ruptures have a median of 0.5°/km and a 95th percentile of 1.5°/km; those with dip-slip faults, 1.6 and 5.6°/km. They measured between the longest straight sections that fit a rupture, so values measured on 5–7 km subsections will lean high. On the benchmark's kept set, with each rupture classed by its subsections' rakes and weighted by P, Build's bend exposure per km is 0.26°/km at the median and 1.08 at the 95th percentile for strike-slip ruptures, and 0.48 and 1.85 for dip-slip ones. Both are straighter than theirs. Single-fault ruptures hold 71% of the kept set's P, so the comparison waits on the inversion's rates. The ruptures Build offers are less curved than theirs too (by count, strike-slip median 0.69°/km, dip-slip 1.32 and 95th percentile 2.29), as the fault model's traces are smoother than mapped surface ruptures.
 - **Mechanisms.** Biasi and Wesnousky (2017) found only 2 of 42 strike-slip ruptures continuing onto reverse faults; Kaikōura and Darfield did.
 - **Rates.** Simulated catalogues show little link between Coulomb compatibility and the rate at which ruptures pass through a jump, once jump distance is accounted for (Milner and Field, 2024). NSHM23 therefore limits rates through jumps in the inversion, with F = e^(−d/3 km) (Shaw and Dieterich, 2007). Here P chooses which ruptures are kept but sets no rate.
 

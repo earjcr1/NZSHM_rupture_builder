@@ -105,7 +105,7 @@ def geometry(out):
     axs = axs.ravel()
 
     # 1. gap
-    ax = axs[0]; panel(ax, '1. Gap: faults end to end')
+    ax = axs[0]; panel(ax, '1. Gap: faults end to end (any mechanism)')
     trace(ax, [0, 4], [3, 3], rup='all'); trace(ax, [7, 10], [3, 3], rup='all'); travel(ax, 1, 3.6)
     jump(ax, (4, 3), (7, 3), COL['lam_gap_km']); label(ax, 5.5, 3.4, 'd = 3 km', ha='center')
     label(ax, 5.5, 1.6, 'straight ahead: g = 1', col=MUTED, ha='center', fontsize=9)
@@ -163,10 +163,10 @@ def geometry(out):
     trace(ax, [0, 6.5], [1.5, 1.5], rup=(0, 2), mech='R'); trace(ax, [3.5, 10], [4.5, 4.5], rup='all', mech='R'); travel(ax, 1, 0.9)
     ax.plot([5, 6.5], [1.5, 1.5], color=FAULT, lw=2.4, zorder=3.5)
     jump(ax, (5, 1.5), (5, 4.5), COL['lam_ds_km']); label(ax, 5.25, 2.9, 'd = 3 km')
-    label(ax, 7.0, 2.6, 'gap or step alike', col=MUTED, fontsize=9)
+    label(ax, 7.0, 1.5, 'a step; its gaps\ntake λ_GAP (see 1)', col=MUTED, fontsize=9, va='center')
     m = q_stats({'lam_ds_km': 3})
     caption(ax, [('q = exp(−d / λ_DS); its bends as any: A / λ_BEND', COL['lam_ds_km'], True), (pfmt(*m), TXT, False),
-                 ('λ_DS 7.51 km (4.80–13.7):', MUTED, False), (SRC['lam_ds_km'] + ' (no gap data)', MUTED, False)])
+                 ('λ_DS 7.51 km (4.80–13.7):', MUTED, False), (SRC['lam_ds_km'], MUTED, False)])
 
     # 7. oblique
     ax = axs[6]; panel(ax, '7. Oblique fault: rates blended by rake')

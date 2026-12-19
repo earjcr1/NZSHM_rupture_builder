@@ -46,7 +46,8 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    the bit (the conserved P within 1e-9; with parameter nodes, each node's log10 P in _pnodes.bin within 1e-6; the
    empirical P (2026-12-16) within 1e-6, its exposures in _pexp.bin giving that P (five from 2026-12-18 late, with
    X_BEND_SS for the mixture of dip-slip bends, PROB_EMPIRICAL's DS_BEND_CHARGED), at those and 20,000 more; its jumps
-   on the fault traces from 2026-12-18, by the 3D distance before, as the build's line says), by the
+   on the fault traces from 2026-12-18, by the 3D distance before, and a gap charged lamGap whatever the mechanism
+   from 2026-12-19, only its strike-slip share before, as the build's line says), by the
    reference builder's walk kept within each rupture's subsections (ReferenceBuild.pmax_of: the best P over every path
    that builds it); the total jumps thinning.py computed (scalars_all.npz) against the reference's at part 3's sample; M
    against log10(area) + 4.2 and the on-fault length against the subsection lengths on 20,000 ruptures. A run thinned by
@@ -1135,8 +1136,10 @@ def main():
         flags.append('the build used the conserved probability, which settings.json does not record')
     if st['prob'] == 'empirical':   # the empirical probability (2026-12-16): Build's line, with the posterior's file
         gaps = os.path.isfile(st['posterior']) and any(l.startswith('lam_gap_km,') for l in open(st['posterior']))
-        expect.append('probability: empirical: each step\'s q = exp(-w (1 - g) d/lamSS - w g d/lamGap - (1 - w) d/lamDS - A/lamBend), '
-                      'w = cos^2(rake) of the departing subsection' if gaps else   # before 2026-12-17: gaps charged as steps, bends w A
+        old_gaps = '- w g d/lamGap' in log   # before 2026-12-19: a dip-slip jump charged lamDS whole, gap or step
+        expect.append(('probability: empirical: each step\'s q = exp(-w (1 - g) d/lamSS - w g d/lamGap - (1 - w) d/lamDS - A/lamBend), '
+                       if old_gaps else 'probability: empirical: each step\'s q = exp(-w (1 - g) d/lamSS - g d/lamGap - (1 - w) (1 - g) d/lamDS - '
+                       'A/lamBend), ') + 'w = cos^2(rake) of the departing subsection' if gaps else   # before 2026-12-17: gaps charged as steps, bends w A
                       'probability: empirical: each step\'s q = exp(-w d/lamSS - (1 - w) d/lamDS - w A/lamBend), w = cos^2(rake) '
                       'of the departing subsection')
         expect.append('its mean over the length scales\' posterior (prob_posterior.csv:')
@@ -1177,7 +1180,8 @@ def main():
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
                     cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], landing=st['landing'],
                     selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'], **prob_args(st),
-                    jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log)
+                    jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
+                    gaps_any_mechanism='- w g d/lamGap' not in log)   # (2026-12-19) gaps charged lamGap whatever the mechanism
     if getattr(ref, 'pemp', False):   # the exposures per rupture: five from 2026-12-18 late (X_BEND_SS), as the build's log says
         ref.nx = 5 if 'X_BEND_SS' in log else len(ref.epar)
     # (2026-12-18) the jumps on the fault traces; before, by the 3D distance (the build's line says which)

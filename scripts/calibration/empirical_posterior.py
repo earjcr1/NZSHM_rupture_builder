@@ -4,7 +4,7 @@ curves fitted to them,
 the tails extrapolated, the uncertainty propagated; no stress model).
 
 The model (Build.java's EMPIRICAL PROBABILITY): each step of a rupture passes with
-    q = exp(-w (1 - g) d / LAM_SS - w g d / LAM_GAP - (1 - w) d / LAM_DS - A / LAM_BEND),
+    q = exp(-w (1 - g) d / LAM_SS - g d / LAM_GAP - (1 - w) (1 - g) d / LAM_DS - A / LAM_BEND),
 w = cos^2(rake) of the departing subsection (its strike-slip share), d the jump distance on the fault traces (km;
 2026-12-18, the user's choice, as Biasi & Wesnousky and Rodriguez Padilla et al. measured theirs: the closest approach of
 the two subsections' surface traces in map view, 0 within the mapping tolerance; before, OpenSHA's 3D surface distance; 0
@@ -16,8 +16,9 @@ A the turn between the travel directions (degrees), charged whatever the mechani
 dip-slip bends as strike-slip ones; before, w A, dip-slip bends passing, as B&W 2017 find no trend with angle for them:
 LAM_BEND is fitted to strike-slip bends alone; the notebook's DS_BEND_CHARGED c, 1 by default, mixes the two as one choice
 for the whole model, the bend factor c f_BEND(sum A) + (1 - c) f_BEND(sum w A); 0.5 tried 2026-12-18 late). An oblique subsection's decay rates per km are its shares' weighted means
-of the strike-slip and dip-slip rates (2026-12-16, the user's choice); dip-slip jumps are steps and gaps alike (no
-dip-slip gap data: LAM_DS on the whole distance, 2026-12-17, the user's choice). Mechanism changes are left to the Kagan
+of the strike-slip and dip-slip rates (2026-12-16, the user's choice); a jump's gap share takes LAM_GAP whatever the
+mechanism (2026-12-19, the user's choice; there are no dip-slip gap data, and from 2026-12-17 to 12-19 LAM_DS took a
+dip-slip jump's whole distance), its step share LAM_SS or LAM_DS by the strike-slip share. Mechanism changes are left to the Kagan
 limit. A path's P is
 exp(-X_SS / LAM_SS - X_GAP / LAM_GAP - X_DS / LAM_DS - X_BEND / LAM_BEND), its exposures summed over its steps; its mean
 over the posterior below, f_SS(X_SS) f_GAP(X_GAP) f_DS(X_DS) f_BEND(X_BEND), f(X) = E[exp(-X / lambda)], exactly.

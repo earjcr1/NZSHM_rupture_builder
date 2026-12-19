@@ -76,7 +76,7 @@
 // empirical_posterior.py), or args 29-32 LAM_SS (km), LAM_DS (km), LAM_BEND (deg), LAM_GAP (km), one value each). Written
 // in place of the relative P (the same _relp.bin). Every step of the walk, each subsection boundary the rupture crosses,
 // passes with
-//   q = exp(-w (1 - g) d/LAM_SS - w g d/LAM_GAP - (1 - w) d/LAM_DS - A/LAM_BEND),
+//   q = exp(-w (1 - g) d/LAM_SS - g d/LAM_GAP - (1 - w) (1 - g) d/LAM_DS - A/LAM_BEND),
 // w = cos^2(rake) of the departing subsection (mech.csv; its strike-slip share), d the jump distance in km on the fault
 // traces (2026-12-18, the user's choice, as Biasi & Wesnousky and Rodriguez Padilla et al. measured their steps and gaps:
 // trace_dist.csv's closest approach of the two subsections' surface traces in map view, 0 within TOL; 0 along a fault: as
@@ -92,12 +92,14 @@
 // subsection's w). One choice for the whole model, so a path's P is its mean over it too: f_BEND(X_BEND) is replaced by
 // EBC f_BEND(X_BEND) + (1 - EBC) f_BEND(X_BEND_SS), X_BEND_SS = sum w A (the same lambda draw in both). An oblique subsection's decay rates per km are
 // its shares' weighted means of the strike-slip and dip-slip rates (2026-12-16, the user's choice, in place of mixing the
-// two q); dip-slip jumps are charged LAM_DS whole, gap or step (no dip-slip gap data; normal and reverse pooled: B&W's
-// reverse steps have two stops, 2026-12-18, the user's choice). So a step along a fault is charged
+// two q). A jump's gap share is charged LAM_GAP whatever the mechanism (2026-12-19, the user's choice; before, a dip-slip
+// jump was charged LAM_DS whole, gap or step, as there are no dip-slip gap data), its step share LAM_SS and LAM_DS by the
+// strike-slip and dip-slip shares (dip-slip: normal and reverse pooled, B&W's reverse steps have two stops, 2026-12-18,
+// the user's choice). So a step along a fault is charged
 // its bend, a jump its distance and its turn; along the rupture's first fault section too. A path's P is the product over its steps
 // (stopping is not modelled: the inversion sets how far a rupture runs): exp(-X_SS/LAM_SS - X_DS/LAM_DS -
-// X_BEND/LAM_BEND - X_GAP/LAM_GAP), its exposures X_SS = sum w (1 - g) d, X_DS = sum (1 - w) d, X_BEND = sum A, X_GAP =
-// sum w g d (summed in path order). With the posterior, a path's P is its mean over the four independent length scales,
+// X_BEND/LAM_BEND - X_GAP/LAM_GAP), its exposures X_SS = sum w (1 - g) d, X_DS = sum (1 - w) (1 - g) d, X_BEND = sum A,
+// X_GAP = sum g d (summed in path order; before 2026-12-19, X_DS = sum (1 - w) d and X_GAP = sum w g d). With the posterior, a path's P is its mean over the four independent length scales,
 // f_SS(X_SS) f_DS(X_DS) f_BEND(X_BEND) f_GAP(X_GAP), f(X) = sum over the posterior's rows of weight exp(-X/lambda) (exact;
 // ln f tabulated at 0.01 km and 0.1 deg to 400 km and 7200 deg, linear between, the sum itself beyond). A rupture's P is
 // the highest over the paths that build it; that path's exposures are written beside it (OUT with .bin replaced by
@@ -359,7 +361,7 @@ public class Build {
         StringBuilder sb = new StringBuilder("parameter nodes (M0 MPa, dsig MPa, weight):");
         for (int k=0;k<PK;k++) sb.append(String.format(" (%s, %s, %.6g)", PM0[k], PDSIG[k], PW[k])); System.out.println(sb); } }
     if (PEMP) { setupEmpirical(dir);
-      String f = "each step's q = exp(-w (1 - g) d/lamSS - w g d/lamGap - (1 - w) d/lamDS - A/lamBend), w = cos^2(rake) of the departing subsection, d the jump distance on the fault traces (km; their closest approach in map view, 0 within the mapping tolerance; 0 along a fault), g its gap share (cos^2 of the angle between the direction of travel and the path from the leading trace end to the landing's trailing one, 0 from 90 deg), A the turn between the directions of travel (deg); every subsection boundary, the first fault section's included; a path's P the product, exp(-X_SS/lamSS - X_DS/lamDS - X_BEND/lamBend - X_GAP/lamGap)"
+      String f = "each step's q = exp(-w (1 - g) d/lamSS - g d/lamGap - (1 - w) (1 - g) d/lamDS - A/lamBend), w = cos^2(rake) of the departing subsection, d the jump distance on the fault traces (km; their closest approach in map view, 0 within the mapping tolerance; 0 along a fault), g its gap share (cos^2 of the angle between the direction of travel and the path from the leading trace end to the landing's trailing one, 0 from 90 deg), A the turn between the directions of travel (deg); every subsection boundary, the first fault section's included; a path's P the product, exp(-X_SS/lamSS - X_DS/lamDS - X_BEND/lamBend - X_GAP/lamGap)"
           + (EBC < 1 ? String.format("; dip-slip bends charged with weight %s and passing with weight %s: exp(-X_BEND/lamBend) replaced by the weighted mean of it and exp(-X_BEND_SS/lamBend), X_BEND_SS = sum w A", EBC, 1 - EBC) : "");
       if (PPOST == null) System.out.println("probability: empirical: "+f+"; lamSS "+ELAM[0][0]+" km, lamDS "+ELAM[1][0]+" km, lamBend "+ELAM[2][0]+" deg, lamGap "+ELAM[3][0]+" km");
       else System.out.println("probability: empirical: "+f+"; its mean over the length scales' posterior ("+new File(PPOST).getName()+": "
@@ -735,7 +737,7 @@ public class Build {
     // the empirical probability: path[0..len-1]'s exposures and P from path[0..len-2]'s and the step from s, dm metres on
     // the traces (0 along a fault, within TOL), turning A degrees, gap share g
     void expStep(int s, long dm, double A, double g) { int o = (len-1)*NX, b = (len-2)*NX; double dk = dm / 1000.0, w = WSS[s];
-      xAt[o] = xAt[b] + w * (1 - g) * dk; xAt[o+1] = xAt[b+1] + (1 - w) * dk; xAt[o+2] = xAt[b+2] + A; xAt[o+3] = xAt[b+3] + w * g * dk;
+      xAt[o] = xAt[b] + w * (1 - g) * dk; xAt[o+1] = xAt[b+1] + (1 - w) * (1 - g) * dk; xAt[o+2] = xAt[b+2] + A; xAt[o+3] = xAt[b+3] + g * dk;
       xAt[o+4] = xAt[b+4] + w * A;
       pAt[len-1] = pOfX(xAt, o); }
     final boolean relp = CONNECTION.equals("bestpair");
