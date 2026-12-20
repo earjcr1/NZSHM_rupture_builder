@@ -27,7 +27,10 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
-               prob='relative', pnodes=0, post=0, dsb=None, runlen=0)
+               prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None)
+# jpts, maxpath (2026-12-20): the jump tests' points, Build's -Djumppoints ('upper_edge_ends', the notebook's, by default
+# here; 'edge_midpoints', the rule before), and -Dmaxpath, the jump vector's limit from the pre-jump direction (None: not
+# passed, Build's default, 90 under upper_edge_ends, the turn under edge_midpoints)
 # runlen (2026-12-19): the running-length rule (needs cumjump, the candidates' reach): 1 the length since the last jump (Build's
 # distKm 'running_length'; from that evening), 2 the whole length so far ('running_length_total'; that afternoon)
 # the conserved probability's parameter nodes for the cases with pnodes 1 (Build's arg 30 a csv, 2026-12-15): M0 and dsig
@@ -47,6 +50,15 @@ CASES = [
     ('kagan 60, thr 0.01', 'wellington', dict(kagan=60.0, thr=0.01)),
     ('turn 90', 'wellington', dict(turn=90.0)),
     ('turn 60, thr 0.01', 'wellington', dict(turn=60.0, thr=0.01)),
+    # the jump tests' points (2026-12-20): the rule before (edge midpoints at mid-depth, path limit the turn) and the
+    # jump vector's limit moved apart from the turn's
+    ('edge midpoints', 'wellington', dict(jpts='edge_midpoints')),
+    ('edge midpoints, turn 90, thr 0.01', 'wellington', dict(jpts='edge_midpoints', turn=90.0, thr=0.01)),
+    ('maxpath 135', 'wellington', dict(maxpath=135.0)),
+    ('maxpath 60, turn 100, thr 0.01', 'wellington', dict(maxpath=60.0, turn=100.0, thr=0.01)),
+    ('tol 1.0, maxpath 45, thr 0.01', 'wellington', dict(tol=1.0, maxpath=45.0, thr=0.01)),
+    ('lower NI edge midpoints, empirical, posterior, selectall (dist 50, cumjump 50, kagan 90, thr 0)', 'lowerNI', dict(jpts='edge_midpoints', prob='empirical', post=1, selectall=1, dist=50.0, cumjump=50.0, kagan=90.0, thr=0)),
+    ('kaikoura edge midpoints, empirical, posterior, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(jpts='edge_midpoints', prob='empirical', post=1, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('minper 1', 'wellington', dict(minper=1)),
     ('minper 3', 'wellington', dict(minper=3)),
     ('global 0', 'wellington', dict(glob=0)),
@@ -226,7 +238,7 @@ def posterior_file(tmp):
 
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', '-Xmx8g', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', '-Xmx8g', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -368,7 +380,8 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         pnodes=nodes_file(tmp) if cfg['pnodes'] else None,
         posterior=posterior_file(tmp) if cfg['prob'] == 'empirical' and cfg['post'] else None,
         plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None,
-        ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb'], runlen=int(cfg['runlen'])).run()
+        ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb'], runlen=int(cfg['runlen']),
+        jump_points=cfg['jpts'], maxpath=cfg['maxpath']).run()
 
 
 def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None, ref_cache=None, stop_on_fail=False,

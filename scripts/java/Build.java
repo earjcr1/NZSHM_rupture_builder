@@ -2,11 +2,14 @@
 // on fault sections (parents), joined by fault switches. It starts at any subsection in either direction, grows freely
 // along its fault, and at any subsection may switch to a candidate landing subsection j (with a continuation direction)
 // on a fault it has not visited: within DIST km (15 by default) on the fault traces (2026-12-18; before, OpenSHA's 3D
-// surface distance, near.csv; see JUMP DISTANCES); the jump path
-// (leading edge midpoint -> landing trailing edge midpoint, mid-depth) less than MAXTURN from the pre-jump direction, and
-// less than 90 deg from the post-jump direction (no pivot); both path tests skipped at a junction, where the leading and
-// trailing edges (each top to bottom) come within TOL km of each other (exact, edge_gaps.csv; the path's direction is then
-// mapping noise); post-jump direction less than MAXTURN from the pre-jump direction; and the Coulomb test: pooled median over receiver patches x friction 0..muMax (1.0 in the notebook; optionally tapered) of the dCFF
+// surface distance, near.csv; see JUMP DISTANCES); the jump vector
+// less than MAXPATH from the pre-jump direction, and less than 90 deg from the post-jump direction (no pivot); post-jump
+// direction less than MAXTURN from the pre-jump direction (JUMP POINTS, below: since 2026-12-20, the user's rule, the
+// vector from the departing subsection's leading upper-edge end to the landing's trailing upper-edge end, the directions
+// along the upper edges, MAXPATH 90, both vector tests skipped where the two ends come within TOL km; before, the leading
+// edge midpoint -> landing trailing edge midpoint at mid-depth, MAXPATH = MAXTURN, both vector tests skipped at a junction,
+// where the leading and trailing edges (each top to bottom) come within TOL km of each other (exact, edge_gaps.csv)); a
+// landing subsection with both its ends refused is no candidate; and the Coulomb test: pooled median over receiver patches x friction 0..muMax (1.0 in the notebook; optionally tapered) of the dCFF
 // from 1 m slip on every subsection so far > THR MPa (0.1 by default), and also without the last subsection (a jump right after a
 // rupture's first subsection therefore fails: option 1, the user's choice). At least 2 subsections.
 // JUMP DISTANCES (2026-12-18, the user's choice): a jump's distance, for the candidates (DIST), the total jump
@@ -163,6 +166,17 @@ public class Build {
   static final ThreadLocal<int[]> WBUF = ThreadLocal.withInitial(() -> new int[400*101]);
   static boolean LANDMIN = false;   // LANDING_RECEIVER 'minimum'
   static final boolean SELECTALL = Boolean.getBoolean("selectall");
+  // JUMP POINTS (2026-12-20, the user's rule; -Djumppoints, the notebook's JUMP_POINTS): 'upper_edge_ends' (the notebook's
+  // since 2026-12-20), the jump tests on the subsections' upper edges, the fault traces (every section's upper depth is 0;
+  // traces.csv, map view): the departure point the departing subsection's leading upper-edge end, the landing points the
+  // landing subsection's two upper-edge ends (each with its continuation direction, away from it along the subsection), the
+  // directions along the upper edges (first trace point to last, or back); 'edge_midpoints' (before; the default here, for
+  // older runs), the edge midpoints at mid-depth and the directions between them (geom2.csv), path tests skipped at a
+  // junction (edges within TOL, edge_gaps.csv). -Dmaxpath: the largest angle between the jump vector and the pre-jump
+  // direction (default 90 under 'upper_edge_ends', the user's; MAXTURN under 'edge_midpoints', as before)
+  static final String JUMPPTS = System.getProperty("jumppoints", "edge_midpoints");
+  static final boolean UPPER = JUMPPTS.equals("upper_edge_ends");
+  static double MAXPATH;
   // speed-up (2026-12-09), on by default and exact (the same decisions and scores): -Dfastsign=false to switch off
   static final boolean FASTSIGN = !"false".equals(System.getProperty("fastsign"));
   // speed-up (2026-12-09), on by default and exact: bestpair/beststress compute a passing landing's full score only when it
@@ -220,6 +234,10 @@ public class Build {
   static double[] travel(int s, int d) { double[] v = sub(Ex[s], Sx[s]); if (d==1) { v[0]=-v[0]; v[1]=-v[1]; v[2]=-v[2]; } return v; }
   static double[] lead(int s, int d) { return d==0 ? Ex[s] : Sx[s]; }
   static double[] trail(int s, int d) { return d==0 ? Sx[s] : Ex[s]; }
+  // JUMP POINTS 'upper_edge_ends' (2026-12-20): the upper edges' ends (the trace ends, z 0) and directions along them
+  static double[] upLead(int s, int d) { double[] p = d==0 ? TE[s] : TS[s]; return new double[]{p[0], p[1], 0}; }
+  static double[] upTrail(int j, int e) { double[] p = e==0 ? TS[j] : TE[j]; return new double[]{p[0], p[1], 0}; }
+  static double[] upTravel(int s, int d) { double[] v = {TE[s][0]-TS[s][0], TE[s][1]-TS[s][1], 0}; if (d==1) { v[0]=-v[0]; v[1]=-v[1]; } return v; }
 
   public static void main(String[] a) throws Exception {
     // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom] [cff|shear_or_unclamping|cff_01] [distance 0 0 none coulomb] [subsection|minimum] [widths.csv|none] [total|single] [relative|conserved areas.csv (M0 dsig | nodes.csv)|empirical (lamSS lamDS lamBend lamGap | posterior.csv) [dsBendCharged]]
@@ -232,6 +250,8 @@ public class Build {
     deadline = System.currentTimeMillis() + (long)(Double.parseDouble(a[4])*60000); String outFile = a[5];
     // strictly above the threshold passes (2026-12-11): THR = nextUp(THR_IN), so v >= THR is exactly v > THR_IN, in every test
     if (a[7].equalsIgnoreCase("running_length")) RUNLEN = 1; else if (a[7].equalsIgnoreCase("running_length_total")) RUNLEN = 2; else DIST = Double.parseDouble(a[7]); THR_IN = Double.parseDouble(a[8]); THR = Math.nextUp(THR_IN); MAXTURN = Double.parseDouble(a[9]);
+    if (!UPPER && !JUMPPTS.equals("edge_midpoints")) throw new IllegalArgumentException("-Djumppoints must be upper_edge_ends or edge_midpoints: "+JUMPPTS);
+    MAXPATH = System.getProperty("maxpath") != null ? Double.parseDouble(System.getProperty("maxpath")) : (UPPER ? 90 : MAXTURN);
     if (a.length > 10) CONNECTION = a[10]; if (a.length > 11) MINPER = Integer.parseInt(a[11]); if (a.length > 12) MAXKAGAN = Double.parseDouble(a[12]); if (a.length > 13) GLOBAL = !a[13].equals("0"); if (a.length > 14) NOINDIRECT = !a[14].equals("0"); if (a.length > 15) TOL = Double.parseDouble(a[15]); String stiffDir = a.length > 16 ? a[16] : dir; if (a.length > 17 && Double.parseDouble(a[17]) > 0) CUMJUMP_M = Math.round(Double.parseDouble(a[17])*1000);
     if (RUNLEN > 0) { if (CUMJUMP_M == Long.MAX_VALUE) throw new IllegalArgumentException("distKm running_length needs a total jump limit (arg 17 > 0): the candidates' reach");
       DIST = CUMJUMP_M / 1000.0; }
@@ -266,7 +286,10 @@ public class Build {
     System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km" : "; no total jump limit"));
     if (RUNLEN == 2) System.out.println("running length: a jump's 3D distance (near.csv) <= the rupture's along-strike length so far (its subsections' trace lengths, geom.csv lenkm, the departing one included); landings beyond it left out before a fault's landing is chosen");
     if (RUNLEN == 1) System.out.println("running length: a jump's 3D distance (near.csv) <= the along-strike length the rupture has travelled since its last jump (its subsections' trace lengths, geom.csv lenkm, from the landing of its last jump of more than the mapping tolerance on the traces, junctions within it not ending the stretch, to the departing subsection, included; from its start before its first such jump); landings beyond it left out before a fault's landing is chosen");
-    System.out.println("jump distances on the fault traces (trace_dist.csv: the closest approach of the two traces in map view, 0 within the mapping tolerance): the candidates, the total jump and the empirical probability; the junction and touching tests and the turn tests in 3D");
+    System.out.println("jump distances on the fault traces (trace_dist.csv: the closest approach of the two traces in map view, 0 within the mapping tolerance): the candidates, the total jump and the empirical probability; the junction and touching tests in 3D"
+        +(UPPER ? "" : ", and the turn tests"));
+    if (UPPER) System.out.println("jump tests on the upper edges (the fault traces, map view; 2026-12-20): the jump vector from the departing subsection's leading upper-edge end to the landing subsection's trailing one (either end, with its continuation direction) within "+MAXPATH+" deg of the pre-jump direction and within 90 deg of the post-jump direction (both skipped where the two ends are within the mapping tolerance); the post-jump direction within "+MAXTURN+" deg of the pre-jump direction; the directions along the upper edges");
+    else System.out.println("jump tests at mid-depth: the jump path from the departing subsection's leading-edge midpoint to the landing's trailing one within "+MAXPATH+" deg of the pre-jump direction and within 90 deg of the post-jump direction (both skipped at a junction: edges within the mapping tolerance); the post-jump direction within "+MAXTURN+" deg of the pre-jump direction");
     NMU = (int)Math.round(Double.parseDouble(a[6])*100) + 1;
     if (NMU > NM || NMU < 2) throw new IllegalArgumentException("muMax must be in 0.01..1.0 (the friction grid: 0..1.0, step 0.01): "+a[6]);
     if (a.length > 18 && Double.parseDouble(a[18]) > 0 && Math.round(Double.parseDouble(a[18])*100) >= NMU-1)
@@ -340,19 +363,21 @@ public class Build {
     cand = new int[n][2][];
     long[] kinds = new long[8]; long nCand = 0, nearLimit = 0;
     for (int s=0;s<n;s++) for (int d=0; d<2; d++) {
-      List<Integer> fl = new ArrayList<>(); double[] v = travel(s,d);
+      List<Integer> fl = new ArrayList<>(); double[] v = UPPER ? upTravel(s,d) : travel(s,d);
       for (int[] jj : nb.get(s)) { int j = jj[0]; if (!inSubset[j] || !inSubset[s]) continue;
         if (MAXKAGAN < 180) { Double kv = kag.get((long)s*n+j);   // every near.csv pair has one: missing means an incomplete cache
           if (kv == null) throw new IllegalStateException("kagan.csv has no angle for subsections "+s+" and "+j+": the geometry cache is incomplete");
           if (kv > MAXKAGAN) { kagOut++; continue; } }
         for (int e=0;e<2;e++) {
-          double[] ed = sub(trail(j,e), lead(s,d));             // the jump path (edge path)
-          double aD = ang(v, travel(j,e));                      // post-jump direction vs pre-jump direction
-          boolean shortPath = junction.contains(((long)s*n+j)*4 + (d==0 ? 1 : 0)*2 + (e==0 ? 0 : 1));   // leading edge of s, trailing edge of j within TOL: a junction, path tests skipped
-          double aE = shortPath ? 0 : ang(v, ed);               // jump path vs pre-jump direction
-          double aF = shortPath ? 0 : ang(ed, travel(j,e));     // pivot: jump path vs post-jump direction
-          boolean pathOK = aE < MAXTURN, dirOK = aD < MAXTURN, nopivot = aF < 90;
-          if (Math.abs(aD-MAXTURN)<10 || (!shortPath && (Math.abs(aE-MAXTURN)<10 || Math.abs(aF-90)<10))) nearLimit++;
+          double[] vj = UPPER ? upTravel(j,e) : travel(j,e);    // the post-jump direction
+          double[] ed = UPPER ? sub(upTrail(j,e), upLead(s,d)) : sub(trail(j,e), lead(s,d));   // the jump vector (upper-edge ends; before, the edge path at mid-depth)
+          double aD = ang(v, vj);                               // post-jump direction vs pre-jump direction
+          boolean shortPath = UPPER ? norm(ed) <= TOL           // the two ends within TOL: the vector's direction is mapping noise, path tests skipped
+              : junction.contains(((long)s*n+j)*4 + (d==0 ? 1 : 0)*2 + (e==0 ? 0 : 1));   // leading edge of s, trailing edge of j within TOL: a junction, path tests skipped
+          double aE = shortPath ? 0 : ang(v, ed);               // jump vector vs pre-jump direction
+          double aF = shortPath ? 0 : ang(ed, vj);              // pivot: jump vector vs post-jump direction
+          boolean pathOK = aE < MAXPATH, dirOK = aD < MAXTURN, nopivot = aF < 90;
+          if (Math.abs(aD-MAXTURN)<10 || (!shortPath && (Math.abs(aE-MAXPATH)<10 || Math.abs(aF-90)<10))) nearLimit++;
           if (pathOK && dirOK && nopivot) { fl.add(j); fl.add(e); int kind = shortPath ? 1 : 2; fl.add(kind); fl.add(jj[1]); kinds[kind]++; nCand++; }
           else { turnOut++; if (!pathOK) turnPath++; if (!dirOK) turnDir++; if (!nopivot) turnPivot++; }
         } }
@@ -373,8 +398,8 @@ public class Build {
     if (PEMP) setupGapShares();
     System.out.println("candidate pairs (x direction) left out by the Kagan limit: "+kagOut);
     System.out.printf("candidate landings (subsection x direction, landing x direction) left out by the turn limits, of the pairs within the Kagan limit: %d (jump path %.0f deg or more from the direction of travel %d, post-jump direction %.0f deg or more from it %d, pivot of 90 deg or more %d; one landing may fail several)%n",
-        turnOut, MAXTURN, turnPath, MAXTURN, turnDir, turnPivot);
-    System.out.printf("candidate landings (subsection x direction): %d; jump path tested %d, at a junction (edges within %.0f m: path tests skipped) %d; within 10 deg of a limit (tested) %d%n",
+        turnOut, MAXPATH, turnPath, MAXTURN, turnDir, turnPivot);
+    System.out.printf("candidate landings (subsection x direction): %d; jump path tested %d, at a junction ("+(UPPER ? "upper-edge ends" : "edges")+" within %.0f m: path tests skipped) %d; within 10 deg of a limit (tested) %d%n",
         nCand, kinds[2], TOL*1000, kinds[1], nearLimit);
     // unit travel vectors, and Kagan angles between fault sections (GLOBAL checks)
     U = new double[n][]; for (int i=0;i<n;i++) { double[] v = sub(Ex[i], Sx[i]); double nv = norm(v); U[i] = new double[]{v[0]/nv, v[1]/nv, v[2]/nv}; }

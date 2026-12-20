@@ -344,6 +344,10 @@ def run_settings(run_dir):
                 taper=f.get('FRICTION_TAPER_FROM'),
                 thr=k['DCFF_MIN_MPA'] if 'DCFF_MIN_MPA' in k else f['DCFF_MIN_MPA'],   # (a fixed rule at 0 since 2026-12-16)
                 rule=rule, turn=k['MAX_TURN_DEG'], kagan=k['MAX_KAGAN_DEG'],
+                # the jump tests' points and the jump vector's limit (2026-12-20, fixed rules JUMP_POINTS and
+                # MAX_JUMP_PATH_DEG; before, the edge midpoints at mid-depth, the jump path limited by MAX_TURN_DEG)
+                jump_points=f.get('JUMP_POINTS', 'edge_midpoints'),
+                maxpath=float(f['MAX_JUMP_PATH_DEG']) if f.get('MAX_JUMP_PATH_DEG') is not None else float(k['MAX_TURN_DEG']),
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],

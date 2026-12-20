@@ -7,6 +7,7 @@ Where the rules leave an order open (ties between equal scores, which of two equ
 Build.java's documented order: candidates in near.csv's order, the first of equals kept.
 
     python reference_build.py WORK_DIR SUBSET OUT.json [--dist 15] [--thr 0.1] [--turn 135] [--connection bestpair]
+        [--jump-points upper_edge_ends|edge_midpoints] [--maxpath DEG]
         [--minper 2] [--kagan 180] [--global 1] [--noindirect 1] [--tol 0.15] [--mumax 1.0]
         [--rule cff|shear_or_unclamping|cff_01] [--landing subsection|minimum]
         [--prob relative|conserved --areas AREAS.csv [--pm0 0.87] [--pdsig 8.75] [--pnodes NODES.csv]]
@@ -46,8 +47,18 @@ class Reference:
                  rule='cff', landing='subsection',
                  selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
-                 gaps_any_mechanism=True, runlen=False):
+                 gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None):
         W = self.W = Work(work, subset, stiff_dir)
+        # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
+        # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
+        # depth is 0) to the landing's trailing one, the directions along the upper edges, both vector tests skipped where
+        # the two ends are within tol; 'edge_midpoints' (before), the edge midpoints at mid-depth, skipped at a junction
+        # (edges within tol). maxpath: the largest angle between the jump vector and the pre-jump direction (Build's
+        # -Dmaxpath; default 90 under 'upper_edge_ends', turn under 'edge_midpoints')
+        if jump_points not in ('upper_edge_ends', 'edge_midpoints'):
+            raise ValueError(f'jump_points {jump_points!r}: upper_edge_ends or edge_midpoints')
+        self.jump_points = jump_points
+        self.maxpath = (90.0 if jump_points == 'upper_edge_ends' else turn) if maxpath is None else float(maxpath)
         # the running-length rule (2026-12-19, the user's; Build's distKm 'running_length'): a jump's 3D distance (near.csv,
         # metres) may not exceed the length the rupture has travelled since its last jump (runlen 1 or True; revised that
         # evening): the summed lengths (geom.csv's lenkm, rounded to metres) of its subsections from the landing of its last
@@ -159,9 +170,15 @@ class Reference:
         else:
             nb = W.near(dist)
         cand = {}
+        upper = jump_points == 'upper_edge_ends'
+        if upper:   # each subsection's upper-edge ends (the trace ends, z 0) and direction along it, forward
+            tf, tl = W.traces()
+            ufirst = [np.array([tf[i][0], tf[i][1], 0.0]) for i in range(W.n)]
+            ulast = [np.array([tl[i][0], tl[i][1], 0.0]) for i in range(W.n)]
+            uvec = [ulast[i] - ufirst[i] for i in range(W.n)]
         for s in range(W.n):
             for d in (0, 1):
-                v = W.travel(s, d)
+                v = (uvec[s] if d == 0 else -uvec[s]) if upper else W.travel(s, d)
                 lst = []
                 for j, dm in nb[s]:
                     if not W.ins[j] or not W.ins[s]:
@@ -169,12 +186,18 @@ class Reference:
                     if kagan < 180 and kag.get((s, j), 0.0) > kagan:
                         continue
                     for e in (0, 1):
-                        path = W.trail(j, e) - W.lead(s, d)
-                        aD = angle(v, W.travel(j, e))
-                        at_junction = (s, 1 if d == 0 else 0, j, 0 if e == 0 else 1) in junction
+                        if upper:   # from s's leading upper-edge end to j's trailing one; within tol, the path tests skipped
+                            vj = uvec[j] if e == 0 else -uvec[j]
+                            path = (ufirst[j] if e == 0 else ulast[j]) - (ulast[s] if d == 0 else ufirst[s])
+                            at_junction = math.sqrt(float(path @ path)) <= tol
+                        else:
+                            vj = W.travel(j, e)
+                            path = W.trail(j, e) - W.lead(s, d)
+                            at_junction = (s, 1 if d == 0 else 0, j, 0 if e == 0 else 1) in junction
+                        aD = angle(v, vj)
                         aE = 0.0 if at_junction else angle(v, path)
-                        aF = 0.0 if at_junction else angle(path, W.travel(j, e))
-                        if aE < turn and aD < turn and aF < 90:
+                        aF = 0.0 if at_junction else angle(path, vj)
+                        if aE < self.maxpath and aD < turn and aF < 90:
                             lst.append((j, e, dm, self.jump_m(s, d, j, e, dm), at_junction))   # toward the total: on the traces, or 3D, 0 at a junction
                 cand[(s, d)] = lst
         if connection == 'closest':      # per (departing fault, direction, landing fault): the closest pair(s)
@@ -905,6 +928,9 @@ def main():
                     help="the running-length rule: jump (the default; Build's distKm 'running_length'), the length since the last "
                          "jump; total ('running_length_total'), the whole rupture's; needs --cumjump, the candidates' reach in place of --dist")
     ap.add_argument('--gaps-strike-slip-only', action='store_true', help='empirical: the rule before 2026-12-19 (a dip-slip jump charged LAM_DS whole, gap or step)')
+    ap.add_argument('--jump-points', default='edge_midpoints', choices=('upper_edge_ends', 'edge_midpoints'),
+                    help="the jump tests' points (Build's -Djumppoints; 2026-12-20): upper_edge_ends (the notebook's) or edge_midpoints (before)")
+    ap.add_argument('--maxpath', type=float, default=None, help="the largest angle between the jump vector and the pre-jump direction (Build's -Dmaxpath; default 90 under upper_edge_ends, --turn under edge_midpoints)")
     a = ap.parse_args()
     t0 = time.time()
     R = Reference(a.work, a.subset, a.dist, a.thr, a.turn, a.connection, a.minper, a.kagan, bool(a.glob),
@@ -913,7 +939,8 @@ def main():
                   landing=a.landing, selectall=a.selectall, widths=a.widths, width_mode=a.width_mode,
                   prob=a.prob, areas=a.areas, pm0=a.pm0, pdsig=a.pdsig, pnodes=a.pnodes, posterior=a.posterior, plam=a.plam,
                   jumps_on_traces=not a.jumps_3d, ds_bend_charged=a.ds_bend_charged,
-                  gaps_any_mechanism=not a.gaps_strike_slip_only, runlen={None: 0, 'jump': 1, 'total': 2}[a.runlen]).run()
+                  gaps_any_mechanism=not a.gaps_strike_slip_only, runlen={None: 0, 'jump': 1, 'total': 2}[a.runlen],
+                  jump_points=a.jump_points, maxpath=a.maxpath).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

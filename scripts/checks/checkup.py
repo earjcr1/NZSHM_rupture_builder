@@ -1196,7 +1196,7 @@ def main():
     say('1. THE RUN')
     say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'cumjump', 'thr',
                                                             'turn', 'kagan', 'minper', 'tol', 'mumax', 'taper', 'glob',
-                                                            'noindirect', 'rule', 'landing'))
+                                                            'noindirect', 'rule', 'landing', 'jump_points', 'maxpath'))
 
         + (f'; subset {os.path.basename(st["subset"])}' if st['subset'] else ''))
     expect = [f'connection: {st["connection"]};', f'at least {st["minper"]} subsections per fault',
@@ -1223,6 +1223,17 @@ def main():
         flags.append('the build used the shear-or-unclamping test, which settings.json does not record')
     if st['rule'] != 'cff_01' and 'stress test: cff_01:' in log:
         flags.append('the build used the cff_01 test, which settings.json does not record')
+    # the jump tests' points (2026-12-20): the build log states them (builds before then do not: the edge midpoints)
+    if st['jump_points'] == 'upper_edge_ends':
+        expect.append(f'jump tests on the upper edges (the fault traces, map view; 2026-12-20): the jump vector from the departing '
+                      f'subsection\'s leading upper-edge end to the landing subsection\'s trailing one (either end, with its continuation '
+                      f'direction) within {float(st["maxpath"])} deg of the pre-jump direction and within 90 deg of the post-jump direction')
+        expect.append(f'the post-jump direction within {float(st["turn"])} deg of the pre-jump direction; the directions along the upper edges')
+    elif 'jump tests on the upper edges' in log:
+        flags.append('the build tested the jumps on the upper edges (JUMP_POINTS upper_edge_ends), which settings.json does not record')
+    elif 'jump tests at mid-depth' in log:
+        expect.append(f'jump tests at mid-depth: the jump path from the departing subsection\'s leading-edge midpoint to the '
+                      f'landing\'s trailing one within {float(st["maxpath"])} deg of the pre-jump direction')
     if st['selectall']:
         expect.append('selectall: bestpair and beststress choose each fault\'s landing among all candidates')
     elif 'selectall:' in log:
@@ -1315,7 +1326,7 @@ def main():
                     selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'], **prob_args(st),
                     jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
                     gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
-                    runlen=rl_log)
+                    runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'])
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',
