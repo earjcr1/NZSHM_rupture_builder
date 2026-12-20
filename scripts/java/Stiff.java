@@ -13,6 +13,15 @@
 // 0.589 to 0.596). Stiff now gives each patch its grid strike (its upper edge's two corners projected into the same
 // zone), keeping OpenSHA's centre, size, dip and rake. Left as it was: UTM's scale factor (distances up to ~0.4% long
 // at NZ's edges). Checked by audit.py part E (the same pairs placed across the fault model's extent).
+// Dip direction (2026-12-21): OpenSHA builds each patch's rectangle from its trace's direction, dipping to its right,
+// whatever the section's DipDir; only the centre lies on the true surface (projected along DipDir). The NZ fault model
+// gives traces either way round (1,194 of 2,325 subsections run with DipDir on their left, 1,142 of them dipping), so
+// those patches were their mirror images about their centres: dipping the other way, the rake applied to that plane.
+// Stiff now turns each patch whose right (grid strike + 90) lies more than 90 deg from DipDir (in grid azimuth) by
+// 180 deg, keeping its centre, size, dip and rake: the patch dips along DipDir, the rake counting from DipDir - 90 (the
+// fault model's convention, Aki and Richards, as kagan_pairs.py). Vertical patches turn too, which keeps a strike-slip
+// patch's stresses and puts an oblique one's vertical slip on DipDir's side. Checked by principles.py 2b (a left-hand
+// trace must give the stresses of the right-hand one).
 import java.io.*; import java.util.*; import java.util.concurrent.*; import java.util.concurrent.atomic.*;
 import org.opensha.commons.geo.utm.*; import org.opensha.sha.earthquake.FocalMechanism;
 import org.opensha.sha.faultSurface.*;
@@ -26,18 +35,26 @@ public class Stiff {
     int n = s.size();
     SubSectStiffnessCalculator calc = new SubSectStiffnessCalculator(s, 2d, 3e4, 3e4, 0.5, PatchAlignment.FILL_OVERLAP, 1d);
     int zone = calc.getUTMZone(); char letter = calc.getUTMLetter(); double maxTurn = 0;
+    int nPatch = 0, nFlip = 0, nNear = 0; Set<Integer> flipSect = new TreeSet<>();
     List<List<StiffnessCalc.Patch>> P = new ArrayList<>(); double[][] c = new double[n][3];
     for (int i=0;i<n;i++) { List<PatchLocation> p = calc.getPatches(s.get(i)); List<StiffnessCalc.Patch> pl = new ArrayList<>();
       for (PatchLocation q : p) {
         UTM u0 = new UTM(new WGS84(q.corners[0].getLatitude(), q.corners[0].getLongitude()), zone, letter);   // upper left
         UTM u1 = new UTM(new WGS84(q.corners[1].getLatitude(), q.corners[1].getLongitude()), zone, letter);   // upper right
         double gs = Math.toDegrees(Math.atan2(u1.getEasting()-u0.getEasting(), u1.getNorthing()-u0.getNorthing()));
-        maxTurn = Math.max(maxTurn, Math.abs(((gs - Math.toDegrees(q.patch.strike)) % 360 + 540) % 360 - 180));
+        double conv = ((gs - Math.toDegrees(q.patch.strike)) % 360 + 540) % 360 - 180;   // grid convergence here
+        maxTurn = Math.max(maxTurn, Math.abs(conv));
+        double off = Math.abs(((s.get(i).getDipDirection() + conv - (gs + 90)) % 360 + 540) % 360 - 180);
+        if (off > 90) { gs = (gs + 180) % 360; nFlip++; flipSect.add(i); }   // the rectangle dipped away from DipDir
+        if (off > 60 && off < 120) nNear++;
+        nPatch++;
         pl.add(new StiffnessCalc.Patch(q.patch.center, q.patch.L, q.patch.W,
             new FocalMechanism(gs, Math.toDegrees(q.patch.dip), Math.toDegrees(q.patch.rake))));
         for (int k=0;k<3;k++) c[i][k]+=q.patch.center[k]/p.size(); }
       P.add(pl); }
     System.out.printf("UTM zone %d%c; patches turned to grid north by up to %.2f deg%n", zone, letter, maxTurn);
+    System.out.printf("dip direction: %d of %d patches (%d of %d subsections) turned 180 deg to dip along DipDir; %d within 30 deg of square to it%n",
+        nFlip, nPatch, flipSect.size(), n, nNear);
     // receivers: every subsection within 15 km of another fault's (near.csv)
     boolean[] isRec = new boolean[n];
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/near.csv"))) { br.readLine(); String l;

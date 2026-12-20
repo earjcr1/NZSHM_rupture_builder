@@ -191,9 +191,33 @@ def friction_weights(nmu, taper_from):
     return np.array([M - T if m <= T else M - m for m in range(nmu)], dtype=np.int64)
 
 
-def receiver_sums(stiff, recs, sources):
+KSLIP = 0.07462403795227798   # m per sqrt(km2): 10^(1.5 x 4.2 + 9.05) / (3e10 x 1e6), as Build
+
+
+def slip_of(area, sources):
+    """STRESS_SLIP 'area' (2026-12-21): the average slip (m) of a rupture made of the sources, KSLIP sqrt(A) (M = log10 A
+    + 4.2, mu 3e10 Pa), A their areas (km2) summed in the order given, as Build sums them; None (area None): 1 m, unscaled."""
+    if area is None:
+        return None
+    A = 0.0
+    for x in sources:
+        A += area[x]
+    return KSLIP * math.sqrt(A)
+
+
+def slip_areas(st):
+    """The subsection areas (km2) STRESS_SLIP 'area' scales by, from a run_settings dict; None under 'unit' (1 m)."""
+    if st.get('slip', 'unit') != 'area':
+        return None
+    with open(st['areas']) as f:
+        f.readline()
+        return [float(l.split(',')[1]) for l in f if l.strip()]
+
+
+def receiver_sums(stiff, recs, sources, area=None):
     """(T, S): each receiver patch's tau and sigma summed over the sources, for receiver j (an int) or receivers recs
-    (their patches one after another, pooled as one receiver's: LANDING_RECEIVER 'minimum'); None if any has no stiffness."""
+    (their patches one after another, pooled as one receiver's: LANDING_RECEIVER 'minimum'); None if any has no stiffness.
+    With area (STRESS_SLIP 'area'), times the sources' average slip (slip_of; Build scales its sums the same way)."""
     recs = [recs] if isinstance(recs, (int, np.integer)) else list(recs)
     Ts, Ss = [], []
     for j in recs:
@@ -203,13 +227,16 @@ def receiver_sums(stiff, recs, sources):
         T, S = sums(d, sources)
         Ts.append(T)
         Ss.append(S)
-    return (Ts[0], Ss[0]) if len(recs) == 1 else (np.concatenate(Ts), np.concatenate(Ss))
+    T, S = (Ts[0], Ss[0]) if len(recs) == 1 else (np.concatenate(Ts), np.concatenate(Ss))
+    D = slip_of(area, sources) if len(sources) else None
+    return (T, S) if D is None else (T * D, S * D)
 
 
-def pooled_median(stiff, j, sources, nmu, wt=None):
+def pooled_median(stiff, j, sources, nmu, wt=None, area=None):
     """Median over receiver j's patches (or receivers j's, pooled) x friction 0..(nmu-1)/100 of the dCFF from 1 m of slip
-    on each source, summed over the sources in the order given (None if a receiver has no stiffness)."""
-    r = receiver_sums(stiff, j, sources)
+    on each source (with area, the sources' average slip: slip_of), summed over the sources in the order given (None if a
+    receiver has no stiffness)."""
+    r = receiver_sums(stiff, j, sources, area)
     if r is None:
         return None
     T, S = r
@@ -228,20 +255,22 @@ def pooled_median(stiff, j, sources, nmu, wt=None):
     return float(0.5 * (s[np.argmax(2 * c >= W)] + s[np.argmax(2 * c > W)]))
 
 
-def shear_unclamp_medians(stiff, j, sources):
+def shear_unclamp_medians(stiff, j, sources, area=None):
     """Medians over receiver j's patches (or receivers j's, pooled) of the shear stress change and of the unclamping
-    (normal stress change, tension positive) from 1 m of slip on each source (None if a receiver has no stiffness)."""
-    r = receiver_sums(stiff, j, sources)
+    (normal stress change, tension positive) from 1 m of slip on each source (with area, their average slip: slip_of)
+    (None if a receiver has no stiffness)."""
+    r = receiver_sums(stiff, j, sources, area)
     if r is None:
         return None
     T, S = r
     return float(np.median(T)), float(np.median(-S))
 
 
-def mu_medians(stiff, j, sources, nmu):
+def mu_medians(stiff, j, sources, nmu, area=None):
     """Per friction 0.01 m (m = 0..nmu-1), the median over receiver j's patches (or receivers j's, pooled) of dCFF =
-    tau - mu sigma from 1 m of slip on each source; None if a receiver has no stiffness."""
-    r = receiver_sums(stiff, j, sources)
+    tau - mu sigma from 1 m of slip on each source (with area, their average slip: slip_of); None if a receiver has no
+    stiffness."""
+    r = receiver_sums(stiff, j, sources, area)
     if r is None:
         return None
     T, S = r
@@ -249,17 +278,17 @@ def mu_medians(stiff, j, sources, nmu):
     return np.median(T[:, None] - mu[None, :] * S[:, None], axis=0).tolist()
 
 
-def cff01_score(stiff, j, path, nmu):
+def cff01_score(stiff, j, path, nmu, area=None):
     """STRESS_TEST 'cff_01' (2026-12-10): the highest over the frictions of min(model 1, model 2), each the median dCFF
     over the patches at that friction (model 1 from every subsection of path, model 2 without the last; one friction for
     both): passes at >= thr; -inf without a model 2; None if no stiffness. (Since 2026-12-14 a pass/fail test only:
     'bestpair' ranks by the 'cff' score.)"""
-    m1 = mu_medians(stiff, j, path, nmu)
+    m1 = mu_medians(stiff, j, path, nmu, area)
     if m1 is None:
         return None
     if len(path) <= 1:
         return -math.inf
-    m2 = mu_medians(stiff, j, path[:-1], nmu)
+    m2 = mu_medians(stiff, j, path[:-1], nmu, area)
     if m2 is None:
         return None
     return max(min(a, b) for a, b in zip(m1, m2))
@@ -361,7 +390,10 @@ def run_settings(run_dir):
                 # (fixed rules) and the subsection areas the notebook writes in the run folder
                 prob=k.get('PROBABILITY') or 'relative',
                 prob_params=dict(f.get('PROB_CONSERVED') or {}, **({'PHI': k['PRESTRESS_PHI']} if k.get('PRESTRESS_PHI') is not None else {})),
-                areas=os.path.join(run_dir, 'section_areas.csv') if k.get('PROBABILITY') == 'conserved' else None,
+                areas=os.path.join(run_dir, 'section_areas.csv') if k.get('PROBABILITY') == 'conserved' or f.get('STRESS_SLIP') == 'area' else None,
+                # the stress test's slip (2026-12-21, fixed rule STRESS_SLIP; before, 1 m always): 'unit' or 'area' (the
+                # average slip of a rupture of the sources' area, from the areas the notebook writes in the run folder)
+                slip=f.get('STRESS_SLIP', 'unit'),
                 # parameter nodes (2026-12-15): PROB_CONSERVED's NODES, which the notebook writes as prob_nodes.csv
                 pnodes=os.path.join(run_dir, 'prob_nodes.csv') if k.get('PROBABILITY') == 'conserved' and 'NODES' in (f.get('PROB_CONSERVED') or {}) else None,
                 # the empirical probability (2026-12-16): the length scales' posterior, which the notebook writes as prob_posterior.csv

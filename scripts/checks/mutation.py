@@ -21,6 +21,20 @@ SRC = os.path.join(HERE, '..', 'java', 'Build.java')
 # (name, text in Build.java, replacement): each text must occur exactly once. (2026-12-19) Or (name, [texts], [replacements]):
 # several edits, applied in order, for a bug that moves a rule from one place to another
 MUTANTS = [
+    # the stress test's slip (2026-12-21, -Dslip=area): each model's sources by the average slip of a rupture of their area
+    ('Slip: not applied (1 m)',
+     'double D = KSLIP * Math.sqrt(aAt[ns-1]);', 'double D = 1;'),
+    ('Slip: model 2 with model 1\'s slip (the whole rupture so far\'s area)',
+     'double D = KSLIP * Math.sqrt(aAt[ns-1]);', 'double D = KSLIP * Math.sqrt(aAt[len-1]);'),
+    ('Slip: proportional to the area, not its square root',
+     'double D = KSLIP * Math.sqrt(aAt[ns-1]);', 'double D = KSLIP * aAt[ns-1];'),
+    ('Slip: the last subsection\'s area alone',
+     'double D = KSLIP * Math.sqrt(aAt[ns-1]);', 'double D = KSLIP * Math.sqrt(AREA[path[ns-1]]);'),
+    ('Slip: the ranking per metre of slip (the test in MPa)',
+     ['return needValue ? medianOf(sums(r, plen, T, S), T, S, pool) : Double.MAX_VALUE; }',
+      'int L1 = sums(r, plen, T, S); return above(L1, T, S, pool, x); }'],
+     ['return needValue ? medianOf(sums(r, plen, T, S), T, S, pool) / (SLIPAREA ? KSLIP * Math.sqrt(aAt[plen-1]) : 1) : Double.MAX_VALUE; }',
+      'int L1 = sums(r, plen, T, S); return above(L1, T, S, pool, x * (SLIPAREA ? KSLIP * Math.sqrt(aAt[plen-1]) : 1)); }']),
     ('Coulomb: model 2 keeps the last subsection',
      'int L2 = sums(r, plen-1, T2, S2);\n      return gate(L2',
      'int L2 = sums(r, plen, T2, S2);\n      return gate(L2'),
@@ -590,7 +604,7 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'empirical, dip-slip bends 0.3 charged',
                                          'lower NI empirical, posterior, dip-slip bends 50/50 (dist 21, cumjump 21, kagan 90, thr 0)',
                                          'kaikoura empirical, posterior, dip-slip bends 50/50, selectall (dist 100, cumjump 50, kagan 90, thr 0)')
-         or c[2].get('runlen')]   # (2026-12-19) every running-length case
+         or c[2].get('runlen') or c[2].get('slip') == 'area']   # (2026-12-19) every running-length case; (2026-12-21) every slip case
 
 
 def compile_mutant(src_text, jar, outdir):

@@ -11,7 +11,8 @@
 // where the leading and trailing edges (each top to bottom) come within TOL km of each other (exact, edge_gaps.csv)); a
 // landing subsection with both its ends refused is no candidate; and the Coulomb test: pooled median over receiver patches x friction 0..muMax (1.0 in the notebook; optionally tapered) of the dCFF
 // from 1 m slip on every subsection so far > THR MPa (0.1 by default), and also without the last subsection (a jump right after a
-// rupture's first subsection therefore fails: option 1, the user's choice). At least 2 subsections.
+// rupture's first subsection therefore fails: option 1, the user's choice). At least 2 subsections. (-Dslip=area, 2026-12-21:
+// each model's sources slip by the average slip of a rupture of their area in place of 1 m; STRESS SLIP below.)
 // JUMP DISTANCES (2026-12-18, the user's choice): a jump's distance, for the candidates (DIST), the total jump
 // (totalJumpKm) and the empirical probability, is its distance on the fault traces: the closest approach of the departing
 // and landing subsections' surface traces in map view (trace_dist.csv, exact_geometry.py), 0 within TOL, as Biasi &
@@ -175,6 +176,18 @@ public class Build {
   // junction (edges within TOL, edge_gaps.csv). -Dmaxpath: the largest angle between the jump vector and the pre-jump
   // direction (default 90 under 'upper_edge_ends', the user's; MAXTURN under 'edge_midpoints', as before)
   static final String JUMPPTS = System.getProperty("jumppoints", "edge_midpoints");
+  // STRESS SLIP (2026-12-21, the user's request; -Dslip, default 'unit'): 'unit' 1 m of slip on every source subsection (as
+  // since 2026-12-07); 'area' each model's sources slip by the average slip of a rupture of their area (-Dareas: a csv of
+  // id,area_km2 from section_areas.py, the export's areas): D = KSLIP sqrt(A) m, from M = log10 A + 4.2 (A in km2) and
+  // M0 = mu D A, mu 3e10 Pa (NZSHM22's scaling, the export's; the slip of the removed 'cff_01_C', 2026-12-11 to 12-14, and
+  // nothing else of it). Model 1's sources are the rupture so far, model 2's the same without its last subsection, each
+  // with its own area (summed in path order). The receivers' summed stresses are scaled (sums), so everything after is in
+  // MPa of that slip: the stress test against THR, at every friction (tapered or not), and the score 'bestpair' and
+  // 'beststress' rank by (model 1's pooled median), so a departure farther along a fault ranks with the larger slip of the
+  // longer rupture so far. Not with the conserved probability (its own slip would apply twice).
+  static final String SLIP = System.getProperty("slip", "unit");
+  static final boolean SLIPAREA = SLIP.equals("area");
+  static final double KSLIP = 0.07462403795227798;   // m per sqrt(km2): 10^(1.5 x 4.2 + 9.05) / (3e10 x 1e6)
   static final boolean UPPER = JUMPPTS.equals("upper_edge_ends");
   static double MAXPATH;
   // speed-up (2026-12-09), on by default and exact (the same decisions and scores): -Dfastsign=false to switch off
@@ -212,7 +225,7 @@ public class Build {
   static boolean[] inSubset;
   static boolean PCONS = false; static double[] PM0 = {0.87}, PDSIG = {8.75}, PW = {1.0};   // the conserved probability (arg 28): its parameter nodes and their weights
   static int PK = 1; static String PNODES = null;   // the number of parameter nodes; their file (null: args 30-31, one node)
-  static double[] AREA;                 // each subsection's area, km2 (the conserved probability's slip)
+  static double[] AREA;                 // each subsection's area, km2 (the conserved probability's slip; -Dslip=area's)
   static double[][] PA, PN, PSV;        // per subsection: its P axis (the conserved probability's prestress), normal and slip vector
   static boolean PEMP = false; static String PPOST = null;   // the empirical probability (arg 28), and its posterior file (null: one value each, args 29-31)
   static final int NE = 4;              // the empirical probability's length scales: SS km, DS km, BEND deg, GAP km
@@ -251,6 +264,7 @@ public class Build {
     // strictly above the threshold passes (2026-12-11): THR = nextUp(THR_IN), so v >= THR is exactly v > THR_IN, in every test
     if (a[7].equalsIgnoreCase("running_length")) RUNLEN = 1; else if (a[7].equalsIgnoreCase("running_length_total")) RUNLEN = 2; else DIST = Double.parseDouble(a[7]); THR_IN = Double.parseDouble(a[8]); THR = Math.nextUp(THR_IN); MAXTURN = Double.parseDouble(a[9]);
     if (!UPPER && !JUMPPTS.equals("edge_midpoints")) throw new IllegalArgumentException("-Djumppoints must be upper_edge_ends or edge_midpoints: "+JUMPPTS);
+    if (!SLIPAREA && !SLIP.equals("unit")) throw new IllegalArgumentException("-Dslip must be unit or area: "+SLIP);
     MAXPATH = System.getProperty("maxpath") != null ? Double.parseDouble(System.getProperty("maxpath")) : (UPPER ? 90 : MAXTURN);
     if (a.length > 10) CONNECTION = a[10]; if (a.length > 11) MINPER = Integer.parseInt(a[11]); if (a.length > 12) MAXKAGAN = Double.parseDouble(a[12]); if (a.length > 13) GLOBAL = !a[13].equals("0"); if (a.length > 14) NOINDIRECT = !a[14].equals("0"); if (a.length > 15) TOL = Double.parseDouble(a[15]); String stiffDir = a.length > 16 ? a[16] : dir; if (a.length > 17 && Double.parseDouble(a[17]) > 0) CUMJUMP_M = Math.round(Double.parseDouble(a[17])*1000);
     if (RUNLEN > 0) { if (CUMJUMP_M == Long.MAX_VALUE) throw new IllegalArgumentException("distKm running_length needs a total jump limit (arg 17 > 0): the candidates' reach");
@@ -259,6 +273,9 @@ public class Build {
     if (a.length > 25) { if (a[25].equals("minimum")) LANDMIN = true; else if (!a[25].equals("subsection"))
       throw new IllegalArgumentException("landing receiver must be subsection or minimum: "+a[25]); }
     if (a.length > 26 && !a[26].equals("none")) throw new IllegalArgumentException("the width rule was retired on 2026-12-18 (args 26-27: none total): "+a[26]);
+    if (SLIPAREA) { String af = System.getProperty("areas");   // (the conserved probability, which would apply its own slip again, is refused below)
+      if (af == null) throw new IllegalArgumentException("-Dslip=area needs -Dareas: a csv of id,area_km2 (section_areas.py)");
+      AREA = readColumn(af, "areas", 1); }
     if (a.length > 28) { if (a[28].equals("conserved")) PCONS = true; else if (a[28].equals("empirical")) PEMP = true; else if (!a[28].equals("relative"))
         throw new IllegalArgumentException("probability must be relative, conserved or empirical: "+a[28]);
       if (PEMP) { if (a.length < 30 || (a.length < 33 && !a[29].endsWith(".csv")))
@@ -274,6 +291,7 @@ public class Build {
       if (PCONS) { if (a.length < 31 || (a.length < 32 && !a[30].endsWith(".csv")))
           throw new IllegalArgumentException("conserved probability: args 29-31 (areas file, M0, dsig) or 29-30 (areas file, nodes file .csv)");
         if (!CONNECTION.equals("bestpair")) throw new IllegalArgumentException("the conserved probability needs CONNECTION bestpair");
+        if (SLIPAREA) throw new IllegalArgumentException("-Dslip=area with the conserved probability is not supported (its own slip would apply twice)");
         AREA = readColumn(a[29], "areas", 1);
         if (a[30].endsWith(".csv")) { PNODES = a[30]; PM0 = readColumn(a[30], "nodes", 1); PDSIG = readColumn(a[30], "nodes", 2);
           double[] w = readColumn(a[30], "nodes", 3); PK = w.length; double sw = 0;
@@ -308,6 +326,8 @@ public class Build {
     else if (RULE == 2) {
       System.out.println("stress test: cff_01: at some friction 0.."+((NMU-1)/100.0)+" (step 0.01), the same in both models, the median dCFF over the landing subsection's patches > "+THR_IN+" MPa (no taper)"); }
     else System.out.println("stress test: pooled median dCFF > "+THR_IN+" MPa in both models");
+    if (SLIPAREA) System.out.println("stress slip: each model's sources slip by the average slip of a rupture of their area, D = "+KSLIP+" sqrt(A km2) m (M = log10 A + 4.2, mu 3e10 Pa; areas "
+        +System.getProperty("areas")+"): model 1 the rupture so far, model 2 without its last subsection; the stress test's threshold and the ranking in MPa of that slip");
     if (CONNECTION.equals("bestpair") || CONNECTION.equals("beststress"))   // (2026-12-14: checkup tells runs ranked this way by this line)
       System.out.println("ranking: model 1's pooled median dCFF over the landing's patches x friction 0.."+((NMU-1)/100.0)+(WT != null ? " (weighted)" : "")+", whatever the stress test");
     if (LANDMIN) System.out.println("landing receivers: the first "+MINPER+" subsections of the landing fault in the direction of travel (fewer where it ends), pooled");
@@ -404,6 +424,7 @@ public class Build {
     // unit travel vectors, and Kagan angles between fault sections (GLOBAL checks)
     U = new double[n][]; for (int i=0;i<n;i++) { double[] v = sub(Ex[i], Sx[i]); double nv = norm(v); U[i] = new double[]{v[0]/nv, v[1]/nv, v[2]/nv}; }
     if (GLOBAL && MAXKAGAN < 180) setupKagan(dir);
+    if (SLIPAREA && AREA.length != n) throw new IllegalStateException("areas: "+AREA.length+" rows for "+n+" subsections");
     if (PCONS) { if (AREA.length != n) throw new IllegalStateException("areas: "+AREA.length+" rows for "+n+" subsections");
       setupPrestress(dir);
       if (PNODES == null) System.out.println("probability: conserved: each option's q = 1 - exp(-score x slip / (M0 + dsig x margin)), M0 "+PM0[0]+" MPa, dsig "+PDSIG[0]
@@ -778,9 +799,14 @@ public class Build {
     int[] path = new int[4096], pdir = new int[4096]; int len; long cumM; boolean[] visitedParent = new boolean[200000]; int[] srcBuf = new int[4096];   // cumM: the rupture's jump distance so far, metres
     double[] T = new double[400*RECV_MAX], S = new double[400*RECV_MAX], pool = new double[400*RECV_MAX*101];
     double[] T2 = new double[400*RECV_MAX], S2 = new double[400*RECV_MAX];   // model 2's sums
+    // the receivers' summed (tau, sigma) from path[0..ns); under -Dslip=area times the average slip of a rupture of their
+    // area, KSLIP sqrt(aAt[ns-1]) (the caches keep the sums from 1 m)
     int sums(int[] run, int ns, double[] T, double[] S) {
-      if (!CACHESUMS) return accumulate(run, path, ns, T, S);
-      int o = 0; for (int j : run) o += recvSums(j, ns, T, S, o); return o; }
+      int o;
+      if (!CACHESUMS) o = accumulate(run, path, ns, T, S);
+      else { o = 0; for (int j : run) o += recvSums(j, ns, T, S, o); }
+      if (SLIPAREA && ns > 0) { double D = KSLIP * Math.sqrt(aAt[ns-1]); for (int l=0;l<o;l++) { T[l] *= D; S[l] *= D; } }
+      return o; }
     // CACHESUMS (2026-12-10, exact): each receiver's sums over the sources path[0..n) kept between tests, at n (cur) and at
     // n-1 (prev), and extended by the new sources only: accumulate's additions in accumulate's order, so the same sums to
     // the bit. Valid while path[0..n) is unchanged since: push stamps every position it writes (pid), and with n <= len
@@ -803,7 +829,7 @@ public class Build {
       xAt[o+4] = xAt[b+4] + w * A;
       pAt[len-1] = pOfX(xAt, o); }
     final boolean relp = CONNECTION.equals("bestpair");
-    double[] aAt = new double[4096];  // the conserved probability: the area of path[0..q], km2, summed in path order
+    double[] aAt = new double[4096];  // the conserved probability and -Dslip=area: the area of path[0..q], km2, summed in path order
     int[] optJ = new int[256]; double[] optF = new double[256*PK];   // the conserved probability at a step: each landing option's subsection and factor (optF[q*PK + k], node k)
     double[] optV = new double[256], optMg = new double[256];          // each landing option's score and margin
     // the conserved probability: path[0..to]'s P at each node, path[0..from]'s times f[fo + k] (f null: times 1), and their mean

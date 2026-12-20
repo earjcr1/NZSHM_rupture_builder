@@ -27,7 +27,9 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
-               prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None)
+               prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None, slip='unit')
+# slip (2026-12-21): the stress test's slip, Build's -Dslip: 'unit' (1 m, as before) or 'area' (each model's sources by the
+# average slip of a rupture of their area, -Dareas: areas_file)
 # jpts, maxpath (2026-12-20): the jump tests' points, Build's -Djumppoints ('upper_edge_ends', the notebook's, by default
 # here; 'edge_midpoints', the rule before), and -Dmaxpath, the jump vector's limit from the pre-jump direction (None: not
 # passed, Build's default, 90 under upper_edge_ends, the turn under edge_midpoints)
@@ -201,6 +203,29 @@ CASES = [
     ('lower NI empirical, posterior, selectall, running length (whole rupture, cumjump 50, kagan 90, thr 0)', 'lowerNI', dict(runlen=2, prob='empirical', post=1, selectall=1, cumjump=50.0, kagan=90.0, thr=0)),
     ('lower NI selectall, cumjump 8 (dist 21, shear-or-unclamping, thr 0)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=8.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
     ('kaikoura notebook 2026-12-10 (selectall, dist 100, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(selectall=1, dist=100.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
+    # the stress test's slip (2026-12-21, -Dslip=area): each model's sources by the average slip of a rupture of their
+    # area. At thr 0 the test's outcomes are the unit slip's, and only the ranking across departures can differ; each
+    # connection rule and stress test, the taper, 'minimum', and the notebook's settings
+    ('slip area', 'wellington', dict(slip='area')),
+    ('slip area, thr 0', 'wellington', dict(slip='area', thr=0.0)),
+    ('slip area, thr 0.001', 'wellington', dict(slip='area', thr=0.001)),
+    ('slip area, taper 0.8, thr 0.001', 'wellington', dict(slip='area', taper=0.8, thr=0.001)),
+    ('slip area, taper 0.8, thr 0.03', 'wellington', dict(slip='area', taper=0.8, thr=0.03)),
+    ('slip area, beststress, thr 0.001', 'wellington', dict(slip='area', connection='beststress', thr=0.001)),
+    ('slip area, closest, thr 0.03', 'wellington', dict(slip='area', connection='closest', thr=0.03)),
+    ('slip area, all, thr 0.03', 'wellington', dict(slip='area', connection='all', thr=0.03)),
+    ('slip area, shear-or-unclamping, thr 0.03', 'wellington', dict(slip='area', rule='shear_or_unclamping', thr=0.03)),
+    ('slip area, cff_01, thr 0.03', 'wellington', dict(slip='area', rule='cff_01', thr=0.03)),
+    ('slip area, minimum, thr 0.001', 'wellington', dict(slip='area', landing='minimum', thr=0.001)),
+    ('slip area, empirical, posterior, selectall, cumjump 30, dist 30, kagan 90, taper 0.8, thr 0.001', 'wellington',
+     dict(slip='area', prob='empirical', post=1, selectall=1, cumjump=30.0, dist=30.0, kagan=90.0, taper=0.8, thr=0.001)),
+    ('slip area, edge midpoints, thr 0.001', 'wellington', dict(slip='area', jpts='edge_midpoints', thr=0.001)),
+    ('lower NI slip area, empirical, posterior, selectall (dist 50, cumjump 50, kagan 90, thr 0.001)', 'lowerNI',
+     dict(slip='area', prob='empirical', post=1, selectall=1, dist=50.0, cumjump=50.0, kagan=90.0, thr=0.001)),
+    ('kaikoura slip area, empirical, posterior, selectall (dist 100, cumjump 50, kagan 90, taper 0.8, thr 0.001)', 'kaikoura',
+     dict(slip='area', prob='empirical', post=1, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, taper=0.8, thr=0.001)),
+    ('kaikoura slip area, minimum (dist 21, cumjump 21, kagan 90, thr 0.01)', 'kaikoura',
+     dict(slip='area', landing='minimum', dist=21.0, cumjump=21.0, kagan=90.0, thr=0.01)),
 ]
 
 
@@ -236,9 +261,9 @@ def posterior_file(tmp):
     return f
 
 
-def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None):
+def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None, mem='8g'):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', '-Xmx8g', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -376,12 +401,12 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         bool(cfg['glob']), bool(cfg['noindirect']), cfg['tol'], cfg['mumax'], stiff=stiff_cache[sub],
         cumjump=cfg['cumjump'], taper=cfg['taper'], rule=cfg['rule'], landing=cfg['landing'], selectall=cfg['selectall'],
         prob=cfg['prob'],
-        areas=areas_file(work, tmp) if cfg['prob'] == 'conserved' else None,
+        areas=areas_file(work, tmp) if cfg['prob'] == 'conserved' or cfg['slip'] == 'area' else None,
         pnodes=nodes_file(tmp) if cfg['pnodes'] else None,
         posterior=posterior_file(tmp) if cfg['prob'] == 'empirical' and cfg['post'] else None,
         plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None,
         ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb'], runlen=int(cfg['runlen']),
-        jump_points=cfg['jpts'], maxpath=cfg['maxpath']).run()
+        jump_points=cfg['jpts'], maxpath=cfg['maxpath'], slip=cfg['slip']).run()
 
 
 def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None, ref_cache=None, stop_on_fail=False,

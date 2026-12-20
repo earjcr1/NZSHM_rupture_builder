@@ -155,6 +155,16 @@ def jumps_on_traces(run_dir):
 def scalars(buf, so, geom_dir, fs, tol, on_traces):
     """Each rupture's R (its total jump, metres, as its build counted it: on the fault traces, trace_dist.csv, 0 within
     tol, from 2026-12-18, on_traces; else near.csv's 3D distance, 0 at a junction), M, on-fault length and faults."""
+    tab = scalar_tables(geom_dir, fs, tol, on_traces)
+    R, M, Lt, nf, amb, missing = per_rupture(buf, so, *tab)
+    if missing:
+        raise RuntimeError(f'{missing} jumps between subsections not in near.csv')
+    return R, M, Lt, nf, tab[-1]
+
+
+def scalar_tables(geom_dir, fs, tol, on_traces):
+    """per_rupture's tables after buf and so: (parent, jump keys, their metres, junction keys, n, subsection lengths,
+    areas); split from scalars 2026-12-21 so plot_p_hist.py can read a whole build in chunks."""
     g2 = pd.read_csv(os.path.join(geom_dir, 'geom2.csv'))
     parent = g2.iloc[:, 1].values.astype(np.int64); n = len(parent)
     if on_traces:
@@ -174,10 +184,7 @@ def scalars(buf, so, geom_dir, fs, tol, on_traces):
         a, ea, b, eb = (eg[c].values.astype(np.int64) for c in ('i', 'ei', 'j', 'ej'))
         jk = np.unique(np.concatenate([(a * n + b) * 4 + ea * 2 + eb, (b * n + a) * 4 + eb * 2 + ea]))
     L = np.array(section_areas(fs, lengths=True)); A = np.array(section_areas(fs))
-    R, M, Lt, nf, amb, missing = per_rupture(buf, so, parent, keys, vals, jk, n, L, A)
-    if missing:
-        raise RuntimeError(f'{missing} jumps between subsections not in near.csv')
-    return R, M, Lt, nf, A
+    return parent, keys, vals, jk, n, L, A
 
 
 def gather(buf, so, q):

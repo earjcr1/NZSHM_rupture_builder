@@ -1196,7 +1196,7 @@ def main():
     say('1. THE RUN')
     say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'cumjump', 'thr',
                                                             'turn', 'kagan', 'minper', 'tol', 'mumax', 'taper', 'glob',
-                                                            'noindirect', 'rule', 'landing', 'jump_points', 'maxpath'))
+                                                            'noindirect', 'rule', 'landing', 'jump_points', 'maxpath', 'slip'))
 
         + (f'; subset {os.path.basename(st["subset"])}' if st['subset'] else ''))
     expect = [f'connection: {st["connection"]};', f'at least {st["minper"]} subsections per fault',
@@ -1215,6 +1215,15 @@ def main():
                       f'the median dCFF over the landing subsection\'s patches > {float(st["thr"])} MPa')
     elif 'stress test:' in log:   # builds before 2026-12-08 do not state the test (always the pooled dCFF)
         expect.append(f'stress test: pooled median dCFF > {float(st["thr"])} MPa')
+    # the stress test's slip (2026-12-21): the build log states it under 'area' (1 m otherwise, as before)
+    if st['slip'] == 'area':
+        expect.append('stress slip: each model\'s sources slip by the average slip of a rupture of their area, D = ')
+        expect.append('sqrt(A km2) m (M = log10 A + 4.2, mu 3e10 Pa; areas ')
+        expect.append('model 1 the rupture so far, model 2 without its last subsection; the stress test\'s threshold and the ranking in MPa of that slip')
+        if not os.path.isfile(st['areas']):
+            flags.append('the stress test\'s slip: the run folder has no section_areas.csv')
+    elif 'stress slip:' in log:
+        flags.append('the build scaled the stress test\'s slip by the rupture\'s area (STRESS_SLIP area), which settings.json does not record')
     if st['landing'] == 'minimum':
         expect.append(f'landing receivers: the first {st["minper"]} subsections of the landing fault')
     elif 'landing receivers:' in log:
@@ -1323,7 +1332,8 @@ def main():
     ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
                     st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
                     cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], landing=st['landing'],
-                    selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'], **prob_args(st),
+                    selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'],
+                    **dict(prob_args(st), **({'areas': st['areas']} if st['slip'] == 'area' else {})), slip=st['slip'],
                     jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
                     gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
                     runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'])

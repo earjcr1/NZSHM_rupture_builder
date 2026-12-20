@@ -47,7 +47,7 @@ class Reference:
                  rule='cff', landing='subsection',
                  selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
-                 gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None):
+                 gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit'):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -294,6 +294,23 @@ class Reference:
                 self.wss[int(t[0])] = c * c
             if any(x is None for x in self.wss):
                 raise ValueError('mech.csv lacks a mechanism for some subsection')
+        # the stress test's slip (2026-12-21, the user's request; Build's -Dslip, the notebook's STRESS_SLIP): 'unit' 1 m on
+        # every source subsection; 'area' each model's sources by the average slip of a rupture of their area (areas: the
+        # same csv as the conserved probability's), the receivers' sums scaled (common.receiver_sums), so the test's
+        # threshold and the ranking are in MPa of that slip
+        if slip not in ('unit', 'area'):
+            raise ValueError(f"slip must be 'unit' or 'area': {slip}")
+        self.slip_area = None
+        if slip == 'area':
+            if self.pcons:
+                raise ValueError("slip 'area' with the conserved probability is not supported (its own slip would apply twice)")
+            if areas is None:
+                raise ValueError("slip 'area' needs the areas file (section_areas.write_areas)")
+            with open(areas) as f:
+                f.readline()
+                self.slip_area = [float(l.split(',')[1]) for l in f if l.strip()]
+            if len(self.slip_area) != W.n:
+                raise ValueError(f'areas: {len(self.slip_area)} rows for {W.n} subsections')
         if self.pcons:
             if connection != 'bestpair':
                 raise ValueError("the conserved probability needs connection 'bestpair'")
@@ -562,15 +579,15 @@ class Reference:
         ('cff'), or the larger of the median shear and the median unclamping ('shear_or_unclamping'); None if a receiver
         has no stiffness."""
         if self.rule == 'cff':
-            return pooled_median(self.stiff, j, sources, self.nmu, self.wt)
-        r = shear_unclamp_medians(self.stiff, j, sources)
+            return pooled_median(self.stiff, j, sources, self.nmu, self.wt, self.slip_area)
+        r = shear_unclamp_medians(self.stiff, j, sources, self.slip_area)
         return None if r is None else max(r)
 
     def pair_score(self, r, path):
         """A landing's score with receivers r after path: min(model 1, model 2) ('cff', 'shear_or_unclamping'), or the
         cff_01 score; None if a receiver has no stiffness; -inf without a model 2 (fails)."""
         if self.rule == 'cff_01':
-            return cff01_score(self.stiff, r, path, self.nmu)
+            return cff01_score(self.stiff, r, path, self.nmu, self.slip_area)
         m1 = self.score(r, path)
         if m1 is None:
             return None
@@ -611,7 +628,7 @@ class Reference:
                 ve[e] = m1 if min(m1, m2) >= self.thr else None
             else:
                 p = self.pair_score(r, path)
-                ve[e] = pooled_median(self.stiff, r, path, self.nmu, self.wt) if p is not None and p >= self.thr else None
+                ve[e] = pooled_median(self.stiff, r, path, self.nmu, self.wt, self.slip_area) if p is not None and p >= self.thr else None
         for e in (0, 1):
             if e in has and e not in ve and (1 - e) in ve and self.run_of(j, e) == self.run_of(j, 1 - e):
                 ve[e] = ve[1 - e]
@@ -790,7 +807,7 @@ class Reference:
                     or not self.fits(cum, dm, s):
                 continue
             jl.setdefault(W.parent[j], j)
-            jv[W.parent[j]] = max(pooled_median(self.stiff, self.run_of(j, ee), path, self.nmu, self.wt)
+            jv[W.parent[j]] = max(pooled_median(self.stiff, self.run_of(j, ee), path, self.nmu, self.wt, self.slip_area)
                                   for jj, ee, _, _ in plan[s] if jj == j)
         vc = None
         nx = W.next[s] if d == 0 else W.prev[s]
@@ -798,7 +815,7 @@ class Reference:
             r = self.run_of(nx, d)
             p = self.pair_score(r, path)
             if p is not None and p >= self.thr:
-                vc = pooled_median(self.stiff, r, path, self.nmu, self.wt)
+                vc = pooled_median(self.stiff, r, path, self.nmu, self.wt, self.slip_area)
         return jv, vc, {p: (j, jv[p]) for p, j in jl.items()}
 
     def explore(self, path, dirs, visited, s, d, clen, plan, cum, hist=(), pc=1.0):
@@ -873,7 +890,7 @@ class Reference:
                 self.counts['tests'] += 1
                 r = self.run_of(j, e)
                 if self.rule == 'cff_01':
-                    v = cff01_score(self.stiff, r, path, self.nmu)
+                    v = cff01_score(self.stiff, r, path, self.nmu, self.slip_area)
                     if v < self.thr:
                         continue
                 else:
@@ -917,7 +934,7 @@ def main():
     ap.add_argument('--widths', default=None, help='the width rule: a csv of id,width_km (section_areas.write_widths)')
     ap.add_argument('--width-mode', default='total', help='the width rule: total (default) or single')
     ap.add_argument('--prob', default='relative', help="the probability: relative (default) or conserved (Build's arg 28)")
-    ap.add_argument('--areas', default=None, help='conserved: a csv of id,area_km2 (section_areas.write_areas)')
+    ap.add_argument('--areas', default=None, help='conserved, or --slip area: a csv of id,area_km2 (section_areas.write_areas)')
     ap.add_argument('--pm0', type=float, default=0.87); ap.add_argument('--pdsig', type=float, default=8.75)
     ap.add_argument('--pnodes', default=None, help='conserved: a csv of node,M0_MPa,dsig_MPa,weight (in place of --pm0, --pdsig)')
     ap.add_argument('--posterior', default=None, help='empirical: a csv of param,lambda,weight (empirical_posterior.py)')
@@ -930,6 +947,8 @@ def main():
     ap.add_argument('--gaps-strike-slip-only', action='store_true', help='empirical: the rule before 2026-12-19 (a dip-slip jump charged LAM_DS whole, gap or step)')
     ap.add_argument('--jump-points', default='edge_midpoints', choices=('upper_edge_ends', 'edge_midpoints'),
                     help="the jump tests' points (Build's -Djumppoints; 2026-12-20): upper_edge_ends (the notebook's) or edge_midpoints (before)")
+    ap.add_argument('--slip', default='unit', choices=('unit', 'area'),
+                    help="the stress test's slip (Build's -Dslip; 2026-12-21): unit (1 m) or area (each model's sources by the average slip of a rupture of their area; needs --areas)")
     ap.add_argument('--maxpath', type=float, default=None, help="the largest angle between the jump vector and the pre-jump direction (Build's -Dmaxpath; default 90 under upper_edge_ends, --turn under edge_midpoints)")
     a = ap.parse_args()
     t0 = time.time()
@@ -940,7 +959,7 @@ def main():
                   prob=a.prob, areas=a.areas, pm0=a.pm0, pdsig=a.pdsig, pnodes=a.pnodes, posterior=a.posterior, plam=a.plam,
                   jumps_on_traces=not a.jumps_3d, ds_bend_charged=a.ds_bend_charged,
                   gaps_any_mechanism=not a.gaps_strike_slip_only, runlen={None: 0, 'jump': 1, 'total': 2}[a.runlen],
-                  jump_points=a.jump_points, maxpath=a.maxpath).run()
+                  jump_points=a.jump_points, maxpath=a.maxpath, slip=a.slip).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

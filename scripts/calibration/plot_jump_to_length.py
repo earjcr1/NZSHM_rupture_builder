@@ -1,5 +1,5 @@
 """The README's figure of the jump-to-length penalty h(x) (2026-12-19): h for strike-slip and dip-slip ruptures against
-Biasi & Wesnousky's (2016) ruptures with a jump (jump_to_length.py, bw2016_events.csv), with the retired ratio cap.
+Biasi & Wesnousky's (2016) ruptures with a jump (jump_to_length.py, bw2016_events.csv).
 
     python plot_jump_to_length.py OUT_DIR       writes OUT_DIR/jump_to_length_h.png"""
 import math, os, sys
@@ -23,10 +23,6 @@ def main(out_dir):
     fig = plt.figure(figsize=(12.5, 6.4), dpi=130)
     ax = fig.add_axes([0.07, 0.17, 0.60, 0.72])
     xs = np.logspace(np.log10(0.004), np.log10(12), 600)
-    ax.axvspan(1, 12, color='#f3f4f6', zorder=0, lw=0)
-    ax.axvline(1, color=MUTED, lw=1.2, ls=(0, (5, 3)), zorder=1)
-    ax.text(1.12, 1.45, 'shaded: beyond the retired\nratio cap, which left out\nevery rupture with R > L', fontsize=8.5,
-            color=MUTED, va='top', ha='left', zorder=6)
     for c, mk in (('SS', 'o'), ('DS', '^')):
         ax.plot(xs, np.exp(log_h1(xs, f[c])), color=COL[c], lw=2.2, zorder=3,
                 label=f'h, {NAME[c]} (lognormal fit, n = {f[c]["n"]})')

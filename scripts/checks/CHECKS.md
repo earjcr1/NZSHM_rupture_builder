@@ -11,6 +11,7 @@ run folder. Run them from this folder (`scripts/checks/`) with the notebook's Py
 | After changing `Build.java`, `Stiff.java`, the geometry code or a rule | `the_works.py RUN_DIR` on a fresh run | ~60-90 min |
 | Quick look after a small change | `the_works.py RUN_DIR --quick` | ~3 min |
 | After changing an approximation (`SOURCE_RADIUS_KM`, the friction grid) or the stiffness cache | `audit.py RUN_DIR` | ~10 min |
+| After changing the geometry code, `Stiff.java`, the fault sections or a convention | `principles.py RUN_DIR` | ~5 min (`--skip-build`: ~3) |
 
 `RUN_DIR` must be a run made with labeled caches (since 2026-12-07): its `settings.json` names the caches it read, and
 the checks read the same ones.
@@ -172,16 +173,38 @@ the rules, the audit asks whether the rules hold up.
   beyond it, Stiff is rerun with every source (2,000 km) and the switch rescored: how far the scores move, and whether a
   decision flips. Also checks Stiff reproduces the cached pairs exactly.
 - (B, the cap's friction grid, and `StiffCapProbe.java` went with the patch-pair cap on 2026-12-08.)
-- C. Consistency: Stiff's constants (and that it stores raw sums, no cap) as the stiffness cache and README.md state them; Build's friction grid and
-  guards; the run's settings; the caches cover what the run needs; how sharply `MAPPING_TOL_KM` separates the edge gaps.
 - D. Margins: how many decisions lie close enough to the threshold for A to flip them.
-- E. Position (2026-12-15): three synthetic fault pairs (a 2 km collinear gap, a 1 km releasing step, a 3 km
-  restraining step with a 2 km gap) placed at nine points over the fault model's extent, with pin faults at its corners
-  so that Stiff picks the run's UTM zone: each receiver subsection's score must agree across the nine to within 3%.
-  OpenSHA orients patches by geographic strike in a single UTM zone; before Stiff's grid-north correction the same
-  pairs differed by 17-37% over NZ, after it by 0.5% (~10 s).
+- (C, consistency, and E, position, moved to `principles.py` on 2026-12-21.)
 
-**`the_works.py RUN_DIR [--quick]`: all of the above,** with one summary in `RUN_DIR/the_works_report.txt`. It compiles
+**`principles.py RUN_DIR [--skip-build] [--keep DIR]`: do the inputs mean what each reader assumes, and do the results
+depend only on what they should?** (2026-12-21; takes in the audit's old parts C and E.) Writes
+`RUN_DIR/principles_report.txt`. Five parts:
+1. Shared inputs and conventions: an inventory of every file Build reads (writer, frame, units; a reader not in it, or
+   a file missing, is flagged); Stiff's constants as the cache states them; the run's settings; coverage (stiffness for
+   every candidate landing, a Kagan angle for every pair); the frames (traces.csv against Geom2's frame recomputed;
+   the frame's lengths, turns and jump angles against the sphere; true against grid north; UTM's scale; how far
+   kagan_pairs.py's local frames differ); the fault model's conventions (the right-hand rule, one dip and rake per
+   section, ordering, OpenSHA's dip and rake against the geojson's, upper depths).
+2. Invariance of the stresses, on synthetic faults: a. position (the audit's E); b. four pairs turned, mirrored,
+   re-described and given left-hand traces (the receiver's stresses must not change); c. reciprocity (Betti).
+3. Invariance of the geometry caches and of Build: the Kaikoura subset with its own caches, relabelled, moved 4° west
+   and turned 50°, each through the whole pipeline (Geom to Build, both jump-point rules); and the run's caches.
+4. Known answers: the antiplane solution beside and below a long strike-slip fault; plane strain (two edge
+   dislocations) at the end of a 200 km deep one; a thrust's continuation along strike loaded.
+5. Spec against code: Build's friction-grid guards, README.md's statement of Stiff's constants; decisions near fixed
+   thresholds (edge gaps, contacts, trace distances, Kagan angles, Build's jump tests within 10° of a limit, and the
+   reversal symmetry of the jump tests).
+
+It found, on its first run (2026-12-21), that OpenSHA's stiffness patches ignore DipDir: `SubSectStiffnessCalculator.
+buildPatch` gives each patch the strike of the surface along the trace, in the order of its points, and dips it to
+that direction's right (only the patch centre honours DipDir). The NZ fault model's traces run either way round
+(DipDir as the CFM gives it), so 1,142 dipping subsections in 292 fault sections had patches mirrored about their
+centres (2b: a left-hand trace changed the stresses by 40-57%). Stiff now turns them (`Stiff.java`, 2026-12-21; a new
+stiffness cache, `code-0beacef2`). Other notes: OpenSHA's sphere-and-ellipsoid placement moves a turned pair's stresses
+by up to 2.5%; OpenSHA's 3D distance depends on a pair's order (up to 343 m); a rupture's P can change many-fold when
+a small change lets the walk build it the other way round.
+
+**`the_works.py RUN_DIR [--quick]`: all of the above** (principles too, since 2026-12-21), with one summary in `RUN_DIR/the_works_report.txt`. It compiles
 `Build.java` afresh into a temporary folder for the differential part (`scripts/classes` is only as
 fresh as the notebook's last compile; on 2026-12-08 a stale copy there made the works test the morning's Build).
 
