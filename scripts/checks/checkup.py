@@ -583,7 +583,9 @@ def check_jump_to_length(run, t, n, P, R, Lt, buf, off, say, bad):
                        f'thinning.npz jl_fit\'s (n {fit[c]["n"]}, mu {fit[c]["mu"]:.9f}, sigma {fit[c]["sigma"]:.9f})')
     st = run_settings(run)
     rake = np.array([f['properties']['Rake'] for f in json.load(open(st['fault_sections']))['features']], float)
-    w = _mean_per_rupture(buf, off, np.cos(rake * math.pi / 180.0) ** 2)
+    # the strike-slip share (2026-12-22, settings.json's STRIKE_SLIP_SHARE): 'component' |cos| / (|cos| + |sin|), 'cos2' before
+    cr, sr = np.abs(np.cos(rake * math.pi / 180.0)), np.abs(np.sin(rake * math.pi / 180.0))
+    w = _mean_per_rupture(buf, off, cr ** 2 if st['w_share'] == 'cos2' else cr / (cr + sr))
     x = R.astype(np.float64) / 1000.0 / Lt
     lh = np.zeros(n); j = x > 0
     for c, wc in (('SS', w[j]), ('DS', 1.0 - w[j])):
@@ -1301,7 +1303,8 @@ def main():
         old_gaps = '- w g d/lamGap' in log   # before 2026-12-19: a dip-slip jump charged lamDS whole, gap or step
         expect.append(('probability: empirical: each step\'s q = exp(-w (1 - g) d/lamSS - w g d/lamGap - (1 - w) d/lamDS - A/lamBend), '
                        if old_gaps else 'probability: empirical: each step\'s q = exp(-w (1 - g) d/lamSS - g d/lamGap - (1 - w) (1 - g) d/lamDS - '
-                       'A/lamBend), ') + 'w = cos^2(rake) of the departing subsection' if gaps else   # before 2026-12-17: gaps charged as steps, bends w A
+                       'A/lamBend), ') + ('w = cos^2(rake) of the departing subsection' if st['w_share'] == 'cos2' else
+                                          'w = |cos(rake)| / (|cos(rake)| + |sin(rake)|) of the departing subsection') if gaps else   # before 2026-12-17: gaps charged as steps, bends w A
                       'probability: empirical: each step\'s q = exp(-w d/lamSS - (1 - w) d/lamDS - w A/lamBend), w = cos^2(rake) '
                       'of the departing subsection')
         expect.append('its mean over the length scales\' posterior (prob_posterior.csv:')
@@ -1369,7 +1372,7 @@ def main():
                     jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
                     gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
                     runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'),
-                    ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'))
+                    ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'])
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',

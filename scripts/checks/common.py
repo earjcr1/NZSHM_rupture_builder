@@ -381,6 +381,8 @@ def run_settings(run_dir):
                 bend_tol=k.get('BEND_TOL'),   # (2026-12-21) Build's -Dbendtol: 'mapping', turns within the mapping error not charged (None: every turn)
                 # (2026-12-21) Build's -Ddscap: the dip-slip cap, km (None: off), and its exact 3D distances, written in the run folder
                 ds_cap=k.get('DS_MAX_3D_KM'),
+                # (2026-12-22) the strike-slip share w: 'component' (fixed rule STRIKE_SLIP_SHARE), 'cos2' before it
+                w_share=f.get('STRIKE_SLIP_SHARE') or 'cos2',
                 ds_exact=os.path.join(run_dir, 'ds_cap_exact_dist3.csv') if k.get('DS_MAX_3D_KM') else None,
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],

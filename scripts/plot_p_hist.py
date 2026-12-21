@@ -17,7 +17,7 @@ import numba as nb
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calibration'))
-from thinning import read_bin, parse, offsets, per_rupture, scalar_tables, jumps_on_traces
+from thinning import read_bin, parse, offsets, per_rupture, scalar_tables, jumps_on_traces, ss_share, ss_share_form
 from plot_mfd import fmt_cut
 
 DX = 0.1                                       # bin width, decades of P
@@ -44,7 +44,7 @@ def _complete(buf):
 
 @nb.njit(cache=True)
 def _ss_share(buf, so, w):
-    """Each rupture's mean of w over its subsections (w = cos^2 rake: its strike-slip share)."""
+    """Each rupture's mean of w over its subsections (w its strike-slip share, thinning.ss_share)."""
     N = len(so) - 1; out = np.empty(N)
     for r in range(N):
         k0 = so[r] + r; m = buf[k0]; s = 0.0
@@ -71,14 +71,14 @@ def _ph(P, R_m, Lt, ss, fit):
     return P * np.exp(log_h(R_m.astype(np.int32) / 1000.0 / Lt, ss, fit))
 
 
-def whole_build(src, geom, fs, tol, fit, floor, on_traces):
+def whole_build(src, geom, fs, tol, fit, floor, on_traces, form='cos2'):
     """The whole build's histogram of log10 P (P h) and its sums of P (P h): all, and below the floor (Build's P <= floor;
     none without one), read in chunks from src's ruptures_all.bin and ruptures_all_relp.bin (src: the run's folder
     before the floor, or its build_full/ after it)."""
     full = src
     tab = scalar_tables(geom, fs, tol, on_traces)
     rake = np.array([f['properties']['Rake'] for f in json.load(open(fs))['features']], float)
-    w = np.cos(np.radians(rake)) ** 2
+    w = ss_share(rake, form)   # (form: the run's STRIKE_SLIP_SHARE, 2026-12-22)
     hist = np.zeros(len(EDGES) - 1, np.int64); S = {'all': [], 'below': [], 'build_below': []}; nr = nbelow = 0
     carry = np.zeros(0, np.int16)
     with open(os.path.join(full, 'ruptures_all.bin'), 'rb') as fb, open(os.path.join(full, 'ruptures_all_relp.bin'), 'rb') as fp:
@@ -118,7 +118,7 @@ def summarise(run_dir, geom_dir, fault_sections, tol, fit, floor, src=None):
     t0 = time.time()
     if isinstance(fit, str):
         fit = json.load(open(fit))
-    W = whole_build(src or run_dir, geom_dir, fault_sections, tol, fit, floor, jumps_on_traces(run_dir))
+    W = whole_build(src or run_dir, geom_dir, fault_sections, tol, fit, floor, jumps_on_traces(run_dir), ss_share_form(run_dir))
     np.savez(os.path.join(run_dir, 'p_hist.npz'), key=_key(floor, fit, tol), edges=EDGES, **W)
     print(f'the whole build by P: {W["n"]:,} ruptures, sum of P {W["sum_all"]:,.2f}'
           + (f'; {W["n_below"]:,} with Build\'s P <= {floor:g}, their P {W["sum_below"]:.4g}' if floor is not None else '')
@@ -148,7 +148,7 @@ def plot_p_hist(run_dir, geom_dir, fault_sections, out=None, title=None, others=
     if len(so) != n + 1 or len(z['R_m']) != n:
         raise RuntimeError(f'{run_dir}: ruptures_all.bin, its P and scalars_all.npz disagree')
     rake = np.array([f['properties']['Rake'] for f in json.load(open(fault_sections))['features']], float)
-    ss = np.add.reduceat(np.cos(np.radians(rake))[S] ** 2, so[:-1]) / np.diff(so); del S
+    ss = np.add.reduceat(ss_share(rake, ss_share_form(run_dir))[S], so[:-1]) / np.diff(so); del S
     Ph = _ph(P, z['R_m'], z['length_km'], ss, fit); lp = np.log10(Ph)
     runs = [(float(tmain['cut']), tmain, True)] + [(float(np.load(f)['cut']), np.load(f), False) for f in others or []]
     runs = sorted({x: (x, t, m) for x, t, m in runs}.values(), key=lambda r: r[0])

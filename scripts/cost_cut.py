@@ -14,7 +14,8 @@ costs P (1 - J): the probability it holds, times how far the other is from it (t
    the user's choice, in place of the filter): each rupture's P times h(x), x = R / L its total jump over its on-fault
    length, h fitted to Biasi & Wesnousky's (2016) ruptures (calibration/jump_to_length.py, which writes FIT_JSON): 1 up
    to the median ratio, then falling (0.015 strike-slip, 0.11 dip-slip at x = 1), blended in logs by the rupture's mean
-   cos^2(rake). From here on P means P h: the order, the floor and the costs. Build's P is unchanged.
+   strike-slip share (thinning.ss_share, settings.json's STRIKE_SLIP_SHARE: |cos| / (|cos| + |sin|) of the rake from
+   2026-12-22, cos^2 before). From here on P means P h: the order, the floor and the costs. Build's P is unchanged.
 2. The order: P, highest first; equal P by total jump R in cells of round(sqrt(2) MAPPING_TOL_KM) metres (212 m), the
    lowest first; then by a hash of the rupture's subsections. Nothing depends on the order the build wrote.
 3. The thinning (--max-drop-cost x), of the ruptures that pass the filter: in that order, a rupture with P > x is kept
@@ -56,7 +57,7 @@ import numpy as np
 import numba as nb
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from thinning import (read_bin, offsets, parse, scalars, jumps_on_traces, gather, prob_name, read_relp, ratio_ok, rupture_weights, hashes,
+from thinning import (ss_share, ss_share_form, read_bin, offsets, parse, scalars, jumps_on_traces, gather, prob_name, read_relp, ratio_ok, rupture_weights, hashes,
                       jump_brackets)
 
 
@@ -244,7 +245,7 @@ def main():
         from jump_to_length import log_h
         jl = open(a.jump_to_length).read(); fit = json.loads(jl)
         rake = np.array([f['properties']['Rake'] for f in json.load(open(a.fault_sections))['features']], float)
-        ss = np.add.reduceat(np.cos(np.radians(rake))[S] ** 2, so[:-1]) / np.diff(so)   # strike-slip share per rupture
+        ss = np.add.reduceat(ss_share(rake, ss_share_form(a.run))[S], so[:-1]) / np.diff(so)   # strike-slip share per rupture (2026-12-22: the run's STRIKE_SLIP_SHARE)
         x_ = R.astype(np.int32) / 1000.0 / Lt          # as scalars_all.npz keeps them (R_m in whole metres)
         lh = log_h(x_, ss, fit); nh = int((lh < math.log1p(-1e-9)).sum())   # h < 1 - 1e-9: not rounding
         P0 = P; P = P * np.exp(lh)

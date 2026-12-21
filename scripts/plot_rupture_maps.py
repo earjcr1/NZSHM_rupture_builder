@@ -22,7 +22,7 @@ import numba as nb
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, 'checks'), os.path.join(HERE, 'calibration')]
-from thinning import read_bin, parse, offsets, jumps_on_traces
+from thinning import read_bin, parse, offsets, jumps_on_traces, ss_share, ss_share_form
 
 FCOL = ['#0072B2', '#E69F00', '#009E73', '#CC79A7', '#56B4E9', '#D55E00']   # Okabe-Ito, a fixed order: the path's faults
 INK, MUTED, FAINT = '#1f2328', '#59636e', '#c9ced6'
@@ -81,10 +81,10 @@ class Run:
         self.trace = [np.array(f['geometry']['coordinates'], float)[:, :2] for f in fs]       # lon, lat
         jl = str(self.T['jl_fit']) if 'jl_fit' in self.T.files else ''
         self.H = np.ones(n)
-        if jl:            # h(x) as the thinning applied it: x = R / L, blended in logs by the mean cos^2(rake)
+        if jl:            # h(x) as the thinning applied it: x = R / L, blended in logs by the mean strike-slip share (the run's)
             from jump_to_length import log_h
             so2, S = parse(self.buf)
-            ss = np.add.reduceat(np.cos(np.radians(self.rake))[S] ** 2, so2[:-1]) / np.diff(so2); del S
+            ss = np.add.reduceat(ss_share(self.rake, ss_share_form(run))[S], so2[:-1]) / np.diff(so2); del S
             k = self.kept
             self.H[k] = np.exp(log_h(z['R_m'][k].astype(np.int32) / 1000.0 / self.L[k], ss[k], json.loads(jl)))
         self.has_h = bool(jl)

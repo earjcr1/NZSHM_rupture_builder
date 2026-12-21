@@ -28,7 +28,9 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
                prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None, slip='unit',
-               pfloor=None, bendtol=None, dscap=None)
+               pfloor=None, bendtol=None, dscap=None, wshare=None)
+# wshare (2026-12-22): Build's -Dwshare, the strike-slip share w of the rake (None: not passed, Build's default 'component',
+# |cos| / (|cos| + |sin|)); 'cos2', cos^2(rake), the rule before
 # dscap (2026-12-21): Build's -Ddscap, the dip-slip cap in km (None: off): beyond it in 3D a jump's dip-slip part cannot
 # happen, steps and gaps alike (q its strike-slip q times w; rake +-90 no candidate), with -Ddscapexact the exact 3D
 # distances near the cap (exact_dist3.py, written into the temporary folder per cap)
@@ -169,6 +171,10 @@ CASES = [
     # and the rake-90 ones left out; with the posterior, pruning (prune_exact too), free bends, dip-slip bends as a mixture
     # (X_BEND_SS compared), edge midpoints, and the 15 km of the notebook on the 100 km Kaikoura reach
     ('empirical, dip-slip cap 5', 'wellington', dict(prob='empirical', dscap=5.0)),
+    # the strike-slip share cos^2(rake) (2026-12-22, Build's -Dwshare=cos2: the rule before the component share), with
+    # and without the cap
+    ('empirical, posterior, strike-slip share cos^2', 'wellington', dict(prob='empirical', post=1, wshare='cos2')),
+    ('kaikoura empirical, posterior, strike-slip share cos^2, dip-slip cap 15, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, wshare='cos2', dscap=15.0, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('empirical, posterior, dip-slip cap 3, pruned at 0.01, bends within the mapping error free, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, dscap=3.0, pfloor=0.01, bendtol='mapping', minper=1, thr=0.01)),
     ('empirical, dip-slip cap 5, dip-slip bends 0.3 charged, edge midpoints, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', dscap=5.0, dsb=0.3, jpts='edge_midpoints', selectall=1, cumjump=8.0, kagan=90.0, thr=0.01)),
     ('lower NI empirical, posterior, dip-slip cap 8 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, dscap=8.0, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
@@ -308,7 +314,7 @@ def ds_exact_file(work, tmp, cap):
 
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None, mem='8g'):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]))}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]))}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -460,7 +466,8 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None,
         ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb'], runlen=int(cfg['runlen']),
         jump_points=cfg['jpts'], maxpath=cfg['maxpath'], slip=cfg['slip'], pfloor=cfg['pfloor'], bend_tol=cfg['bendtol'],
-        ds_cap=cfg['dscap'], ds_exact=ds_exact_file(work, tmp, float(cfg['dscap'])) if cfg['dscap'] else None).run()
+        ds_cap=cfg['dscap'], ds_exact=ds_exact_file(work, tmp, float(cfg['dscap'])) if cfg['dscap'] else None,
+        w_share=cfg['wshare'] or 'component').run()
 
 
 def prune_exact(pruned, full, floor):

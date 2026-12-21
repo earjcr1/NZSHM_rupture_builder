@@ -60,6 +60,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from section_areas import section_areas
 
 
+def ss_share(rake_deg, form='component'):
+    """Each subsection's strike-slip share w from its rake (degrees), as the empirical P and h(x)'s mechanism blend take
+    it: 'component' (2026-12-22, the user's choice), |cos rake| / (|cos rake| + |sin rake|), the slip vector's strike-slip
+    component over the sum of its two components; 'cos2' (2026-12-16 to 12-22), cos^2(rake)."""
+    r = np.radians(np.asarray(rake_deg, float))
+    if form == 'cos2':
+        return np.cos(r) ** 2
+    if form != 'component':
+        raise ValueError(f"strike-slip share {form!r}: 'component' or 'cos2'")
+    c, s = np.abs(np.cos(r)), np.abs(np.sin(r))
+    return c / (c + s)
+
+
+def ss_share_form(run_dir):
+    """A run's strike-slip share: settings.json's fixed rule STRIKE_SLIP_SHARE ('component' from 2026-12-22); 'cos2' for a
+    run from before it."""
+    import json
+    return json.load(open(os.path.join(run_dir, 'settings.json')))['fixed_rules'].get('STRIKE_SLIP_SHARE') or 'cos2'
+
+
 # ---- reading ----
 def read_bin(path):
     buf = np.fromfile(path, dtype=np.int16); buf.byteswap(inplace=True)   # big-endian on disk

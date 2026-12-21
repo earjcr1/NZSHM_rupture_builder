@@ -5,7 +5,7 @@ the tails extrapolated, the uncertainty propagated; no stress model).
 
 The model (Build.java's EMPIRICAL PROBABILITY): each step of a rupture passes with
     q = exp(-w (1 - g) d / LAM_SS - g d / LAM_GAP - (1 - w) (1 - g) d / LAM_DS - A / LAM_BEND),
-w = cos^2(rake) of the departing subsection (its strike-slip share), d the jump distance on the fault traces (km;
+w the departing subsection's strike-slip share (|cos rake| / (|cos rake| + |sin rake|) from 2026-12-22; cos^2 before), d the jump distance on the fault traces (km;
 2026-12-18, the user's choice, as Biasi & Wesnousky and Rodriguez Padilla et al. measured theirs: the closest approach of
 the two subsections' surface traces in map view, 0 within the mapping tolerance; before, OpenSHA's 3D surface distance; 0
 along a fault), g the jump's gap share (2026-12-17, the user's choice: steps and gaps apart, blended by angle): cos^2 of the

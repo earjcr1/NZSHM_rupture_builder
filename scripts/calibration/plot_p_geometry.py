@@ -191,11 +191,11 @@ def geometry(out):
     trace(ax, [0, 6.5], [1.5, 1.5], rup=(0, 2), mech='N', side=-1); trace(ax, [3.5, 10], [4.5, 4.5], rup='all', mech='N', side=-1)
     travel(ax, 1, 2.1); ax.plot([5, 6.5], [1.5, 1.5], color=FAULT, lw=2.4, zorder=3.5)
     jump(ax, (4.85, 1.5), (4.85, 4.5), COL['lam_ss_km']); jump(ax, (5.15, 1.5), (5.15, 4.5), COL['lam_ds_km'])
-    label(ax, 5.4, 2.9, 'd = 3 km'); label(ax, 7.3, 1.9, 'rake 45°:\nw = cos² rake = 0.5', col=MUTED, fontsize=9)
+    label(ax, 5.4, 2.9, 'd = 3 km'); label(ax, 7.3, 1.9, 'rake 45°:\nw = 0.5', col=MUTED, fontsize=9)
     m = q_stats({'lam_ss_km': 1.5, 'lam_ds_km': 1.5})
     caption(ax, [('q = exp(−w d / λ_SS − (1 − w) d / λ_DS)', TXT, True), (pfmt(*m), TXT, False),
-                 ('w: the departing subsection\'s strike-slip share;', MUTED, False),
-                 ('bends charged A / λ_BEND, as any. NZ: 49% oblique, w ≈ 0.12 or 0.88', MUTED, False)])
+                 ('w: the departing subsection\'s strike-slip share, |cos| / (|cos| + |sin|) of the rake;', MUTED, False),
+                 ('bends charged A / λ_BEND, as any. NZ: 49% oblique, w ≈ 0.27 or 0.73', MUTED, False)])
 
     # 8. mechanism change
     ax = axs[7]; panel(ax, '8. Change of mechanism')

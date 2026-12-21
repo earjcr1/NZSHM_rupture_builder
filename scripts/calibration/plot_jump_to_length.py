@@ -51,7 +51,7 @@ def main(out_dir):
                  fontsize=11.5, color=INK, loc='left', pad=10)
     fig.text(0.07, 0.015, 'h = min(1, 2 S(x)), S the predictive chance of a ratio x or more (lognormal in x, Student t '
              'with n − 1 degrees of freedom): no penalty below the median ratio.\nA rupture\'s h blends the two in logs by '
-             'its mean cos²(rake). x for B&W: the gaps and steps crossed over the rupture length less its gaps; for the '
+             'its mean strike-slip share w. x for B&W: the gaps and steps crossed over the rupture length less its gaps; for the '
              'model:\nthe total jump on the traces over the summed subsection lengths. Drawn by '
              'scripts/calibration/plot_jump_to_length.py.', fontsize=7.8, color=MUTED)
     out = os.path.join(out_dir, 'jump_to_length_h.png')

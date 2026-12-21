@@ -17,7 +17,7 @@ jumps between a fault model's faults.
     h_c(x) = min(1, 2 S_c(x)),   S_c(x) = Pr(t_(n-1) >= (ln x - mu) / (sigma sqrt(1 + 1/n))),
 the predictive exceedance of the fit (Student t with n - 1 degrees of freedom), doubled and capped: 1 (no penalty) up to
 the median ratio (strike-slip 0.049, dip-slip 0.18), then falling (at x = 1, 0.015 strike-slip and 0.11 dip-slip; at 6,
-2.6e-4 and 2.6e-3). A rupture blends the two in logs by its strike-slip share w, the mean of cos^2(rake) over its
+2.6e-4 and 2.6e-3). A rupture blends the two in logs by its strike-slip share w, the mean of thinning.ss_share (2026-12-22) over its
 subsections: ln h = w ln h_SS + (1 - w) ln h_DS. A rupture without a jump (R = 0) has h = 1.
 
 The thinning (scripts/cost_cut.py --jump-to-length FIT_JSON) takes P h in place of Build's P throughout: the order, the
@@ -62,7 +62,7 @@ def write_fit(path, events_path=EVENTS):
     """The fit as the thinning reads it (cost_cut.py --jump-to-length): JSON"""
     f = fit(events_path)
     json.dump(dict(form='h = min(1, 2 S(x)), S the Student t (n - 1 dof) exceedance of (ln x - mu) / (sigma sqrt(1 + 1/n)); '
-                        'ln h = w ln h_SS + (1 - w) ln h_DS, w the mean cos^2(rake) over the subsections; h = 1 at x = 0',
+                        'ln h = w ln h_SS + (1 - w) ln h_DS, w the mean strike-slip share over the subsections (the run\'s STRIKE_SLIP_SHARE); h = 1 at x = 0',
                    data='Biasi & Wesnousky (2016) Tables 1-2, the ruptures with a gap or step crossed (bw2016_events.csv)',
                    **f), open(path, 'w'), indent=1)
     return path

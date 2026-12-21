@@ -23,7 +23,7 @@ import numpy as np
 import numba as nb
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from thinning import read_bin, parse
+from thinning import read_bin, parse, ss_share, ss_share_form
 from section_areas import section_areas
 from plot_p_hist import EDGES, DX, INK, INK2, GRIDC, AXC, LEFT, SHADE, shades, jl_fit, _ph, _key, pruned_at
 from plot_mfd import fmt_cut
@@ -128,7 +128,7 @@ def plot_cost_hist(run_dir, fault_sections, out=None, title=None, others=None, t
         raise RuntimeError(f'{run_dir}: ruptures_all.bin, its P and scalars_all.npz disagree')
     fs = json.load(open(fault_sections))['features']; nsub = len(fs)
     rake = np.array([f['properties']['Rake'] for f in fs], float)
-    ss = np.add.reduceat(np.cos(np.radians(rake))[S] ** 2, so[:-1]) / np.diff(so)
+    ss = np.add.reduceat(ss_share(rake, ss_share_form(run_dir))[S], so[:-1]) / np.diff(so)   # (the run's STRIKE_SLIP_SHARE, 2026-12-22)
     Ph = _ph(P, z['R_m'], z['length_km'], ss, fit); del ss, z, P
     A = np.array(section_areas(fault_sections), float)
     Aw = np.add.reduceat(A[S], so[:-1])

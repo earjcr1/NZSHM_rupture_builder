@@ -99,7 +99,7 @@ INVENTORY = [
     ('traces.csv', 'geometry', 'Geom2.java', ['Build.java', 'common.py'],
      "geom2.csv's frame, map view: trace ends (upper-edge jump points, gap shares, bends)"),
     ('mech.csv', 'geometry', 'kagan_pairs.py', ['Build.java', 'reference_build.py'],
-     'strike = DipDir - 90 (the right-hand rule assumed), dip, rake (deg): cos^2(rake), the strike-slip share'),
+     'strike = DipDir - 90 (the right-hand rule assumed), dip, rake (deg): the strike-slip share w (|cos| / (|cos| + |sin|), cos^2 before 2026-12-22)'),
     ('kagan.csv', 'geometry', 'kagan_pairs.py', ['Build.java', 'common.py'],
      "deg; each subsection's double couple in its own local frame (north, east, down), compared as if in one"),
     ('contacts.csv', 'geometry', 'exact_geometry.py', ['Build.java', 'common.py'],

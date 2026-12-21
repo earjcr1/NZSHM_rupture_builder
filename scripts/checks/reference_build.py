@@ -48,7 +48,7 @@ class Reference:
                  selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
                  gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
-                 bend_tol=None, ds_cap=None, ds_exact=None):
+                 bend_tol=None, ds_cap=None, ds_exact=None, w_share='component'):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -235,8 +235,8 @@ class Reference:
         # the empirical probability (Build's arg 28 'empirical', 2026-12-16; 'bestpair'): each step (every subsection
         # boundary the path crosses, along its first fault too) adds to the path's exposures X_SS += w (1 - g) d,
         # X_DS += (1 - w) (1 - g) d, X_BEND += A (every mechanism's bends, 2026-12-17), X_GAP += g d (every mechanism's
-        # gaps, 2026-12-19; gaps_any_mechanism False: the rule before, X_DS += (1 - w) d, X_GAP += w g d) (w = cos^2 of the
-        # departing subsection's rake, d the jump distance in km as the total counts it (jump_m: on the fault traces from
+        # gaps, 2026-12-19; gaps_any_mechanism False: the rule before, X_DS += (1 - w) d, X_GAP += w g d) (w the departing
+        # subsection's strike-slip share, w_share, d the jump distance in km as the total counts it (jump_m: on the fault traces from
         # 2026-12-18, 0 within tol; before, 3D, 0 at a junction); 0 along a fault; A the turn between the directions of travel, degrees; g
         # the jump's gap share, 2026-12-17: cos^2 of the angle between the departing direction of travel and the jump path,
         # 0 from 90 deg: in map view from the leading trace end to the landing's trailing one (jumps_on_traces), or from
@@ -306,10 +306,15 @@ class Reference:
             self.ebc = float(ds_bend_charged)
             self.gap_all = bool(gaps_any_mechanism)
             self.lnf_cache = [{}, {}, {}, {}]
+            # the strike-slip share w (2026-12-22, Build's -Dwshare): 'component' |cos| / (|cos| + |sin|) of the rake, the
+            # slip vector's strike-slip component over the sum of its two; 'cos2' cos^2(rake), before
+            if w_share not in ('component', 'cos2'):
+                raise ValueError(f"w_share {w_share!r}: 'component' or 'cos2'")
+            self.w_share = w_share
             self.wss = [None] * W.n
             for t in read_csv_rows(os.path.join(W.work, 'mech.csv'))[1]:
-                c = math.cos(math.radians(float(t[3])))
-                self.wss[int(t[0])] = c * c
+                r = math.radians(float(t[3])); c = math.cos(r)
+                self.wss[int(t[0])] = c * c if w_share == 'cos2' else abs(c) / (abs(c) + abs(math.sin(r)))
             if any(x is None for x in self.wss):
                 raise ValueError('mech.csv lacks a mechanism for some subsection')
         # the stress test's slip (2026-12-21, the user's request; Build's -Dslip, the notebook's STRESS_SLIP): 'unit' 1 m on
@@ -1028,6 +1033,7 @@ def main():
     ap.add_argument('--bend-tol', default=None, choices=('mapping',), help="empirical: mapping, a turn within the mapping error not charged (Build's -Dbendtol; 2026-12-21)")
     ap.add_argument('--maxpath', type=float, default=None, help="the largest angle between the jump vector and the pre-jump direction (Build's -Dmaxpath; default 90 under upper_edge_ends, --turn under edge_midpoints)")
     ap.add_argument('--ds-cap', type=float, default=None, help="empirical: the dip-slip cap, km (Build's -Ddscap; 2026-12-21): beyond it in 3D a jump passes only as strike-slip, q times w")
+    ap.add_argument('--w-share', default='component', choices=('component', 'cos2'), help="empirical: the strike-slip share w of the rake (Build's -Dwshare; 2026-12-22): component, |cos| / (|cos| + |sin|); cos2 (before)")
     ap.add_argument('--ds-exact', default=None, help="--ds-cap: exact_dist3.py's csv of exact 3D distances near the cap (Build's -Ddscapexact)")
     a = ap.parse_args()
     t0 = time.time()
@@ -1039,7 +1045,7 @@ def main():
                   jumps_on_traces=not a.jumps_3d, ds_bend_charged=a.ds_bend_charged,
                   gaps_any_mechanism=not a.gaps_strike_slip_only, runlen={None: 0, 'jump': 1, 'total': 2}[a.runlen],
                   jump_points=a.jump_points, maxpath=a.maxpath, slip=a.slip, bend_tol=a.bend_tol,
-                  ds_cap=a.ds_cap, ds_exact=a.ds_exact).run()
+                  ds_cap=a.ds_cap, ds_exact=a.ds_exact, w_share=a.w_share).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

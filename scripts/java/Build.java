@@ -89,7 +89,9 @@
 // in place of the relative P (the same _relp.bin). Every step of the walk, each subsection boundary the rupture crosses,
 // passes with
 //   q = exp(-w (1 - g) d/LAM_SS - g d/LAM_GAP - (1 - w) (1 - g) d/LAM_DS - A/LAM_BEND),
-// w = cos^2(rake) of the departing subsection (mech.csv; its strike-slip share), d the jump distance in km on the fault
+// w the departing subsection's strike-slip share (mech.csv's rake; -Dwshare, 2026-12-22: 'component', the user's choice,
+// |cos rake| / (|cos rake| + |sin rake|), the slip vector's strike-slip component over the sum of its two components;
+// 'cos2', cos^2(rake), before), d the jump distance in km on the fault
 // traces (2026-12-18, the user's choice, as Biasi & Wesnousky and Rodriguez Padilla et al. measured their steps and gaps:
 // trace_dist.csv's closest approach of the two subsections' surface traces in map view, 0 within TOL; 0 along a fault: as
 // the total jump counts it (JUMP DISTANCES); before, near.csv's 3D distance, 0 at a junction), g the jump's gap share (2026-12-17, the user's choice: strike-slip steps and
@@ -124,7 +126,7 @@
 // DIP-SLIP CAP (2026-12-21, the user's option DS_MAX_3D_KM; -Ddscap KM, -Ddscapexact CSV): a hard cap standing in for
 // the dip-slip data that are missing beyond ~12 km (B&W's dip-slip steps pass to ~12 km; there are no dip-slip gaps at
 // all, LAM_GAP being strike-slip data). Where the closest 3D approach of a jump's two subsections is over the cap, the
-// jump's dip-slip part cannot happen, its steps and gaps alike: the departing subsection's w = cos^2(rake) is read as
+// jump's dip-slip part cannot happen, its steps and gaps alike: the departing subsection's strike-slip share w is read as
 // the chance it behaves as strike-slip, and beyond the cap only that behaviour propagates. q is the jump's strike-slip q
 // times w: q = w exp(-(1 - g) d/LAM_SS - g d/LAM_GAP - A/LAM_BEND), g the gap share (the user's choice over capping the
 // dip-slip step share (1 - w)(1 - g) alone). w 0 (under 1e-12: rake +-90) is no candidate at all beyond the cap, left
@@ -268,7 +270,8 @@ public class Build {
   static double[][] ELAM = new double[NE][], ELW = new double[NE][];   // per length scale: the posterior's lambdas and ln weights (one row of ln weight 0 without a posterior)
   static double[][] ETAB = new double[NE][]; static final double[] EH = {0.01, 0.01, 0.1, 0.01}, EXMAX = {400, 400, 7200, 400};   // ln f tabulated, its spacing and range
   static final String[] EPAR = {"lam_ss_km", "lam_ds_km", "lam_bend_deg", "lam_gap_km"};
-  static double[] WSS;                  // the empirical probability: each subsection's strike-slip share, cos^2(rake)
+  static double[] WSS;                  // the empirical probability: each subsection's strike-slip share (-Dwshare)
+  static final String WSHARE = System.getProperty("wshare", "component");   // (2026-12-22) 'component' or 'cos2' (before)
   static double[][] TS, TE;             // the empirical probability: each subsection's trace ends, first and last (traces.csv: km east, north)
   static double[][][] candG;        // the empirical probability: per candidate (as candM), the jump's gap share
   static AtomicLong nTests = new AtomicLong(), nPass = new AtomicLong(), nEmit = new AtomicLong(), nImproved = new AtomicLong();
@@ -468,7 +471,7 @@ public class Build {
         StringBuilder sb = new StringBuilder("parameter nodes (M0 MPa, dsig MPa, weight):");
         for (int k=0;k<PK;k++) sb.append(String.format(" (%s, %s, %.6g)", PM0[k], PDSIG[k], PW[k])); System.out.println(sb); } }
     if (PEMP) { setupEmpirical(dir);
-      String f = "each step's q = exp(-w (1 - g) d/lamSS - g d/lamGap - (1 - w) (1 - g) d/lamDS - A/lamBend), w = cos^2(rake) of the departing subsection, d the jump distance on the fault traces (km; their closest approach in map view, 0 within the mapping tolerance; 0 along a fault), g its gap share (cos^2 of the angle between the direction of travel and the path from the leading trace end to the landing's trailing one, 0 from 90 deg), A the turn between the directions of travel (deg); every subsection boundary, the first fault section's included; a path's P the product, exp(-X_SS/lamSS - X_DS/lamDS - X_BEND/lamBend - X_GAP/lamGap)"
+      String f = "each step's q = exp(-w (1 - g) d/lamSS - g d/lamGap - (1 - w) (1 - g) d/lamDS - A/lamBend), w = "+(WSHARE.equals("cos2") ? "cos^2(rake)" : "|cos(rake)| / (|cos(rake)| + |sin(rake)|)")+" of the departing subsection, d the jump distance on the fault traces (km; their closest approach in map view, 0 within the mapping tolerance; 0 along a fault), g its gap share (cos^2 of the angle between the direction of travel and the path from the leading trace end to the landing's trailing one, 0 from 90 deg), A the turn between the directions of travel (deg); every subsection boundary, the first fault section's included; a path's P the product, exp(-X_SS/lamSS - X_DS/lamDS - X_BEND/lamBend - X_GAP/lamGap)"
           + (EBC < 1 ? String.format("; dip-slip bends charged with weight %s and passing with weight %s: exp(-X_BEND/lamBend) replaced by the weighted mean of it and exp(-X_BEND_SS/lamBend), X_BEND_SS = sum w A", EBC, 1 - EBC) : "");
       if (PPOST == null) System.out.println("probability: empirical: "+f+"; lamSS "+ELAM[0][0]+" km, lamDS "+ELAM[1][0]+" km, lamBend "+ELAM[2][0]+" deg, lamGap "+ELAM[3][0]+" km");
       else System.out.println("probability: empirical: "+f+"; its mean over the length scales' posterior ("+new File(PPOST).getName()+": "
@@ -591,11 +594,14 @@ public class Build {
   // the conserved probability's prestress (2026-12-15): per subsection, from its own strike, dip and rake (mech.csv), its
   // normal n and slip vector u (Aki & Richards, as axes) and its P axis (n - u)/sqrt(2), along which a single compression
   // drives it
-  // the empirical probability (2026-12-16): each subsection's strike-slip share cos^2(rake), from mech.csv
+  // the empirical probability (2026-12-16): each subsection's strike-slip share from its rake (mech.csv): -Dwshare
+  // 'component' |cos| / (|cos| + |sin|) (2026-12-22), 'cos2' cos^2 (before)
   static void setupEmpirical(String dir) throws IOException {
     WSS = new double[n]; Arrays.fill(WSS, Double.NaN);
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/mech.csv"))) { br.readLine(); String l;
-      while ((l=br.readLine())!=null) { String[] t=l.split(","); double c = Math.cos(Math.toRadians(Double.parseDouble(t[3]))); WSS[Integer.parseInt(t[0])] = c*c; } }
+      if (!WSHARE.equals("component") && !WSHARE.equals("cos2")) throw new IllegalArgumentException("-Dwshare "+WSHARE+": component or cos2");
+      while ((l=br.readLine())!=null) { String[] t=l.split(","); double r = Math.toRadians(Double.parseDouble(t[3])), c = Math.cos(r);
+        WSS[Integer.parseInt(t[0])] = WSHARE.equals("cos2") ? c*c : Math.abs(c) / (Math.abs(c) + Math.abs(Math.sin(r))); } }
     for (int i=0;i<n;i++) if (Double.isNaN(WSS[i])) throw new IllegalStateException("mech.csv has no mechanism for subsection "+i); }
   // the jumps on the fault traces (2026-12-18): each subsection's trace ends (traces.csv), and per pair the closest
   // approach of their traces (trace_dist.csv, metres; 0 within TOL)

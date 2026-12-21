@@ -456,9 +456,15 @@ MUTANTS = [
     ('Empirical P: a jump\'s strike-slip share the landing subsection\'s, not the departing one\'s',
      'if (PEMP) expStep(s, dm, bendA(turn(s, d, j, e), s, j), je[5], je[6]);',
      'if (PEMP) expStep(j, dm, bendA(turn(s, d, j, e), s, j), je[5], je[6]);'),
-    ('Empirical P: the strike-slip share sin^2(rake), not cos^2',
-     'WSS[Integer.parseInt(t[0])] = c*c;',
-     'WSS[Integer.parseInt(t[0])] = 1 - c*c;'),
+    ('Empirical P: the strike-slip share the dip-slip one (|sin| / (|cos| + |sin|))',
+     'WSS[Integer.parseInt(t[0])] = WSHARE.equals("cos2") ? c*c : Math.abs(c) / (Math.abs(c) + Math.abs(Math.sin(r)));',
+     'WSS[Integer.parseInt(t[0])] = WSHARE.equals("cos2") ? c*c : Math.abs(Math.sin(r)) / (Math.abs(c) + Math.abs(Math.sin(r)));'),
+    ('Empirical P: the strike-slip share cos^2 whatever -Dwshare (2026-12-22)',
+     'WSS[Integer.parseInt(t[0])] = WSHARE.equals("cos2") ? c*c : Math.abs(c) / (Math.abs(c) + Math.abs(Math.sin(r)));',
+     'WSS[Integer.parseInt(t[0])] = c*c;'),
+    ('Empirical P: the strike-slip share sin^2(rake) under cos2',
+     'WSS[Integer.parseInt(t[0])] = WSHARE.equals("cos2") ? c*c :',
+     'WSS[Integer.parseInt(t[0])] = WSHARE.equals("cos2") ? 1 - c*c :'),
     ('Empirical P: no bend charged along a fault',
      'if (PEMP) expStep(s, 0, bendA(turn(s, d, nx, d), s, nx), 0);',
      'if (PEMP) expStep(s, 0, 0, 0);'),
@@ -607,6 +613,7 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'empirical, pruned at 0.01',   # (2026-12-21) the pruning's
                                          'empirical, bends within the mapping error free',   # (2026-12-21) the bend tolerance's
                                          'empirical, dip-slip cap 5',   # (2026-12-21) the dip-slip cap's
+                                         'empirical, posterior, strike-slip share cos^2',   # (2026-12-22) the cos^2 share's
                                          'empirical, posterior, dip-slip cap 3, pruned at 0.01, bends within the mapping error free, minper 1, thr 0.01',
                                          'lower NI empirical, posterior, dip-slip cap 8 (dist 21, cumjump 21, kagan 90, thr 0)',
                                          'kaikoura empirical, posterior, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)',
