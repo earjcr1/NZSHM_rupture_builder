@@ -144,7 +144,14 @@ X_BEND, which Java and Python may round apart, picks the path). Bends within the
 Build's `-Dbendtol=mapping`, the reference's `--bend-tol mapping`, 2026-12-21): a turn A between consecutive subsections s
 and j is not charged when A <= atan(TOL/L_s) + atan(TOL/L_j), L a subsection's chord; 5 cases, on all three regions, with
 one value per length scale and with the posterior, dip-slip bends at 0.3 with edge midpoints, and pruned at a P floor
-(2026-12-21: these 5 and 3 earlier cases, 8 of 8 agree). `--quick`:
+(2026-12-21: these 5 and 3 earlier cases, 8 of 8 agree). The dip-slip cap (`DS_MAX_3D_KM`, Build's `-Ddscap` and
+`-Ddscapexact`, the reference's `--ds-cap`, `--ds-exact`, 2026-12-21): beyond the cap in 3D (near.csv's distance, exact
+from exact_dist3.py within sqrt 2 km over it) a jump passes only as strike-slip, q times the departing subsection's w,
+X_CAP += -ln w (the sixth exposure, compared too); rake-90 candidates beyond it left out before 'bestpair' chooses (Build's
+and the reference's counts of those left out and capped compared); 6 cases, on all three regions, at caps of 3 to 15 km,
+with one value per length scale and with the posterior, pruned (prune_exact too), with free bends, dip-slip bends at 0.3
+and edge midpoints (2026-12-21: 6 of 6 agree; without the cap Build's output on one thread is byte-identical to the
+commit before it, on Wellington, lower North Island and Kaikoura). `--quick`:
 Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on

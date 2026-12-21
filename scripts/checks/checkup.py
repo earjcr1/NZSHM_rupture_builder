@@ -147,6 +147,7 @@ def settings_key(raw):
     # (2026-12-21) the length scales' prior: flat in ln lambda before LENGTH_SCALE_PRIOR
     knobs['LENGTH_SCALE_PRIOR'] = raw['knobs'].get('LENGTH_SCALE_PRIOR') or ('log_uniform' if raw['knobs'].get('PROBABILITY') == 'empirical' else None)
     knobs['BEND_TOL'] = raw['knobs'].get('BEND_TOL')   # (2026-12-21) every turn charged before BEND_TOL
+    knobs['DS_MAX_3D_KM'] = raw['knobs'].get('DS_MAX_3D_KM')   # (2026-12-21) no dip-slip cap before DS_MAX_3D_KM
     return dict(knobs=knobs, fixed_rules=fixed, subset=sub, caches=raw.get('caches'))
 
 
@@ -680,7 +681,7 @@ def check_relp(run, t, kept, n, buf, off, ref, say, bad, seed, n_relp, threads=1
             nx = sum(p_differs(ref.p_exp(tuple(X[x])), float(P[x]), tol) for x in sx)
             say(f'  empirical exposures: the largest X_SS {X[:, 0].max():.2f} km, X_DS {X[:, 1].max():.2f} km, X_BEND '
                 f'{X[:, 2].max():.1f} deg' + (f', X_GAP {X[:, 3].max():.2f} km' if ne >= 4 else ' (no X_GAP: gaps as steps)')
-                + (f', X_BEND_SS {X[:, 4].max():.1f} deg' if ne == 5 else '')
+                + (f', X_BEND_SS {X[:, 4].max():.1f} deg' if ne >= 5 else '') + (f', X_CAP {X[:, 5].max():.2f}' if ne == 6 else '')
                 + f'; Build\'s P from them (the reference\'s f) at {len(sx):,} sampled ruptures: {nx} differ')
             if nx or (X < 0).any():
                 bad.append(f'empirical exposures: {nx} of {len(sx):,} sampled do not give Build\'s P' + ('; some negative' if (X < 0).any() else ''))
@@ -1234,6 +1235,17 @@ def main():
         expect.append('bends within the mapping tolerance (-Dbendtol=mapping): a turn A between subsections s and j not charged when A <= atan(TOL/L_s) + atan(TOL/L_j)')
     elif 'bends within the mapping tolerance (-Dbendtol=mapping)' in log:
         flags.append('the build left turns within the mapping error uncharged (-Dbendtol=mapping), which settings.json does not record (BEND_TOL)')
+    # the dip-slip cap (2026-12-21, DS_MAX_3D_KM, Build's -Ddscap): the build log states it at that distance
+    if st.get('ds_cap'):
+        expect.append(f'dip-slip cap (-Ddscap={float(st["ds_cap"])!r}): beyond {float(st["ds_cap"])!r} km in 3D a jump\'s dip-slip part (1 - w), steps and gaps, cannot happen')
+        if not os.path.isfile(st['ds_exact']):
+            flags.append('the dip-slip cap: the run folder has no ds_cap_exact_dist3.csv')
+        mc = re.search(r'of (\d+) candidate landings, (\d+) left out \(w 0: rake \+-90\), (\d+) capped', log)
+        if mc:
+            say(f'  the dip-slip cap at {float(st["ds_cap"]):g} km: of {int(mc.group(1)):,} candidate landings, {int(mc.group(2)):,} left out '
+                f'(rake 90), {int(mc.group(3)):,} capped (q times w)')
+    elif 'dip-slip cap (-Ddscap=' in log:
+        flags.append('the build capped dip-slip jumps (-Ddscap), which settings.json does not record (DS_MAX_3D_KM)')
     if st['landing'] == 'minimum':
         expect.append(f'landing receivers: the first {st["minper"]} subsections of the landing fault')
     elif 'landing receivers:' in log:
@@ -1356,7 +1368,8 @@ def main():
                     **dict(prob_args(st), **({'areas': st['areas']} if st['slip'] == 'area' else {})), slip=st['slip'],
                     jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
                     gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
-                    runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'))
+                    runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'),
+                    ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'))
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',
@@ -1364,7 +1377,7 @@ def main():
                                   'before the evening of 2026-12-19); '}.get(rl_log, '')
                               + f'the candidates within {st["dist"]:g} km on the traces'))
     if getattr(ref, 'pemp', False):   # the exposures per rupture: five from 2026-12-18 late (X_BEND_SS), as the build's log says
-        ref.nx = 5 if 'X_BEND_SS' in log else len(ref.epar)
+        ref.nx = (6 if ref.ds_cap else 5) if 'X_BEND_SS' in log else len(ref.epar)   # (X_CAP the sixth with the dip-slip cap, 2026-12-21)
     # (2026-12-18) the jumps on the fault traces; before, by the 3D distance (the build's line says which)
     say('  jump distances: ' + ('on the fault traces (trace_dist.csv): the candidates, the total and the empirical P; the gap share '
                                 'from the trace ends' if ref.on_traces else

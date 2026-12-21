@@ -48,7 +48,7 @@ class Reference:
                  selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
                  gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
-                 bend_tol=None):
+                 bend_tol=None, ds_cap=None, ds_exact=None):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -356,6 +356,51 @@ class Reference:
                 sw += x[2]
             self.pm0s = [x[0] for x in nodes]; self.pdsigs = [x[1] for x in nodes]; self.pw = [x[2] / sw for x in nodes]
             self.setup_prestress()
+        # the dip-slip cap (2026-12-21, the user's option DS_MAX_3D_KM; Build's -Ddscap, -Ddscapexact): where the closest 3D
+        # approach of a jump's two subsections is over ds_cap km (near.csv's, or ds_exact's exact one where near.csv puts the
+        # pair within (ds_cap, ds_cap + sqrt 2]), the jump's dip-slip part cannot happen, steps and gaps alike: it passes
+        # only as strike-slip, its q times w (exp_step's c, X_CAP += -ln w); w 0 (rake +-90) beyond the cap is no candidate,
+        # left out before 'bestpair' chooses. self.nx: the exposures per rupture (six with the cap)
+        self.ds_cap = float(ds_cap or 0)
+        self.nx = 6 if self.ds_cap else 5
+        self.capc = {}   # (s, j) -> c beyond the cap (the departing subsection's w)
+        if self.ds_cap:
+            if not (self.ds_cap > 0 and math.isfinite(self.ds_cap)):
+                raise ValueError(f'ds_cap {ds_cap!r}: a distance in km > 0 (None: off)')
+            if not (self.pemp and connection == 'bestpair' and self.gaps and self.gap_all):
+                raise ValueError("ds_cap: only with the empirical probability ('bestpair'; gaps charged lamGap whatever the mechanism)")
+            if ds_exact is None:
+                raise ValueError("ds_cap needs ds_exact: exact_dist3.py's exact 3D distances near the cap")
+            hdr, rows = read_csv_rows(ds_exact)
+            if hdr != ['i', 'j', 'grid_km', 'exact_km']:
+                raise ValueError(f'{ds_exact}: the header must be i,j,grid_km,exact_km')
+            ex = {}
+            for t in rows:
+                i, j, x = int(t[0]), int(t[1]), float(t[3])
+                ex[(i, j)] = ex[(j, i)] = x
+            band = math.sqrt(2)
+            self.counts['dscap_left'] = self.counts['dscap_capped'] = 0
+            for key in list(self.cand):
+                s = key[0]
+                keep = []
+                for q, ((j, e), d3m) in enumerate(zip(self.cand[key], self.cand3[key])):
+                    grid = d3m / 1000.0
+                    d3 = grid
+                    if grid > self.ds_cap and grid <= self.ds_cap + band:
+                        if (s, j) not in ex:
+                            raise ValueError(f'{ds_exact} has no exact distance for subsections {s} and {j} (near.csv {grid} km)')
+                        d3 = ex[(s, j)]
+                    c = self.wss[s] if d3 > self.ds_cap else 1.0
+                    if c < 1e-12:
+                        self.counts['dscap_left'] += 1
+                        continue
+                    if c < 1:
+                        self.counts['dscap_capped'] += 1
+                    self.capc[(s, j)] = c
+                    keep.append(q)
+                for att in ('cand', 'candm', 'candj', 'cand3'):
+                    lst = getattr(self, att)[key]
+                    getattr(self, att)[key] = [lst[q] for q in keep]
         self.pbest = {}   # conserved, more than one node: set of subsections -> (its highest mean P, that path's float32 log10 P per node); empirical: (its P, that path's exposures)
         self.last_pnodes = None   # pmax_of: the nodes' log10 P of the path whose mean it returns (more than one node)
         self.last_pexp = None     # pmax_of, empirical: the exposures of the path whose P it returns
@@ -400,7 +445,7 @@ class Reference:
     def p_one(self):
         """A path's P at its first subsection: 1 (each node's, conserved); empirical: its exposures, (0, 0, 0, 0, 0)."""
         if self.pemp:
-            return (0.0, 0.0, 0.0, 0.0, 0.0)
+            return (0.0,) * self.nx
         return (1.0,) * len(self.pw) if self.pcons else 1.0
 
     # ---- the empirical probability (2026-12-16) ----
@@ -425,20 +470,25 @@ class Reference:
                 raise ValueError('the mixture of dip-slip bends needs X_BEND_SS (five exposures)')
             l2 = self.lnf(2, x[4]); m = max(lb, l2)
             lb = m + math.log(self.ebc * math.exp(lb - m) + (1.0 - self.ebc) * math.exp(l2 - m))
-        return math.exp(sum(lb if k == 2 else self.lnf(k, x[k]) for k in range(len(self.epar))))
+        v = sum(lb if k == 2 else self.lnf(k, x[k]) for k in range(len(self.epar)))
+        return math.exp(v - x[5] if len(x) > 5 else v)   # (X_CAP, the sixth: the dip-slip cap, 2026-12-21)
 
     def bend_a(self, A, s, j):
         """The turn the empirical P charges from s to j: 0 within the mapping error under bend_tol 'mapping' (2026-12-21)."""
         return 0.0 if self.bend_half is not None and A <= self.bend_half[s] + self.bend_half[j] else A
 
-    def exp_step(self, x, s, dm, A, g=0.0):
-        """The exposures after a step from s of dm metres (0 along a fault, at a junction), turning A degrees, gap share g."""
+    def exp_step(self, x, s, dm, A, g=0.0, c=1.0):
+        """The exposures after a step from s of dm metres (0 along a fault, at a junction), turning A degrees, gap share g;
+        c < 1: a jump beyond the dip-slip cap (c = w), passing only as strike-slip, X_CAP += -ln c."""
         dk, w = dm / 1000.0, self.wss[s]
+        if c < 1:
+            return (x[0] + (1 - g) * dk, x[1], x[2] + A, x[3] + g * dk, x[4] + w * A, x[5] - math.log(c))
+        tail = (x[5],) if len(x) > 5 else ()
         if self.gap_all:   # a gap charged LAM_GAP whatever the mechanism (2026-12-19), as Build: (1 - w) * (1 - g) * dk, g * dk
             xds, xgap = x[1] + (1 - w) * (1 - g) * dk, x[3] + g * dk
         else:              # before: dip-slip jumps LAM_DS whole, gaps only the strike-slip share's
             xds, xgap = x[1] + (1 - w) * dk, x[3] + w * g * dk
-        return (x[0] + w * (1 - g) * dk, xds, x[2] + (A if self.gaps else w * A), xgap, x[4] + w * A)
+        return (x[0] + w * (1 - g) * dk, xds, x[2] + (A if self.gaps else w * A), xgap, x[4] + w * A) + tail
 
     def gap_share(self, s, d, j, e):
         """A jump's gap share (2026-12-17): cos^2 of the angle between s's direction of travel and the jump path, 0 at 90
@@ -931,7 +981,8 @@ class Reference:
             if self.only is not None and (j not in self.only or clen < len(self.only_run[W.parent[s]]) or not self.entry_ok(j, e)):
                 continue
             if self.pemp:
-                pj = self.exp_step(pc, s, dm, self.bend_a(angle(W.travel(s, d), W.travel(j, e)), s, j), self.gap_share(s, d, j, e) if dm > 0 else 0.0)
+                pj = self.exp_step(pc, s, dm, self.bend_a(angle(W.travel(s, d), W.travel(j, e)), s, j), self.gap_share(s, d, j, e) if dm > 0 else 0.0,
+                                   self.capc.get((s, j), 1.0))
             elif self.pcons:
                 pj = tuple(p * f for p, f in zip(pc, fj[W.parent[j]])) if scored and W.parent[j] in fj else (0.0,) * len(self.pw)
             elif self.connection != 'bestpair' or not scored:
@@ -976,6 +1027,8 @@ def main():
                     help="the stress test's slip (Build's -Dslip; 2026-12-21): unit (1 m) or area (each model's sources by the average slip of a rupture of their area; needs --areas)")
     ap.add_argument('--bend-tol', default=None, choices=('mapping',), help="empirical: mapping, a turn within the mapping error not charged (Build's -Dbendtol; 2026-12-21)")
     ap.add_argument('--maxpath', type=float, default=None, help="the largest angle between the jump vector and the pre-jump direction (Build's -Dmaxpath; default 90 under upper_edge_ends, --turn under edge_midpoints)")
+    ap.add_argument('--ds-cap', type=float, default=None, help="empirical: the dip-slip cap, km (Build's -Ddscap; 2026-12-21): beyond it in 3D a jump passes only as strike-slip, q times w")
+    ap.add_argument('--ds-exact', default=None, help="--ds-cap: exact_dist3.py's csv of exact 3D distances near the cap (Build's -Ddscapexact)")
     a = ap.parse_args()
     t0 = time.time()
     R = Reference(a.work, a.subset, a.dist, a.thr, a.turn, a.connection, a.minper, a.kagan, bool(a.glob),
@@ -985,7 +1038,8 @@ def main():
                   prob=a.prob, areas=a.areas, pm0=a.pm0, pdsig=a.pdsig, pnodes=a.pnodes, posterior=a.posterior, plam=a.plam,
                   jumps_on_traces=not a.jumps_3d, ds_bend_charged=a.ds_bend_charged,
                   gaps_any_mechanism=not a.gaps_strike_slip_only, runlen={None: 0, 'jump': 1, 'total': 2}[a.runlen],
-                  jump_points=a.jump_points, maxpath=a.maxpath, slip=a.slip, bend_tol=a.bend_tol).run()
+                  jump_points=a.jump_points, maxpath=a.maxpath, slip=a.slip, bend_tol=a.bend_tol,
+                  ds_cap=a.ds_cap, ds_exact=a.ds_exact).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

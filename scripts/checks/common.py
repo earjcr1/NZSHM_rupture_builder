@@ -379,6 +379,9 @@ def run_settings(run_dir):
                 maxpath=float(f['MAX_JUMP_PATH_DEG']) if f.get('MAX_JUMP_PATH_DEG') is not None else float(k['MAX_TURN_DEG']),
                 pfloor=r.get('BUILD_PRUNE_P'),   # (2026-12-21) Build's -Dpfloor: the walk pruned at this P (None: not)
                 bend_tol=k.get('BEND_TOL'),   # (2026-12-21) Build's -Dbendtol: 'mapping', turns within the mapping error not charged (None: every turn)
+                # (2026-12-21) Build's -Ddscap: the dip-slip cap, km (None: off), and its exact 3D distances, written in the run folder
+                ds_cap=k.get('DS_MAX_3D_KM'),
+                ds_exact=os.path.join(run_dir, 'ds_cap_exact_dist3.csv') if k.get('DS_MAX_3D_KM') else None,
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],
