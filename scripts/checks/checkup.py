@@ -133,9 +133,10 @@ def settings_key(raw):
         from caches import file_sha
         sub = [os.path.basename(sub), file_sha(sub)[:12] if os.path.isfile(sub) else None]
     # the thinning's knobs are not rules of the build (MAX_JUMP_TO_LENGTH a fixed rule since 2026-12-19, JUMP_TO_LENGTH_PENALTY a
-    # knob since); DCFF_MIN_MPA
+    # knob since; SAMPLE_RUNS a fixed rule since 2026-12-21); DCFF_MIN_MPA
     # (a knob until 2026-12-16, then a fixed rule) is compared wherever it is recorded
-    fixed = {k: v for k, v in raw['fixed_rules'].items() if k not in ('THINNING', 'DCFF_MIN_MPA', 'MAX_JUMP_TO_LENGTH', 'DIST_KM')}
+    fixed = {k: v for k, v in raw['fixed_rules'].items() if k not in ('THINNING', 'DCFF_MIN_MPA', 'MAX_JUMP_TO_LENGTH', 'DIST_KM',
+                                                                     'SAMPLE_RUNS')}
     knobs = {k: v for k, v in raw['knobs'].items() if k not in ('THINNING', 'SAMPLE_RUNS', 'COST_CUT', 'MAX_DROP_COST',
                                                                 'MAX_JUMP_TO_LENGTH', 'JUMP_TO_LENGTH_PENALTY')}
     if 'DCFF_MIN_MPA' in raw['fixed_rules']:
