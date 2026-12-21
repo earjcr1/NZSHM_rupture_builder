@@ -133,11 +133,11 @@ The [appendix](#appendix-the-empirical-probability-in-figures) draws each situat
   - At 1e-6, 186,414 are kept: 16,784 of them M8 or more (largest 8.37), median total jump 24.3 km, 177 with more than 75 km, the longest 671 km. The cost is 0.82 (0.016%).
   - At 1e-4, 39,930 are kept: 1,213 of them M8 or more (largest 8.26), median total jump 8.8 km, none with more than 75 km, the longest 523 km. The cost is 10.64 (0.209%).
 
-The figures show the benchmark (x = 1e-5) beside the thinnings at 1e-6 and 1e-4, against the 4.43 million ruptures above the floor. The jump histogram counts every jump of every rupture, each as Build measures it (a rupture with three jumps adds three): the 82,573 kept hold 172,196 jumps, 59,420 of them 0 (traces within the mapping tolerance), the rest with a median of 9.4 km.
+The figures show the benchmark (x = 1e-5) beside the thinnings at 1e-6 and 1e-4, against the 4.43 million ruptures above the floor.
 
 ![Ruptures per magnitude bin: the 100 km build's ruptures above the P floor, after the thinning by cost at MAX_DROP_COST 1e-6, 1e-5 and 1e-4, and the NZSHM22 387k set](figures/mfd_max_drop_costs.png)
 
-![Jumps per km of single jump distance: every jump of every rupture, in the 100 km build's ruptures above the P floor and after the thinning by cost at MAX_DROP_COST 1e-6, 1e-5 and 1e-4, and the fraction kept](figures/jump_hist_single_max_drop_costs.png)
+![Ruptures per km of total jump: the 100 km build's ruptures above the P floor and after the thinning by cost at MAX_DROP_COST 1e-6, 1e-5 and 1e-4, and the fraction kept](figures/jump_hist_max_drop_costs.png)
 
 ## Running it
 
