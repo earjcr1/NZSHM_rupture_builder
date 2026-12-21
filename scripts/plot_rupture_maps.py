@@ -6,9 +6,11 @@
     largest_jumps.png        the three largest gaps (gap share g >= 0.5) and the three largest steps, from the largest
                              jump of each pair of faults
     largest_total_jumps.png  the three largest total jumps R, then the six largest whose largest jump is at most half R
-Each map: the rupture's faults numbered and coloured in the order of its path, its largest jump dashed between the
-closest points of the two subsections' traces and its other jumps dotted, the faults around, and the coastline.
-Jumps are measured on the fault traces (trace_dist.csv, 0 within MAPPING_TOL_KM), as the build counted them.
+Each map: the rupture's faults numbered and coloured in the order of its path, its largest jump dashed and its other
+jumps dotted, the faults around, and the coastline. A jump is drawn trace point to trace point (2026-12-21; before,
+between the closest points of the two traces): from the departing subsection's leading trace end to the landing
+subsection's trailing one, the ends of Build's jump tests. Its label is the jump as the build counted it, the closest
+approach of the two traces (trace_dist.csv, 0 within MAPPING_TOL_KM), which a side-by-side step's line can exceed.
 The path is the direction whose gap exposure Build stored (ruptures_all_pexp.bin), else as stored.
 
     python plot_rupture_maps.py RUN GEOMETRY_CACHE FAULT_SECTIONS COASTLINE [--tol 0.15] [--label TEXT]"""
@@ -118,6 +120,17 @@ class Run:
             return 0 if o == W.next[s] else 1 if o == W.prev[s] else 0
         return 0
 
+    def jump_ends(self, path):
+        """{(s, j): the jump's two trace points (lon, lat)} (2026-12-21): the departing subsection's leading trace end and
+        the landing subsection's trailing one, as gshare takes them (the ends of Build's jump tests, on the traces)."""
+        out = {}
+        for k in range(len(path) - 1):
+            s, j = path[k], path[k + 1]
+            if self.par[s] != self.par[j]:
+                d, e = self.direction(path, k, -1), self.direction(path, k + 1, +1)
+                out[(s, j)] = ((self.trace[s][-1], self.trace[s][0])[d], (self.trace[j][0], self.trace[j][-1])[e])
+        return out
+
     def best_path(self, i):
         """The stored path, or reversed if that is the one whose gap exposure Build stored; its switches (d km, g, s, j)."""
         path = self.path(i); first = None
@@ -201,8 +214,6 @@ def draw(r, picks_, mode, title, out, coast, note=''):
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     import matplotlib.patheffects as pe
-    from shapely.geometry import LineString
-    from shapely.ops import nearest_points
     halo = [pe.withStroke(linewidth=3, foreground='white')]
     ncol = 3; nrow = max(1, math.ceil(len(picks_) / ncol))
     fig, axes = plt.subplots(nrow, ncol, figsize=(5.2 * ncol, 5.4 * nrow), dpi=110)
@@ -222,8 +233,6 @@ def draw(r, picks_, mode, title, out, coast, note=''):
         pts = np.vstack([trace[s] for s in path])
         lon0, lat0 = pts[:, 0].mean(), pts[:, 1].mean()
         kx, ky = 111.32 * math.cos(math.radians(lat0)), 110.57
-        km = lambda a: np.c_[(a[:, 0] - lon0) * kx, (a[:, 1] - lat0) * ky]
-        ll = lambda p: (p[0] / kx + lon0, p[1] / ky + lat0)
         span = max(np.ptp(pts[:, 0]) * kx, np.ptp(pts[:, 1]) * ky) / 2 + 22      # km, half the window
         hx, hy = span / kx, span / ky
         ax.set_xlim(lon0 - hx, lon0 + hx); ax.set_ylim(lat0 - hy, lat0 + hy)
@@ -236,9 +245,9 @@ def draw(r, picks_, mode, title, out, coast, note=''):
         for kk, (p, subs) in enumerate(faults):
             for s in subs:
                 ax.plot(trace[s][:, 0], trace[s][:, 1], color=FCOL[kk % len(FCOL)], lw=2.6, solid_capstyle='round', zorder=4)
-        for d, g, s, j in sw:          # every jump: the closest points of the two traces
-            a, b = nearest_points(LineString(km(trace[s])), LineString(km(trace[j])))
-            (x0, y0), (x1, y1) = ll(a.coords[0]), ll(b.coords[0])
+        je = r.jump_ends(path)
+        for d, g, s, j in sw:          # every jump: trace point to trace point, the leading end to the landing's trailing one
+            (x0, y0), (x1, y1) = je[(s, j)]
             if big is not None and (d, s, j) == (big[0], big[2], big[3]) and d > 0:
                 ax.plot([x0, x1], [y0, y1], color=INK, lw=1.5, ls=(0, (5, 3)), zorder=5)
                 ax.plot([x0, x1], [y0, y1], 'o', ms=4, color=INK, zorder=6)
@@ -294,7 +303,8 @@ def draw(r, picks_, mode, title, out, coast, note=''):
     for ax in axes[len(picks_):]:
         ax.axis('off')
     fig.suptitle(title, fontsize=12, color=INK, x=0.01, ha='left')
-    fig.text(0.01, 0.005, 'Jump: the closest approach of the two subsections\' surface traces, as Build measures it; faults '
+    fig.text(0.01, 0.005, 'Jump: drawn from the departing subsection\'s leading trace end to the landing subsection\'s '
+             'trailing one; labelled with the closest approach of the two traces, as Build measures it. Faults '
              'numbered and coloured in the order of the path. Dashed: the largest jump; dotted: the rupture\'s other '
              'jumps (km). Mechanism from the fault model\'s rake. Gap share g = cos² of the angle between the direction of '
              'travel and the jump: 1 end to end, 0 side by side.' + (' ' + note if note else '')
