@@ -27,7 +27,11 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
-               prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None, slip='unit')
+               prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None, slip='unit',
+               pfloor=None)
+# pfloor (2026-12-21): Build's -Dpfloor, a path neither written nor extended once its P is at or below it (the empirical
+# P). Each such case is also checked against the same Build without it (prune_exact): the ruptures above the floor, their
+# P and exposures, exactly
 # slip (2026-12-21): the stress test's slip, Build's -Dslip: 'unit' (1 m, as before) or 'area' (each model's sources by the
 # average slip of a rupture of their area, -Dareas: areas_file)
 # jpts, maxpath (2026-12-20): the jump tests' points, Build's -Djumppoints ('upper_edge_ends', the notebook's, by default
@@ -140,6 +144,15 @@ CASES = [
     ('empirical, dip-slip bends passing (0 charged), selectall, cumjump 5, kagan 90', 'wellington', dict(prob='empirical', dsb=0.0, selectall=1, cumjump=5.0, kagan=90.0, thr=0.01)),
     ('lower NI empirical, posterior, dip-slip bends 50/50 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, dsb=0.5, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
     ('kaikoura empirical, posterior, dip-slip bends 50/50, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, dsb=0.5, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
+    # pruning at a P floor (2026-12-21, Build's -Dpfloor): against the reference pruned alike, and (prune_exact) against the
+    # same Build without it. Floors that cut a quarter to two thirds of each region's ruptures
+    ('empirical, pruned at 0.01', 'wellington', dict(prob='empirical', pfloor=0.01)),
+    ('empirical, pruned at 0.3, minper 1, thr 0.01', 'wellington', dict(prob='empirical', pfloor=0.3, minper=1, thr=0.01)),
+    ('empirical, posterior, pruned at 0.05, selectall, cumjump 5, kagan 90', 'wellington', dict(prob='empirical', post=1, pfloor=0.05, selectall=1, cumjump=5.0, kagan=90.0, thr=0.01)),
+    ('empirical, dip-slip bends 0.3 charged, pruned at 0.01, edge midpoints', 'wellington', dict(prob='empirical', dsb=0.3, pfloor=0.01, jpts='edge_midpoints')),
+    ('lower NI empirical, posterior, pruned at 1e-3 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, pfloor=1e-3, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
+    ('kaikoura empirical, posterior, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
+    ('kaikoura empirical, posterior, dip-slip bends 50/50, pruned at 1e-3, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, dsb=0.5, pfloor=1e-3, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('lower NI default', 'lowerNI', {}),
     ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
     ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
@@ -263,7 +276,7 @@ def posterior_file(tmp):
 
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None, mem='8g'):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -287,6 +300,9 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     import re
     m = re.search(r'emitted (\d+), unique (\d+); jump tests (\d+), passed (\d+)', r.stdout)
     counts = dict(emitted=int(m.group(1)), unique=int(m.group(2)), tests=int(m.group(3)), passed=int(m.group(4)))
+    m = re.search(r'pruned at P <= \S+: (\d+) paths cut', r.stdout)   # (2026-12-21) -Dpfloor's count, compared with the reference's
+    if m:
+        counts['pruned'] = int(m.group(1))
     m = re.search(r'running length: (\d+) landing subsections left out', r.stdout)   # (2026-12-19) Build's own count, not compared: shows the rule binds
     if m:
         counts['runlen_out'] = int(m.group(1))
@@ -322,8 +338,8 @@ def compare(java, ref):
         problems.append(f'Build wrote {len(jr) - len(a)} duplicate ruptures')
     if a != b:
         problems.append(f'ruptures differ: {len(a - b)} only in Build, {len(b - a)} only in the reference')
-    for k in ('emitted', 'unique', 'tests', 'passed'):
-        if jc[k] != rc[k]:
+    for k in ('emitted', 'unique', 'tests', 'passed') + (('pruned',) if 'pruned' in rc or 'pruned' in jc else ()):
+        if jc.get(k) != rc.get(k):
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
     # the relative Coulomb P ('bestpair', 2026-12-14): each rupture's, to the bit (the same sums, medians and products).
     # The conserved P (2026-12-15): within 1e-9 relative, and 0 exactly where the reference's is 0
@@ -406,7 +422,37 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         posterior=posterior_file(tmp) if cfg['prob'] == 'empirical' and cfg['post'] else None,
         plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None,
         ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb'], runlen=int(cfg['runlen']),
-        jump_points=cfg['jpts'], maxpath=cfg['maxpath'], slip=cfg['slip']).run()
+        jump_points=cfg['jpts'], maxpath=cfg['maxpath'], slip=cfg['slip'], pfloor=cfg['pfloor']).run()
+
+
+def prune_exact(pruned, full, floor):
+    """(2026-12-21) Build with -Dpfloor against the same Build without it: the ruptures must be exactly those with P above
+    the floor, each with the same P and exposures (to the bit). Returns the problems and the number of ruptures whose
+    stored path differs (allowed: a set's least-jump path may be one cut at the floor, another of its paths then stored)."""
+    import numpy as np
+    (pr, pc), (fr, fc) = pruned, full
+    problems = []
+    if pc.get('relp') is None or fc.get('relp') is None:
+        return ['pruning: no P written'], 0
+    kp = {tuple(sorted(r)): k for k, r in enumerate(pr)}
+    kf = {tuple(sorted(r)): k for k, r in enumerate(fr)}
+    want = {k for k, i in kf.items() if fc['relp'][i] > floor}
+    if set(kp) != want:
+        problems.append(f'pruning: {len(set(kp) - want)} ruptures only with it, {len(want - set(kp))} above the floor only without')
+    both = [k for k in kp if k in kf]
+    dp = sum(1 for k in both if pc['relp'][kp[k]] != fc['relp'][kf[k]])
+    if dp:
+        problems.append(f'pruning: {dp} of {len(both)} ruptures\' P differ from the unpruned build\'s')
+    if pc.get('pexp') is not None and fc.get('pexp') is not None:
+        dx = sum(1 for k in both if not np.array_equal(pc['pexp'][kp[k]], fc['pexp'][kf[k]]))
+        if dx:
+            problems.append(f'pruning: {dx} of {len(both)} ruptures\' exposures differ from the unpruned build\'s')
+    moved = sum(1 for k in both if tuple(pr[kp[k]]) != tuple(fr[kf[k]]))
+    if not len(want):
+        problems.append('pruning: no rupture above the floor (the case tests nothing)')
+    elif len(want) == len(fr):
+        problems.append('pruning: nothing at or below the floor (the case tests nothing)')
+    return problems, moved
 
 
 def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None, ref_cache=None, stop_on_fail=False,
@@ -439,12 +485,22 @@ def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=
                 problems, rc = ['Build failed: ' + jout.strip().splitlines()[-1] if jout.strip() else 'Build failed'], {}
             else:
                 problems, rc = compare(java, ref)
+            pnote = ''
+            if java is not None and cfg['pfloor']:   # (2026-12-21) and against the same Build without the floor
+                full, fout = java_build(work, sf, dict(cfg, pfloor=None), classes, jar, threads=threads, tmp=tmp, stiff_dir=stiff_dir, timeout=timeout)
+                if full is None:
+                    problems.append('Build without the floor failed')
+                else:
+                    pp, moved = prune_exact(java, full, cfg['pfloor'])
+                    problems += pp
+                    pnote = (f'  [pruned at {cfg["pfloor"]:g}: {len(java[0]):,} of {len(full[0]):,} kept, {java[1].get("pruned", 0):,} paths cut; '
+                             f'{moved} stored by another path]')
             ok = not problems
             results.append(dict(case=name, subset=sub, config=cfg, ok=ok, problems=problems, reference=rc,
                                 java={k: v for k, v in java[1].items() if k not in ('relp', 'pnodes', 'pexp')} if java else None, java_s=round(t1 - t0, 1), ref_s=round(t2 - t1, 1)))
             log(f'  {"PASS" if ok else "FAIL"}  {name:32s} {sub:10s} unique {rc.get("unique", "-"):>6}  '
                 f'tests {rc.get("tests", "-"):>7}  ({t1 - t0:.0f} s / {t2 - t1:.0f} s)'
-                + (f'  [running length: {java[1]["runlen_out"]:,} left out]' if java and 'runlen_out' in java[1] else '')
+                + (f'  [running length: {java[1]["runlen_out"]:,} left out]' if java and 'runlen_out' in java[1] else '') + pnote
                 + ('' if ok else '  ' + '; '.join(problems)))
             if stop_on_fail and not ok:
                 break

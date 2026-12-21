@@ -117,7 +117,12 @@ the empirical P. The running-length rules (2026-12-19; `--runlen` in the referen
 'RUNNING_LENGTH' (Build's distKm 'running_length': no jump farther in 3D than the length the rupture has travelled since
 its last jump of more than the mapping tolerance), under every connection and on all three regions, and 3 of
 'RUNNING_LENGTH_TOTAL' ('running_length_total': than its whole length so far). Build's log counts the landings it leaves
-out, which shows the rule binding (118 to 1,058,758 per bestpair case). Each case must give the
+out, which shows the rule binding (118 to 1,058,758 per bestpair case). Pruning at a P floor (2026-12-21, Build's
+`-Dpfloor`, the notebook's `BUILD_PRUNE_P`; `pfloor` in the reference) has 7 cases, on all three regions, with floors that
+cut a quarter to two thirds of each region's ruptures. Each is compared with the reference pruned alike (the counts
+include the paths cut). It is also compared with the same Build unpruned (`prune_exact`): the ruptures must be exactly
+those above the floor, with their P and exposures to the bit. The paths stored differ only by reversal (checked
+2026-12-21: 61, 244 and 47 reversed in three cases, none otherwise), so the total jump is unchanged. Each case must give the
 same ruptures and the same internal counts (starts, emitted, jump tests, passed), and each
 rupture must be stored by a path with its smallest total jump. Under bestpair (since 2026-12-14) each rupture's relative
 Coulomb probability (`ruptures_all_relp.bin`) must equal the reference's exactly: the reference scores every path it

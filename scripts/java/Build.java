@@ -186,6 +186,12 @@ public class Build {
   // 'beststress' rank by (model 1's pooled median), so a departure farther along a fault ranks with the larger slip of the
   // longer rupture so far. Not with the conserved probability (its own slip would apply twice).
   static final String SLIP = System.getProperty("slip", "unit");
+  // -Dpfloor (2026-12-21, the user's choice: 1e-8 at the 100 km budget, whose build no longer fit in memory once Stiff's
+  // patches dipped along DipDir): a path is neither written nor extended once its P is at or below this. The empirical P
+  // only: each step adds to the exposures (w (1 - g) d, (1 - w) (1 - g) d, A, g d, w A, all >= 0) and P falls with each,
+  // so P only falls along a path; every rupture above the floor is then built, with its P, exactly as without, since the
+  // walk of a path never depends on another's. 0 (the default): off
+  static final double PFLOOR = Double.parseDouble(System.getProperty("pfloor", "0"));
   static final boolean SLIPAREA = SLIP.equals("area");
   static final double KSLIP = 0.07462403795227798;   // m per sqrt(km2): 10^(1.5 x 4.2 + 9.05) / (3e10 x 1e6)
   static final boolean UPPER = JUMPPTS.equals("upper_edge_ends");
@@ -439,6 +445,11 @@ public class Build {
       if (PPOST == null) System.out.println("probability: empirical: "+f+"; lamSS "+ELAM[0][0]+" km, lamDS "+ELAM[1][0]+" km, lamBend "+ELAM[2][0]+" deg, lamGap "+ELAM[3][0]+" km");
       else System.out.println("probability: empirical: "+f+"; its mean over the length scales' posterior ("+new File(PPOST).getName()+": "
           +ELAM[0].length+", "+ELAM[1].length+", "+ELAM[2].length+", "+ELAM[3].length+" rows; medians "+String.format("%.4g km, %.4g km, %.4g deg, %.4g km", emedian(0), emedian(1), emedian(2), emedian(3))+")"); }
+    if (!(PFLOOR >= 0 && PFLOOR < 1)) throw new IllegalArgumentException("-Dpfloor "+PFLOOR+": from 0 (off) to below 1");
+    if (PFLOOR > 0 && !(PEMP && CONNECTION.equals("bestpair")))
+      throw new IllegalArgumentException("-Dpfloor: only with the empirical probability ('bestpair'), whose P only falls along a path");
+    if (PFLOOR > 0) System.out.println("pruning: a path is neither written nor extended once its P is at or below "+PFLOOR
+        +" (-Dpfloor; P only falls along a path, so every rupture above it is built as without)");
     // stiffness
     loadStiff(stiffDir);
     RUN = new int[n][2][]; RUNOK = new boolean[n][2]; long runShort = 0, runNoStiff = 0;
@@ -517,6 +528,8 @@ public class Build {
       if (RUNLEN > 0) System.out.printf("running length: %d landing subsections left out at a departure (a rupture so far x a departure subsection x a landing subsection) as farther in 3D than the rupture's length %s%n", sw[7], RUNLEN == 1 ? "since its last jump" : "so far");
       System.out.printf("switch options in the walk ('bestpair' plans: a rupture so far x a departure subsection x a landing subsection and direction, within the setup's limits): %d considered, %d passed; rejected against the rupture so far by the turn limit (some subsection's direction) %d, the Kagan limit (some fault section's) %d, both %d; an earlier fault touched (no indirect paths) %d; the detour rule (where the others pass) %d. Each rejection stops every rupture that would grow through it%n",
           sw[0], sw[6], sw[2], sw[3], sw[4], sw[1], sw[5]); }
+    if (PFLOOR > 0) { long pr = 0; synchronized (walkers) { for (Walker w : walkers) pr += w.pruned; }
+      System.out.printf("pruned at P <= %s: %d paths cut there, neither written nor extended%n", PFLOOR, pr); }
     long peak = 0;   // (2026-12-15) the heap's use: each pool's peak, summed (an upper bound on the whole heap's peak)
     for (java.lang.management.MemoryPoolMXBean b : java.lang.management.ManagementFactory.getMemoryPoolMXBeans())
       if (b.getType() == java.lang.management.MemoryType.HEAP) peak += b.getPeakUsage().getUsed();
@@ -948,6 +961,7 @@ public class Build {
     Walker(LongMin seen, DataOutputStream out, AtomicLong nUnique) { this.seen = seen; this.out = out; this.nUnique = nUnique; }
     // (2026-12-17) the switch counters ('bestpair' plans): options considered, then those failing an earlier fault touched,
     // the turn limit, the Kagan limit, both of the last two, the detour rule (checked where the others pass), and passing
+    long pruned;                     // -Dpfloor: paths cut at the floor (each with all its extensions)
     final long[] sw = new long[8];   // sw[7]: RUNLEN, landing subsections left out at a departure as farther than the rupture's length so far
     // the jump budget: true where a jump of dm metres (on the traces) from subsection s may not be taken
     boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M; }
@@ -964,6 +978,7 @@ public class Build {
       if (r != 0 && out != null) synchronized (out) { try { out.writeLong(key); out.writeLong(cumM); out.writeShort(len); for (int q=0;q<len;q++) out.writeShort(path[q]); } catch (IOException e) { throw new UncheckedIOException(e); } }
     }
     void explore(int s, int d, int clen) {   // clen: subsections on the current fault so far
+      if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; return; }   // -Dpfloor: this path and all its extensions at or below it
       if (CONNECTION.equals("bestpair") && clen == 1) { Map<Integer, List<double[]>> pl = plan(s, d); plans.push(pl); planDm.add(dmByFault(pl));
         try { explore2(s, d, clen); } finally { plans.pop(); planDm.remove(planDm.size()-1); } return; }
       explore2(s, d, clen); }

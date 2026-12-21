@@ -47,7 +47,7 @@ class Reference:
                  rule='cff', landing='subsection',
                  selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
-                 gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit'):
+                 gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -252,6 +252,13 @@ class Reference:
             raise ValueError(f'prob {prob!r}: relative, conserved or empirical')
         self.pcons = prob == 'conserved'
         self.pemp = prob == 'empirical'
+        # pfloor (2026-12-21, Build's -Dpfloor): a path is neither emitted nor extended once its P is at or below it (the
+        # empirical P only, which only falls along a path); counted in counts['pruned']
+        self.pfloor = float(pfloor or 0)
+        if self.pfloor and not (self.pemp and connection == 'bestpair'):
+            raise ValueError('pfloor: only with the empirical probability (bestpair)')
+        if self.pfloor:
+            self.counts['pruned'] = 0
         if self.pemp:
             if connection != 'bestpair':
                 raise ValueError("the empirical probability needs connection 'bestpair'")
@@ -820,6 +827,9 @@ class Reference:
 
     def explore(self, path, dirs, visited, s, d, clen, plan, cum, hist=(), pc=1.0):
         W = self.W
+        if self.pfloor and self.p_mean(pc) <= self.pfloor:   # pfloor: this path and all its extensions (Build's explore)
+            self.counts['pruned'] += 1
+            return
         if self.connection == 'bestpair' and clen == 1:
             plan = self.plan(path, dirs, visited, s, d, cum, hist)
         ok = clen >= min(self.minper, W.psize[s])

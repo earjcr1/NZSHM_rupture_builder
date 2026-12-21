@@ -377,6 +377,7 @@ def run_settings(run_dir):
                 # MAX_JUMP_PATH_DEG; before, the edge midpoints at mid-depth, the jump path limited by MAX_TURN_DEG)
                 jump_points=f.get('JUMP_POINTS', 'edge_midpoints'),
                 maxpath=float(f['MAX_JUMP_PATH_DEG']) if f.get('MAX_JUMP_PATH_DEG') is not None else float(k['MAX_TURN_DEG']),
+                pfloor=r.get('BUILD_PRUNE_P'),   # (2026-12-21) Build's -Dpfloor: the walk pruned at this P (None: not)
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],

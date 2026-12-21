@@ -53,6 +53,12 @@ def _ss_share(buf, so, w):
     return out
 
 
+def pruned_at(run_dir):
+    """Build's pruning floor (BUILD_PRUNE_P, settings.json; 2026-12-21), or None."""
+    f = os.path.join(run_dir, 'settings.json')
+    return json.load(open(f))['run_settings'].get('BUILD_PRUNE_P') if os.path.exists(f) else None
+
+
 def jl_fit(t):
     s = str(t['jl_fit']) if 'jl_fit' in t.files else ''
     return json.loads(s) if s else None
@@ -198,7 +204,9 @@ def plot_p_hist(run_dir, geom_dir, fault_sections, out=None, title=None, others=
                f'{pk}the P the thinning uses; bins of {DX:g} in log10 P.\nThe {n_built - N:,} below the floor were set aside '
                f'before the thinning and not kept (KEEP_FULL_BUILD), so they are not shown nor counted in the cost.')
     else:
-        sub = (f'All {N:,} ruptures built, by {pk}the P the thinning uses; bins of {DX:g} in log10 P.'
+        pr = pruned_at(run_dir)
+        sub = (f'All {N:,} ruptures built' + (f' (Build pruned at P ≤ {fmt_cut(pr)})' if pr else '')
+               + f', by {pk}the P the thinning uses; bins of {DX:g} in log10 P.'
                + ((f'\nThe {n_below:,} below the build\'s P floor (Build\'s P ≤ {fmt_cut(floor)}) are set aside before the '
                    f'thinning: every x at or above the floor leaves them out.' if n_below else
                    f'\nNone is below the build\'s P floor (Build\'s P ≤ {fmt_cut(floor)}).') if floor is not None else ''))

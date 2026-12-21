@@ -13,7 +13,7 @@ to read. --sample N sets it outright. Part 6 recomputes the relative P of RELP_F
 RELP_QUICK with the small one (--relp-sample N sets it).
 
 Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
-1. The run: settings.json against the build log's own statement of its rules; the build complete (every start done,
+1. The run: settings.json against the build log's own statement of its rules (its pruning at BUILD_PRUNE_P too, 2026-12-21); the build complete (every start done,
    not stopped by MAX_MINUTES or MAX_RUPTURES); ruptures.bin's count against the log's unique count. After the build's
    P floor (build_floor.json, scripts/floor_build.py, 2026-12-20): its count of ruptures built against the log's, the
    count kept against ruptures_all.bin's, and in part 6 every P above the floor and their sum as recorded.
@@ -142,6 +142,7 @@ def settings_key(raw):
         knobs['DCFF_MIN_MPA'] = raw['fixed_rules']['DCFF_MIN_MPA']
     # DIST_KM: a fixed rule from 2026-12-14 to 12-19, a knob since; compared wherever it is recorded
     knobs['DIST_KM'] = raw['knobs'].get('DIST_KM', raw['fixed_rules'].get('DIST_KM'))
+    knobs['BUILD_PRUNE_P'] = raw['run_settings'].get('BUILD_PRUNE_P')   # (2026-12-21) Build's pruning changes what it builds
     return dict(knobs=knobs, fixed_rules=fixed, subset=sub, caches=raw.get('caches'))
 
 
@@ -1294,6 +1295,16 @@ def main():
         flags.append('the build used the empirical probability, which settings.json does not record')
     if 'length rule:' in log:
         flags.append('the build used the length rule (retired 2026-12-11), which settings.json does not record')
+    # (2026-12-21) Build's pruning at a P floor (-Dpfloor, the notebook's BUILD_PRUNE_P): stated in the log at that value
+    m = re.search(r'pruning: a path is neither written nor extended once its P is at or below (\S+) ', log)
+    if st.get('pfloor'):
+        if m is None or float(m.group(1)) != float(st['pfloor']):
+            flags.append(f'BUILD_PRUNE_P {st["pfloor"]!r}: the build log does not state pruning at it')
+        mc = re.search(r'pruned at P <= \S+: (\d+) paths cut', log)
+        if mc:
+            say(f'  pruned at P <= {st["pfloor"]:g}: {int(mc.group(1)):,} paths cut, neither written nor extended')
+    elif m is not None:
+        flags.append('the build pruned at a P floor, which settings.json does not record')
     miss = [e for e in expect if e not in log]
     if not st['taper'] and 'weighted median' in log:
         flags.append('the build used a friction taper that settings.json does not record')

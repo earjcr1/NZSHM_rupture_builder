@@ -21,6 +21,14 @@ SRC = os.path.join(HERE, '..', 'java', 'Build.java')
 # (name, text in Build.java, replacement): each text must occur exactly once. (2026-12-19) Or (name, [texts], [replacements]):
 # several edits, applied in order, for a bug that moves a rule from one place to another
 MUTANTS = [
+    # pruning at a P floor (2026-12-21, -Dpfloor): the cut, where it is made, and its count
+    ('Pruning: at ten times the floor',
+     'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; return; }', 'if (PFLOOR > 0 && pAt[len-1] <= 10*PFLOOR) { pruned++; return; }'),
+    ('Pruning: after the emit (a path at the floor still written)',
+     ['if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; return; }', 'if (len >= 2 && clusterOK) emit();'],
+     ['', 'if (len >= 2 && clusterOK) emit(); if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; return; }']),
+    ('Pruning: the paths cut not counted',
+     'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; return; }', 'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { return; }'),
     # the stress test's slip (2026-12-21, -Dslip=area): each model's sources by the average slip of a rupture of their area
     ('Slip: not applied (1 m)',
      'double D = KSLIP * Math.sqrt(aAt[ns-1]);', 'double D = 1;'),
@@ -565,6 +573,8 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'maxpath 60, turn 100, thr 0.01', 'tol 1.0, maxpath 45, thr 0.01',
                                          'lower NI edge midpoints, empirical, posterior, selectall (dist 50, cumjump 50, kagan 90, thr 0)',
                                          'kaikoura edge midpoints, empirical, posterior, selectall (dist 100, cumjump 50, kagan 90, thr 0)',
+                                         'empirical, pruned at 0.01',   # (2026-12-21) the pruning's
+                                         'kaikoura empirical, posterior, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)',
                                          'cumjump 5, thr 0.01', 'cumjump 5, closest, thr 0.01', 'cumjump 0.01, thr 0.01',
                                          'taper 0.8, thr 0.01', 'taper 0.8, closest, thr 0',
                                          'shear-or-unclamping, thr 0', 'shear-or-unclamping, thr 0.03',
