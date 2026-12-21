@@ -31,9 +31,10 @@ DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, 
                pfloor=None, bendtol=None, dscap=None, wshare=None)
 # wshare (2026-12-22): Build's -Dwshare, the strike-slip share w of the rake (None: not passed, Build's default 'component',
 # |cos| / (|cos| + |sin|)); 'cos2', cos^2(rake), the rule before
-# dscap (2026-12-21): Build's -Ddscap, the dip-slip cap in km (None: off): beyond it in 3D a jump's dip-slip part cannot
-# happen, steps and gaps alike (q its strike-slip q times w; rake +-90 no candidate), with -Ddscapexact the exact 3D
-# distances near the cap (exact_dist3.py, written into the temporary folder per cap)
+# dscap (2026-12-21; this rule 2026-12-22): Build's -Ddscap, the dip-slip cap in km (None: off): a jump's dip-slip part,
+# (1 - w) times its closest 3D approach (steps and gaps alike), at most this, the candidates over it left out and every
+# other's q as without the cap; with -Ddscapexact the exact 3D distances where near.csv's could not decide
+# (exact_dist3.py, written into the temporary folder per cap and share)
 # bendtol (2026-12-21): Build's -Dbendtol, 'mapping': a turn within the mapping error, atan(tol / L) of each of the two
 # subsections' chords L summed, not charged in the empirical P (None: every turn charged)
 # pfloor (2026-12-21): Build's -Dpfloor, a path neither written nor extended once its P is at or below it (the empirical
@@ -167,9 +168,10 @@ CASES = [
     ('empirical, bends within the mapping error free, dip-slip bends 0.3 charged, edge midpoints', 'wellington', dict(prob='empirical', bendtol='mapping', dsb=0.3, jpts='edge_midpoints')),
     ('lower NI empirical, posterior, bends within the mapping error free, pruned at 1e-3 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, bendtol='mapping', pfloor=1e-3, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
     ('kaikoura empirical, posterior, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # the dip-slip cap (2026-12-21, Build's -Ddscap): caps well inside the candidates' reach, so that many jumps are capped
-    # and the rake-90 ones left out; with the posterior, pruning (prune_exact too), free bends, dip-slip bends as a mixture
-    # (X_BEND_SS compared), edge midpoints, and the 15 km of the notebook on the 100 km Kaikoura reach
+    # the dip-slip cap (2026-12-21; this rule 2026-12-22, Build's -Ddscap): caps well inside the candidates' reach, so that
+    # many candidates are left out, oblique ones farther out than rake-90 ones; with the posterior, pruning (prune_exact
+    # too), free bends, dip-slip bends as a mixture (X_BEND_SS compared), edge midpoints, and the 15 km of the notebook on
+    # the 100 km Kaikoura reach
     ('empirical, dip-slip cap 5', 'wellington', dict(prob='empirical', dscap=5.0)),
     # the strike-slip share cos^2(rake) (2026-12-22, Build's -Dwshare=cos2: the rule before the component share), with
     # and without the cap
@@ -301,20 +303,21 @@ def posterior_file(tmp):
     return f
 
 
-def ds_exact_file(work, tmp, cap):
-    """The exact 3D distances near the dip-slip cap (exact_dist3.py) of the geometry cache's pairs, written once per cap
-    into tmp."""
-    f = os.path.join(tmp, f'ds_cap_exact_{cap!r}.csv')
+def ds_exact_file(work, tmp, cap, wshare=None):
+    """The exact 3D distances where near.csv's cannot decide the dip-slip cap (exact_dist3.py) of the geometry cache's
+    pairs, written once per cap and strike-slip share into tmp."""
+    wshare = wshare or 'component'
+    f = os.path.join(tmp, f'ds_cap_exact_{cap!r}_{wshare}.csv')
     if not os.path.exists(f):
         sys.path.insert(0, os.path.join(HERE, '..'))
         from exact_dist3 import exact_dist3
-        exact_dist3(json.load(open(os.path.join(work, 'cache.json')))['fault_sections'], work, float(cap), f)
+        exact_dist3(json.load(open(os.path.join(work, 'cache.json')))['fault_sections'], work, float(cap), f, wshare)
     return f
 
 
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None, mem='8g'):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]))}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"])}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -341,9 +344,9 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     m = re.search(r'pruned at P <= \S+: (\d+) paths cut', r.stdout)   # (2026-12-21) -Dpfloor's count, compared with the reference's
     if m:
         counts['pruned'] = int(m.group(1))
-    m = re.search(r'of (\d+) candidate landings, (\d+) left out \(w 0: rake \+-90\), (\d+) capped', r.stdout)   # (2026-12-21) -Ddscap's counts
+    m = re.search(r'of (\d+) candidate landings, (\d+) left out \((\d+) of them rake \+-90', r.stdout)   # (2026-12-22) -Ddscap's counts
     if m:
-        counts['dscap_left'], counts['dscap_capped'] = int(m.group(2)), int(m.group(3))
+        counts['dscap_left'], counts['dscap_left90'] = int(m.group(2)), int(m.group(3))
     m = re.search(r'running length: (\d+) landing subsections left out', r.stdout)   # (2026-12-19) Build's own count, not compared: shows the rule binds
     if m:
         counts['runlen_out'] = int(m.group(1))
@@ -363,7 +366,7 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     counts['pexp'] = None
     if os.path.exists(px):
         import numpy as np
-        counts['pexp'] = np.fromfile(px, dtype='>f8').astype(float).reshape(-1, 6 if cfg['dscap'] else 5)   # (X_BEND_SS the fifth since 2026-12-18 late; X_CAP the sixth with the dip-slip cap, 2026-12-21)
+        counts['pexp'] = np.fromfile(px, dtype='>f8').astype(float).reshape(-1, 5)   # (X_BEND_SS the fifth since 2026-12-18 late)
         os.remove(px)
     return (read_ruptures(out), counts), r.stdout
 
@@ -380,7 +383,7 @@ def compare(java, ref):
     if a != b:
         problems.append(f'ruptures differ: {len(a - b)} only in Build, {len(b - a)} only in the reference')
     for k in ('emitted', 'unique', 'tests', 'passed') + (('pruned',) if 'pruned' in rc or 'pruned' in jc else ()) \
-            + (('dscap_left', 'dscap_capped') if 'dscap_left' in rc or 'dscap_left' in jc else ()):
+            + (('dscap_left', 'dscap_left90') if 'dscap_left' in rc or 'dscap_left' in jc else ()):
         if jc.get(k) != rc.get(k):
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
     # the relative Coulomb P ('bestpair', 2026-12-14): each rupture's, to the bit (the same sums, medians and products).
@@ -431,8 +434,7 @@ def compare(java, ref):
                     # X_BEND_SS (the fifth) only where it enters P (dip-slip bends' weight below 1): at 1, paths of one P
                     # may differ in it alone (a rupture walked either way over a junction), and the last bit of X_BEND, which
                     # Java and Python may round apart, then picks the path (found 2026-12-18 late)
-                    # X_CAP (the sixth, the dip-slip cap's) compared too
-                    ix = [0, 1, 2, 3] + ([4] if ref.ebc < 1 else []) + ([5] if getattr(ref, 'ds_cap', 0) else [])
+                    ix = [0, 1, 2, 3] + ([4] if ref.ebc < 1 else [])
                     if ref.plam is not None and any(abs(row[q] - ref.pbest[key][1][q]) > 1e-9 * max(1.0, abs(ref.pbest[key][1][q])) for q in ix):
                         nbad2 += 1
                 if nbad:
@@ -466,7 +468,7 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None,
         ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb'], runlen=int(cfg['runlen']),
         jump_points=cfg['jpts'], maxpath=cfg['maxpath'], slip=cfg['slip'], pfloor=cfg['pfloor'], bend_tol=cfg['bendtol'],
-        ds_cap=cfg['dscap'], ds_exact=ds_exact_file(work, tmp, float(cfg['dscap'])) if cfg['dscap'] else None,
+        ds_cap=cfg['dscap'], ds_exact=ds_exact_file(work, tmp, float(cfg['dscap']), cfg['wshare']) if cfg['dscap'] else None,
         w_share=cfg['wshare'] or 'component').run()
 
 
@@ -546,7 +548,7 @@ def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=
             log(f'  {"PASS" if ok else "FAIL"}  {name:32s} {sub:10s} unique {rc.get("unique", "-"):>6}  '
                 f'tests {rc.get("tests", "-"):>7}  ({t1 - t0:.0f} s / {t2 - t1:.0f} s)'
                 + (f'  [running length: {java[1]["runlen_out"]:,} left out]' if java and 'runlen_out' in java[1] else '')
-                + (f'  [dip-slip cap: {java[1]["dscap_left"]:,} candidates left out, {java[1]["dscap_capped"]:,} capped]' if java and 'dscap_left' in java[1] else '') + pnote
+                + (f'  [dip-slip cap: {java[1]["dscap_left"]:,} candidates left out, {java[1]["dscap_left90"]:,} of them rake 90]' if java and 'dscap_left' in java[1] else '') + pnote
                 + ('' if ok else '  ' + '; '.join(problems)))
             if stop_on_fail and not ok:
                 break

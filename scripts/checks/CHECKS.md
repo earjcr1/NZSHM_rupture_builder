@@ -146,13 +146,20 @@ Build's `-Dbendtol=mapping`, the reference's `--bend-tol mapping`, 2026-12-21): 
 and j is not charged when A <= atan(TOL/L_s) + atan(TOL/L_j), L a subsection's chord; 5 cases, on all three regions, with
 one value per length scale and with the posterior, dip-slip bends at 0.3 with edge midpoints, and pruned at a P floor
 (2026-12-21: these 5 and 3 earlier cases, 8 of 8 agree). The dip-slip cap (`DS_MAX_3D_KM`, Build's `-Ddscap` and
-`-Ddscapexact`, the reference's `--ds-cap`, `--ds-exact`, 2026-12-22): beyond the cap in 3D (near.csv's distance, exact
-from exact_dist3.py within sqrt 2 km over it) a jump passes only as strike-slip, q times the departing subsection's w,
-X_CAP += -ln w (the sixth exposure, compared too); rake-90 candidates beyond it left out before 'bestpair' chooses (Build's
-and the reference's counts of those left out and capped compared); 6 cases, on all three regions, at caps of 3 to 15 km,
-with one value per length scale and with the posterior, pruned (prune_exact too), with free bends, dip-slip bends at 0.3
-and edge midpoints (2026-12-22: 6 of 6 agree; without the cap Build's output on one thread is byte-identical to the
-commit before it, on Wellington, lower North Island and Kaikoura). The strike-slip share (`STRIKE_SLIP_SHARE`, Build's
+`-Ddscapexact`, the reference's `--ds-cap`, `--ds-exact`; this rule 2026-12-22): a candidate left out before 'bestpair'
+chooses when its dip-slip part, (1 - w) times the closest 3D approach of its two subsections, is over the cap (near.csv's
+distance, or exact_dist3.py's exact one wherever it gives it, required within (1 - w) sqrt 2 km over the cap); every
+other's q as without the cap (Build's and the reference's counts of those left out, and of them the rake-90 ones,
+compared); 7 cases, on all three regions, at caps of 3 to 15 km, with one value per length scale and with the posterior,
+pruned (prune_exact too), with free bends, dip-slip bends at 0.3, edge midpoints and the cos^2 share (2026-12-22: 42 of
+42 empirical cases agree; without the cap Build's output on one thread is byte-identical to the commit before it, on
+Wellington, lower North Island with dip-slip bends at 0.3 and Kaikoura at 100 km). exact_dist3.py checks near.csv
+against every exact distance it writes: 0 to sqrt 2 km longer where OpenSHA calculated it in full, 0 to E where OpenSHA
+may have kept its quick estimate (from 5 subsection lengths: one surface's perimeter to the other's corners and middle;
+E = h_i + h_j + 0.5 km, h a quarter of the trace length plus half the down-dip width), which reads up to 3.0 km longer
+(2026-12-22: Hanmer and Leader North near 30 km, found when the band assumed sqrt 2 everywhere). The cap's first rule
+(2026-12-22 morning: beyond it a jump passed as strike-slip at w times its q, a sixth exposure X_CAP) is gone; the
+checkup flags a run made under it. The strike-slip share (`STRIKE_SLIP_SHARE`, Build's
 `-Dwshare`, the reference's `--w-share`, 2026-12-22): 'component', the default, w = |cos| / (|cos| + |sin|) of the
 departing subsection's rake, in every empirical case but 2 run under 'cos2', cos^2 (the rule before: Wellington with the
 posterior; Kaikoura with the posterior and the cap at 15 km) (2026-12-22: 42 of 42 empirical cases agree; under

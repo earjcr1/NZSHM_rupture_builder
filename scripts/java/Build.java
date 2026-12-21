@@ -123,19 +123,20 @@
 // distances and the mid-depth gap share until 2026-12-18; three, without X_GAP, from 2026-12-16 to 12-17, when gaps were charged as steps and X_BEND was sum w A; at equal P the smaller exposures, X_SS first), from
 // which its P at any length scales follows. The connection rules (stress test, ranking, budget) are unchanged; the
 // scores are not used.
-// DIP-SLIP CAP (2026-12-21, the user's option DS_MAX_3D_KM; -Ddscap KM, -Ddscapexact CSV): a hard cap standing in for
-// the dip-slip data that are missing beyond ~12 km (B&W's dip-slip steps pass to ~12 km; there are no dip-slip gaps at
-// all, LAM_GAP being strike-slip data). Where the closest 3D approach of a jump's two subsections is over the cap, the
-// jump's dip-slip part cannot happen, its steps and gaps alike: the departing subsection's strike-slip share w is read as
-// the chance it behaves as strike-slip, and beyond the cap only that behaviour propagates. q is the jump's strike-slip q
-// times w: q = w exp(-(1 - g) d/LAM_SS - g d/LAM_GAP - A/LAM_BEND), g the gap share (the user's choice over capping the
-// dip-slip step share (1 - w)(1 - g) alone). w 0 (under 1e-12: rake +-90) is no candidate at all beyond the cap, left
-// out before 'bestpair' chooses a fault's landing; w 1 is unchanged; within the cap nothing changes. The exposures beyond
-// the cap: X_SS += (1 - g) d, X_GAP += g d, nothing to X_DS, and a sixth, X_CAP += -ln w (no length scale: P is
-// multiplied by exp(-X_CAP)); _pexp.bin then has six doubles a rupture. The 3D distance: near.csv's (OpenSHA's, on its
-// 1 km grid: never shorter than the exact one, at most sqrt(2) km longer), and where near.csv puts a pair within
-// (cap, cap + sqrt(2)] the exact one (exact_dist3.py's csv, -Ddscapexact: i,j,grid_km,exact_km). Each step's exposures
-// only grow, so P still only falls along a path (-Dpfloor stays exact). -Ddscap 0 (the default): off
+// DIP-SLIP CAP (2026-12-21, the user's option DS_MAX_3D_KM; -Ddscap KM, -Ddscapexact CSV; this rule 2026-12-22, the
+// user's choice): a hard cap standing in for the dip-slip data that are missing beyond ~12 km (B&W's dip-slip steps pass
+// to ~12 km; there are no dip-slip gaps at all, LAM_GAP being strike-slip data). The empirical P splits a jump's distance
+// by the departing subsection's strike-slip share w; (1 - w) of it is the jump's dip-slip part, its steps and gaps alike.
+// A jump whose dip-slip part, (1 - w) times the closest 3D approach of its two subsections, is over the cap cannot
+// happen: the candidate is left out before 'bestpair' chooses a fault's landing. Every other keeps its q, exactly as
+// without the cap: the dip-slip survival function is cut at the cap and blended as before. A pure dip-slip departure
+// (w 0, rake +-90) reaches the cap, w 0.5 twice it, w 1 any distance. (The first rule, 2026-12-22 morning: beyond the
+// cap a jump passed as strike-slip, q times w, with a sixth exposure X_CAP.) The 3D distance (the user's choice: faults
+// dipping towards each other come closer at depth) is near.csv's (OpenSHA's: never shorter than the exact one; on its
+// 1 km grid at most sqrt(2) km longer, but OpenSHA's quick estimate, kept from 5 subsection lengths, up to a few km), and
+// the exact one wherever exact_dist3.py's csv (-Ddscapexact: i,j,grid_km,exact_km) gives it and (1 - w) near.csv's is over
+// the cap: there, every pair near.csv could put either side of it. Within (1 - w) sqrt(2) km over the cap it is required.
+// Only candidates are left out, so P, its exposures and -Dpfloor are as without the cap. -Ddscap 0 (the default): off
 // TOL (2026-12-07, the user's choice 0.15 km): one mapping tolerance for both the junction test and NOINDIRECT: closer than this,
 // two surfaces or edges are taken as continuous (exact distances from exact_geometry.py, not OpenSHA's 1 km grid).
 // CONNECTION 'beststress' (option 4): at each jump, per landing fault, only the subsection with the highest model 1 pooled
@@ -208,12 +209,11 @@ public class Build {
   // so P only falls along a path; every rupture above the floor is then built, with its P, exactly as without, since the
   // walk of a path never depends on another's. 0 (the default): off
   static final double PFLOOR = Double.parseDouble(System.getProperty("pfloor", "0"));
-  // -Ddscap, -Ddscapexact (2026-12-21): the dip-slip cap (DIP-SLIP CAP above), km (0: off), and its exact 3D distances
-  // near the cap
+  // -Ddscap, -Ddscapexact (2026-12-21; this rule 2026-12-22): the dip-slip cap (DIP-SLIP CAP above), km (0: off), and
+  // the exact 3D distances where near.csv's could not decide
   static final double DSCAP = Double.parseDouble(System.getProperty("dscap", "0"));
   static final String DSEXACT = System.getProperty("dscapexact");
   static final double DSBAND = Math.sqrt(2);   // km: near.csv's 3D distance reads at most this much longer than the exact one
-  static double[][][] candC;        // -Ddscap: per candidate (as candM), the jump's factor c: the departing subsection's w beyond the cap, 1 within it
   // -Dbendtol (2026-12-21, the user's request): 'mapping', a turn within the mapping error is not charged in the empirical
   // P. A subsection's direction of travel is its chord (Sx to Ex), and a TOL offset of one end turns it by atan(TOL / its
   // length), so a turn A between s and j passes free when A <= atan(TOL / L_s) + atan(TOL / L_j); a larger turn is
@@ -265,7 +265,7 @@ public class Build {
   static double[][] PA, PN, PSV;        // per subsection: its P axis (the conserved probability's prestress), normal and slip vector
   static boolean PEMP = false; static String PPOST = null;   // the empirical probability (arg 28), and its posterior file (null: one value each, args 29-31)
   static final int NE = 4;              // the empirical probability's length scales: SS km, DS km, BEND deg, GAP km
-  static final int NX = DSCAP > 0 ? 6 : 5;   // its exposures: X_SS km, X_DS km, X_BEND deg, X_GAP km, X_BEND_SS deg (sum w A; 2026-12-18 late), and with the dip-slip cap X_CAP (sum -ln c; 2026-12-21)
+  static final int NX = 5;              // its exposures: X_SS km, X_DS km, X_BEND deg, X_GAP km, X_BEND_SS deg (sum w A; 2026-12-18 late)
   static double EBC = 1.0;              // the weight on dip-slip bends charged (DS BENDS; 2026-12-18 late); 1 - EBC on their passing
   static double[][] ELAM = new double[NE][], ELW = new double[NE][];   // per length scale: the posterior's lambdas and ln weights (one row of ln weight 0 without a posterior)
   static double[][] ETAB = new double[NE][]; static final double[] EH = {0.01, 0.01, 0.1, 0.01}, EXMAX = {400, 400, 7200, 400};   // ln f tabulated, its spacing and range
@@ -555,11 +555,10 @@ public class Build {
             if (nout != null) { seen.nodesOf(key, fb); for (int k=0;k<PK;k++) { nout.writeFloat(fb[k]); nSum[k] += Math.pow(10, fb[k]); } }
             if (xout != null) { seen.exposuresOf(key, xb); for (int k=0;k<NX;k++) { xout.writeDouble(xb[k]); xMax[k] = Math.max(xMax[k], xb[k]); }
               pMed += Math.exp(-xb[0]/em[0] - xb[1]/em[1] - xb[3]/em[3])
-                * (EBC * Math.exp(-xb[2]/em[2]) + (1 - EBC) * Math.exp(-xb[4]/em[2])) * (NX > 5 ? Math.exp(-xb[5]) : 1); } } } }
+                * (EBC * Math.exp(-xb[2]/em[2]) + (1 - EBC) * Math.exp(-xb[4]/em[2])); } } } }
       if (relp) System.out.printf("%s P: sum %.4f over %d ruptures, %d with P = 0 (%s)%n", PCONS ? (nodes ? "conserved (the nodes' weighted mean)" : "conserved") : PEMP ? (PPOST != null ? "empirical (the posterior mean)" : "empirical") : "relative Coulomb", pSum, nKept, pZero, pFile);
       if (expo) System.out.printf("empirical P at the posterior medians (lamSS %.4g km, lamDS %.4g km, lamBend %.4g deg, lamGap %.4g km): sum %.4f; the largest exposures X_SS %.2f km, X_DS %.2f km, X_BEND %.1f deg, X_GAP %.2f km, X_BEND_SS %.1f deg (%s)%n",
           emedian(0), emedian(1), emedian(2), emedian(3), pMed, xMax[0], xMax[1], xMax[2], xMax[3], xMax[4], new File(xFile).getName());
-      if (expo && NX > 5) System.out.printf("the dip-slip cap's X_CAP (-ln of the product of c over the capped jumps): the largest %.3f%n", xMax[5]);
       if (nodes) { StringBuilder sb = new StringBuilder("conserved P at each node (from the float log10 values, "+new File(nFile).getName()+"): sums");
         for (int k=0;k<PK;k++) sb.append(String.format(" %.4f", nSum[k])); System.out.println(sb); }
       if (!tmp.delete()) System.err.println("could not delete "+tmp);
@@ -627,8 +626,8 @@ public class Build {
       for (int q=0;q<cl.length;q+=3) { int j = cl[q], e = cl[q+1], m = candM[s][d][q/3];
         candG[s][d][q/3] = m > 0 ? gapShare(s, d, j, e) : 0; if (m > 0) nz++; else nTol++; } }
     System.out.println("candidate landings on the fault traces: "+nz+" apart, "+nTol+" within the mapping tolerance (0)"); }
-  // -Ddscap (2026-12-21; DIP-SLIP CAP above): each candidate's factor c beyond the cap (candC), the candidates of c 0
-  // left out
+  // -Ddscap (DIP-SLIP CAP above; this rule 2026-12-22): the candidates whose dip-slip part, (1 - w) times their closest
+  // 3D approach, is over the cap left out
   static void setupDsCap() throws IOException {
     if (!(DSCAP > 0) || Double.isInfinite(DSCAP)) throw new IllegalArgumentException("-Ddscap "+DSCAP+": a distance in km > 0 (0: off)");
     if (!(PEMP && CONNECTION.equals("bestpair"))) throw new IllegalArgumentException("-Ddscap: only with the empirical probability ('bestpair'), whose dip-slip part it caps");
@@ -639,22 +638,21 @@ public class Build {
       String l; while ((l = br.readLine()) != null) { if (l.isBlank()) continue; String[] t = l.split(",");
         int i = Integer.parseInt(t[0]), j = Integer.parseInt(t[1]); double x = Double.parseDouble(t[3]);
         ex.put((long)i*n+j, x); ex.put((long)j*n+i, x); } }
-    long left = 0, capped = 0, exact = 0, exactIn = 0, all = 0; candC = new double[n][2][];
-    for (int s=0;s<n;s++) for (int d=0;d<2;d++) { int[] cl = cand[s][d]; int k = cl.length/3;
-      int[] f2 = new int[cl.length], m2 = new int[k], c32 = new int[k]; double[] g2 = new double[k], cc = new double[k]; int kk = 0;
-      for (int q=0;q<cl.length;q+=3) { int j = cl[q]; all++;
-        double grid = cand3[s][d][q/3] / 1000.0, d3 = grid;
-        if (grid > DSCAP && grid <= DSCAP + DSBAND) { Double x = ex.get((long)s*n+j);
-          if (x == null) throw new IllegalStateException(DSEXACT+" has no exact distance for subsections "+s+" and "+j+" (near.csv "+grid+" km): made for another cap or geometry?");
-          d3 = x; exact++; if (d3 <= DSCAP) exactIn++; }
-        double g = candG[s][d][q/3], w = WSS[s], c = 1;
-        if (d3 > DSCAP) { c = w; if (c < 1 && c >= 1e-12) capped++; }
-        if (c < 1e-12) { left++; continue; }
-        f2[3*kk] = cl[q]; f2[3*kk+1] = cl[q+1]; f2[3*kk+2] = cl[q+2]; m2[kk] = candM[s][d][q/3]; c32[kk] = cand3[s][d][q/3]; g2[kk] = g; cc[kk] = c; kk++; }
-      cand[s][d] = Arrays.copyOf(f2, 3*kk); candM[s][d] = Arrays.copyOf(m2, kk); cand3[s][d] = Arrays.copyOf(c32, kk);
-      candG[s][d] = Arrays.copyOf(g2, kk); candC[s][d] = Arrays.copyOf(cc, kk); }
-    System.out.printf("dip-slip cap (-Ddscap=%s): beyond %s km in 3D a jump's dip-slip part (1 - w), steps and gaps, cannot happen: q is its strike-slip q, exp(-(1 - g) d/lamSS - g d/lamGap - A/lamBend), times w; X_CAP += -ln w; of %d candidate landings, %d left out (w 0: rake +-90), %d capped (0 < w < 1); exact 3D distances (%s) for the %d near.csv puts within (%s, %s + sqrt 2] km, %d of them within the cap%n",
-        DSCAP, DSCAP, all, left, capped, new File(DSEXACT).getName(), exact, DSCAP, DSCAP, exactIn); }
+    long left = 0, left90 = 0, exact = 0, exactIn = 0, all = 0;
+    for (int s=0;s<n;s++) { double v = 1 - WSS[s];   // the departing subsection's dip-slip share
+      for (int d=0;d<2;d++) { int[] cl = cand[s][d]; int k = cl.length/3;
+        int[] f2 = new int[cl.length], m2 = new int[k], c32 = new int[k]; double[] g2 = new double[k]; int kk = 0;
+        for (int q=0;q<cl.length;q+=3) { int j = cl[q]; all++;
+          double grid = cand3[s][d][q/3] / 1000.0, d3 = grid;
+          if (v * grid > DSCAP) { Double x = ex.get((long)s*n+j);
+            if (x != null) { d3 = x; exact++; if (v * d3 <= DSCAP) exactIn++; }
+            else if (v * (grid - DSBAND) <= DSCAP) throw new IllegalStateException(DSEXACT+" has no exact distance for subsections "+s+" and "+j+" (near.csv "+grid+" km): made for another cap, share or geometry?"); }
+          if (v * d3 > DSCAP) { left++; if (WSS[s] < 1e-12) left90++; continue; }
+          f2[3*kk] = cl[q]; f2[3*kk+1] = cl[q+1]; f2[3*kk+2] = cl[q+2]; m2[kk] = candM[s][d][q/3]; c32[kk] = cand3[s][d][q/3]; g2[kk] = candG[s][d][q/3]; kk++; }
+        cand[s][d] = Arrays.copyOf(f2, 3*kk); candM[s][d] = Arrays.copyOf(m2, kk); cand3[s][d] = Arrays.copyOf(c32, kk);
+        candG[s][d] = Arrays.copyOf(g2, kk); } }
+    System.out.printf("dip-slip cap (-Ddscap=%s): a jump's dip-slip part, (1 - w) times the closest 3D approach of its two subsections (steps and gaps alike), at most %s km: candidates over it left out before a fault's landing is chosen, every other's q as without the cap; of %d candidate landings, %d left out (%d of them rake +-90, w 0); exact 3D distances (%s) for the %d over it by near.csv's, %d of them within it%n",
+        DSCAP, DSCAP, all, left, left90, new File(DSEXACT).getName(), exact, exactIn); }
   // the turn (degrees) from s's direction of travel (d) to j's (e): travel() and ang() as the candidate tests compute them
   static double turn(int s, int d, int j, int e) { return ang(travel(s, d), travel(j, e)); }
   // the turn the empirical P charges from s to j (-Dbendtol=mapping, 2026-12-21: 0 within the mapping error)
@@ -698,7 +696,7 @@ public class Build {
   // f_BEND(X_BEND_SS), in logs (log-sum-exp); with EBC 1, as before, to the bit
   static double pOfX(double[] x, int o) { double b = lnf(2, x[o+2]);
     if (EBC < 1) { double b2 = lnf(2, x[o+4]), m = Math.max(b, b2); b = m + Math.log(EBC * Math.exp(b - m) + (1 - EBC) * Math.exp(b2 - m)); }
-    return Math.exp(lnf(0, x[o]) + lnf(1, x[o+1]) + b + lnf(3, x[o+3]) - (NX > 5 ? x[o+5] : 0)); }   // (X_CAP: -Ddscap)
+    return Math.exp(lnf(0, x[o]) + lnf(1, x[o+1]) + b + lnf(3, x[o+3])); }
   // the posterior's median lambda of length scale p (the first row whose cumulative weight reaches 0.5; rows in file order)
   static double emedian(int p) { double c = 0; for (int k=0;k<ELAM[p].length;k++) { c += Math.exp(ELW[p][k]); if (c >= 0.5) return ELAM[p][k]; } return ELAM[p][ELAM[p].length-1]; }
   static void setupPrestress(String dir) throws IOException {
@@ -913,13 +911,8 @@ public class Build {
     double[] xAt = new double[4096*NX];   // the empirical probability: path[0..q]'s exposures X_SS, X_DS, X_BEND, X_GAP, X_BEND_SS at xAt[NX q..NX q+NX)
     // the empirical probability: path[0..len-1]'s exposures and P from path[0..len-2]'s and the step from s, dm metres on
     // the traces (0 along a fault, within TOL), turning A degrees, gap share g
-    void expStep(int s, long dm, double A, double g) { expStep(s, dm, A, g, 1); }
-    // c < 1 (-Ddscap, a jump beyond the cap; c = w): the dip-slip part left out, its factor c in X_CAP, the distance
-    // charged as strike-slip
-    void expStep(int s, long dm, double A, double g, double c) { int o = (len-1)*NX, b = (len-2)*NX; double dk = dm / 1000.0, w = WSS[s];
-      if (c < 1) { xAt[o] = xAt[b] + (1 - g) * dk; xAt[o+1] = xAt[b+1]; xAt[o+3] = xAt[b+3] + g * dk; xAt[o+5] = xAt[b+5] - Math.log(c); }
-      else { xAt[o] = xAt[b] + w * (1 - g) * dk; xAt[o+1] = xAt[b+1] + (1 - w) * (1 - g) * dk; xAt[o+3] = xAt[b+3] + g * dk; if (NX > 5) xAt[o+5] = xAt[b+5]; }
-      xAt[o+2] = xAt[b+2] + A;
+    void expStep(int s, long dm, double A, double g) { int o = (len-1)*NX, b = (len-2)*NX; double dk = dm / 1000.0, w = WSS[s];
+      xAt[o] = xAt[b] + w * (1 - g) * dk; xAt[o+1] = xAt[b+1] + (1 - w) * (1 - g) * dk; xAt[o+2] = xAt[b+2] + A; xAt[o+3] = xAt[b+3] + g * dk;
       xAt[o+4] = xAt[b+4] + w * A;
       pAt[len-1] = pOfX(xAt, o); }
     final boolean relp = CONNECTION.equals("bestpair");
@@ -1110,7 +1103,7 @@ public class Build {
       for (double[] b : best.values()) { int dep = (int)b[0], j = (int)b[1]; int[] cand_ = cand[dep][d];
         for (int q=0; q<cand_.length; q+=3) if (cand_[q] == j) { int e = cand_[q+1]; if (!ok(b[3+e])) continue;   // only the directions that pass
           pl.computeIfAbsent(dep, k -> new ArrayList<>()).add(new double[]{j, e, candM[dep][d][q/3], b[5+e], b[2],
-              PEMP ? candG[dep][d][q/3] : 0, DSCAP > 0 ? candC[dep][d][q/3] : 1}); } }   // {landing, direction, jump (metres, on the traces), takeable (1: it passed the whole-rupture checks), the landing's score; the empirical probability: its gap share; the dip-slip cap's factor c (1: none)}
+              PEMP ? candG[dep][d][q/3] : 0}); } }   // {landing, direction, jump (metres, on the traces), takeable (1: it passed the whole-rupture checks), the landing's score; the empirical probability: its gap share}
       return pl; }
     // GLOBAL: the destination's propagation direction within MAXTURN of every subsection's so far (each in its own
     // direction of travel), and its Kagan angle within MAXKAGAN of every fault section's so far
@@ -1189,7 +1182,7 @@ public class Build {
         List<double[]> js = plans.peek().get(s); if (js == null) return;
         for (double[] je : js) { int j = (int)je[0], e = (int)je[1]; if (visitedParent[parent[j]] || !globalOK(j, e, len) || !detourOK(j, (long)je[2], len)) continue; nPass.incrementAndGet();
           long dm = (long)je[2]; if (over(s, dm)) continue; cumM += dm; pdir[len] = e; push(j);
-          if (relp) { if (PEMP) expStep(s, dm, bendA(turn(s, d, j, e), s, j), je[5], je[6]); else if (PCONS) jumpP(scored, j, nOptHere, optJHere, optFHere); else pAt[len-1] = !scored ? 0 : pHere * (je[4] / mx); }
+          if (relp) { if (PEMP) expStep(s, dm, bendA(turn(s, d, j, e), s, j), je[5]); else if (PCONS) jumpP(scored, j, nOptHere, optJHere, optFHere); else pAt[len-1] = !scored ? 0 : pHere * (je[4] / mx); }
           visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }
         return;
       }

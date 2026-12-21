@@ -2,8 +2,8 @@
 2026-12-19/20). Three figures, each of ruptures picked in order and sharing no fault (section) with an earlier pick:
     lowest_p.png             the six lowest P (P h with the jump-to-length penalty); with the empirical P, its factors
                              f_SS f_DS f_BEND f_GAP (the posterior means of exp(-X / lambda), prob_posterior.csv) and
-                             exposures X (ruptures_all_pexp.bin), and with the dip-slip cap (DS_MAX_3D_KM) its factor
-                             exp(-X_CAP), the product of w over the jumps beyond it
+                             exposures X (ruptures_all_pexp.bin), and under the dip-slip cap's first rule (DS_MAX_3D_KM,
+                             2026-12-22 morning only) its factor exp(-X_CAP), the product of w over the jumps beyond it
     largest_jumps.png        the three largest gaps (gap share g >= 0.5) and the three largest steps, from the largest
                              jump of each pair of faults
     largest_total_jumps.png  the three largest total jumps R, then the six largest whose largest jump is at most half R
@@ -279,7 +279,7 @@ def draw(r, picks_, mode, title, out, coast, note=''):
                 X = E[i]
                 fpost = lambda nm, v: sum(w * math.exp(-v / l) for l, w in r.post[nm]) / sum(w for _, w in r.post[nm])
                 f = [fpost(nm, X[q]) for q, nm in enumerate(names)]
-                fc = math.exp(-X[5]) if len(X) > 5 else 1.0   # the dip-slip cap's factor (2026-12-21; X_CAP the sixth)
+                fc = math.exp(-X[5]) if len(X) > 5 else 1.0   # the dip-slip cap's factor under its first rule (2026-12-22 morning; X_CAP the sixth)
                 if abs(math.prod(f) * fc / P[i] - 1) < 1e-3:
                     lines += [f'f_SS {g(f[0])} ({X[0]:.1f} km) · f_DS {g(f[1])} ({X[1]:.1f} km)',
                               f'f_BEND {g(f[2])} ({X[2]:.0f}°) · f_GAP {g(f[3])} ({X[3]:.1f} km)']

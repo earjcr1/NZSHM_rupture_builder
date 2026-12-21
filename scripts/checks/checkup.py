@@ -1237,15 +1237,19 @@ def main():
         expect.append('bends within the mapping tolerance (-Dbendtol=mapping): a turn A between subsections s and j not charged when A <= atan(TOL/L_s) + atan(TOL/L_j)')
     elif 'bends within the mapping tolerance (-Dbendtol=mapping)' in log:
         flags.append('the build left turns within the mapping error uncharged (-Dbendtol=mapping), which settings.json does not record (BEND_TOL)')
-    # the dip-slip cap (2026-12-21, DS_MAX_3D_KM, Build's -Ddscap): the build log states it at that distance
+    # the dip-slip cap (2026-12-21, DS_MAX_3D_KM, Build's -Ddscap; this rule 2026-12-22): the build log states it at that
+    # distance; a run under the first rule (2026-12-22 morning: beyond the cap a jump passed as strike-slip at w times its
+    # q) flagged, the reference no longer having it
     if st.get('ds_cap'):
-        expect.append(f'dip-slip cap (-Ddscap={float(st["ds_cap"])!r}): beyond {float(st["ds_cap"])!r} km in 3D a jump\'s dip-slip part (1 - w), steps and gaps, cannot happen')
+        expect.append(f'dip-slip cap (-Ddscap={float(st["ds_cap"])!r}): a jump\'s dip-slip part, (1 - w) times the closest 3D approach of its two subsections (steps and gaps alike), at most {float(st["ds_cap"])!r} km')
+        if 'cannot happen: q is its strike-slip q' in log:
+            flags.append('the build used the dip-slip cap\'s first rule (2026-12-22 morning: beyond the cap a jump passed as strike-slip, q times w, X_CAP), which this checkup no longer re-derives')
         if not os.path.isfile(st['ds_exact']):
             flags.append('the dip-slip cap: the run folder has no ds_cap_exact_dist3.csv')
-        mc = re.search(r'of (\d+) candidate landings, (\d+) left out \(w 0: rake \+-90\), (\d+) capped', log)
+        mc = re.search(r'of (\d+) candidate landings, (\d+) left out \((\d+) of them rake \+-90', log)
         if mc:
-            say(f'  the dip-slip cap at {float(st["ds_cap"]):g} km: of {int(mc.group(1)):,} candidate landings, {int(mc.group(2)):,} left out '
-                f'(rake 90), {int(mc.group(3)):,} capped (q times w)')
+            say(f'  the dip-slip cap at {float(st["ds_cap"]):g} km on (1 - w) times the 3D distance: of {int(mc.group(1)):,} candidate landings, '
+                f'{int(mc.group(2)):,} left out ({int(mc.group(3)):,} of them rake 90)')
     elif 'dip-slip cap (-Ddscap=' in log:
         flags.append('the build capped dip-slip jumps (-Ddscap), which settings.json does not record (DS_MAX_3D_KM)')
     if st['landing'] == 'minimum':
@@ -1380,7 +1384,7 @@ def main():
                                   'before the evening of 2026-12-19); '}.get(rl_log, '')
                               + f'the candidates within {st["dist"]:g} km on the traces'))
     if getattr(ref, 'pemp', False):   # the exposures per rupture: five from 2026-12-18 late (X_BEND_SS), as the build's log says
-        ref.nx = (6 if ref.ds_cap else 5) if 'X_BEND_SS' in log else len(ref.epar)   # (X_CAP the sixth with the dip-slip cap, 2026-12-21)
+        ref.nx = (6 if 'X_CAP += -ln w' in log else 5) if 'X_BEND_SS' in log else len(ref.epar)   # (X_CAP a sixth under the dip-slip cap's first rule, 2026-12-22 morning: flagged)
     # (2026-12-18) the jumps on the fault traces; before, by the 3D distance (the build's line says which)
     say('  jump distances: ' + ('on the fault traces (trace_dist.csv): the candidates, the total and the empirical P; the gap share '
                                 'from the trace ends' if ref.on_traces else
@@ -1388,18 +1392,18 @@ def main():
     # the caches read here against those the build read: its own counts of what it loaded
     say(f'  caches: {os.path.basename(st["work"])}, {os.path.basename(st["stiff"])}' if st['caches_known'] else
         '  caches: not recorded (a run from before labeled caches): checked against WORK_DIR as it is now')
-    # (2026-12-22) the build counts its candidate landings before the dip-slip cap leaves out the rake-90 ones beyond it,
-    # the reference after: those added back here, and the cap's own counts compared below
+    # (2026-12-22) the build counts its candidate landings before the dip-slip cap leaves out those over it, the reference
+    # after: those added back here, and the cap's own counts compared below
     cap_n = getattr(ref, 'counts', {}).get('dscap_left', 0) if st.get('ds_cap') else 0
     seen_c = dict(touching=len(ref.touch) // 2, junction=len(ref.W.junctions(st['tol'])) // 2,
                   landings=sum(len(v) for v in ref.cand.values()) + cap_n)
-    mcap = re.search(r'of (\d+) candidate landings, (\d+) left out \(w 0: rake \+-90\), (\d+) capped', log)
+    mcap = re.search(r'of (\d+) candidate landings, (\d+) left out \((\d+) of them rake \+-90', log)
     if st.get('ds_cap') and mcap:
         bc = (int(mcap.group(2)), int(mcap.group(3)))
-        rc = (ref.counts.get('dscap_left'), ref.counts.get('dscap_capped'))
+        rc = (ref.counts.get('dscap_left'), ref.counts.get('dscap_left90'))
         if bc != rc:
-            flags.append(f'the dip-slip cap: the build left out and capped {bc} candidate landings, the reference {rc}')
-        say(f'  the dip-slip cap: left out and capped, the build {bc}, the reference {rc}')
+            flags.append(f'the dip-slip cap: the build left out {bc[0]} candidate landings ({bc[1]} rake 90), the reference {rc[0]} ({rc[1]})')
+        say(f'  the dip-slip cap: candidates left out (of them rake 90), the build {bc}, the reference {rc}')
     m1 = re.search(r'(\d+) touching fault-section pairs; (\d+) junction edge pairs', log)
     m2 = re.search(r'connections kept: (\d+) of', log)
     if m1 and m2:
