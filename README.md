@@ -226,13 +226,13 @@ Not yet done for the current set. A rupture set lists what is possible, not how 
 
 ## Appendix: the empirical probability in figures
 
-Drawn by `python scripts/calibration/plot_p_geometry.py figures --prior jeffreys` from the posteriors in `scripts/calibration/empirical_posterior.py`, with the benchmark's Jeffreys prior. Without `--prior` it draws them with the prior flat in ln λ, used before 2026-12-21: [p_geometry.png](figures/p_geometry.png) and [p_curves.png](figures/p_curves.png). Re-run it when the data or the model change.
+Drawn by `python scripts/calibration/plot_p_geometry.py figures --prior jeffreys` from the posteriors in `scripts/calibration/empirical_posterior.py`, with the benchmark's Jeffreys prior. Without `--prior` it draws them with the prior flat in ln λ, used before 2026-12-21: [p_geometry.png](figures/p_geometry.png) and [p_curves.png](figures/p_curves.png). Both mark the benchmark's dip-slip cap in dark red (`--ds-cap`, default 15 km, as `DS_MAX_3D_KM`; 0 for none, from 2026-12-22). Re-run it when the data or the model change.
 
-**What each geometry is charged.** Nine situations in map view. Each shows its step's q, its mean P over the posteriors with the 90% range, and the data behind its length scale. The distances and angles are examples.
+**What each geometry is charged.** Nine situations in map view. Each shows its step's q, its mean P over the posteriors with the 90% range, and the data behind its length scale. The distances and angles are examples. The dip-slip step (6) and the oblique fault (7) give the cap's reach: a jump is left out where (1 − w) d_3D, its dip-slip part over the closest 3D approach of the two subsections, is over 15 km, so 15 km at rake ±90 and 30 km at w = 0.5. A gap (1) from a dip-slip subsection is capped the same way.
 
 ![Map-view sketches of nine fault geometries (gap, step-over, offset jump, bend, junction, dip-slip step, oblique fault, change of mechanism, a whole rupture), each with its passing probability and the data it comes from](figures/p_geometry_jeffreys.png)
 
-**Each length scale's curve.** The passing probability q against distance or turn: the mean over the posterior, its 90% band, and the features fitted (passed above, stopped below; where a posterior is a 50/50 mix, its halves dashed and dotted). The other two panels show the mean P on a log scale, for long jumps and for many bends.
+**Each length scale's curve.** The passing probability q against distance or turn: the mean over the posterior, its 90% band, and the features fitted (passed above, stopped below; where a posterior is a 50/50 mix, its halves dashed and dotted). The dip-slip step and gap panels mark the cap, at 15 km of dip-slip part: beyond it a rake ±90 departure's jumps are left out, and every jump within it keeps the q drawn. Their x is the trace distance, which can be longer than the 3D distance the cap is on, where faults dip towards each other. The cap acts on each jump, not on the summed exposure in the tails panel. The other two panels show the mean P on a log scale, for long jumps and for many bends.
 
 ![The passing curves for strike-slip steps, strike-slip gaps, dip-slip steps and bends, each with its 90% band and the features it was fitted to, and the long tails on a log scale](figures/p_curves_jeffreys.png)
 

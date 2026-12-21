@@ -9,6 +9,9 @@ with its 90% band, the features it was fitted to, and the long-jump tails). The 
 empirical_posterior.py writes (as Build reads it); a range is the 5-95% of q over draws of the length scales.
 --prior: the length scales' prior (the notebook's LENGTH_SCALE_PRIOR; 2026-12-21): 'log_uniform' (default) or
 'jeffreys', which writes p_geometry_jeffreys.png and p_curves_jeffreys.png.
+--ds-cap: the dip-slip cap drawn (the notebook's DS_MAX_3D_KM, km; 2026-12-22, default 15, the benchmark's; 0 for none): a
+jump whose dip-slip part, (1 - w) times the closest 3D approach of its two subsections, is over it is left out, and every
+other keeps its q. Marked in dark red on the dip-slip step, gap and oblique sketches and on the dip-slip step and gap curves.
 """
 import argparse, math, os, sys
 import numpy as np
@@ -31,6 +34,8 @@ SRC = {'lam_ss_km': 'B&W 2016 steps + RP 2024 step-overs: ½ with those ≥ 1 km
        'lam_bend_deg': 'B&W 2017 bends of 5° or more'}
 
 PRIOR = 'log_uniform'
+CAP = 15.0   # the dip-slip cap drawn, km (DS_MAX_3D_KM); 0: none
+CAPCOL = '#B00000'
 
 
 def setup(prior):
@@ -129,7 +134,8 @@ def geometry(out):
     label(ax, 5.5, 1.6, 'straight ahead: g = 1', col=MUTED, ha='center', fontsize=9)
     m = q_stats({'lam_gap_km': 3})
     caption(ax, [('q = exp(−d / λ_GAP)', COL['lam_gap_km'], True), (pfmt(*m), TXT, False),
-                 (f'λ_GAP {LAM["lam_gap_km"]}:', MUTED, False), (SRC['lam_gap_km'], MUTED, False)])
+                 (f'λ_GAP {LAM["lam_gap_km"]}:', MUTED, False), (SRC['lam_gap_km'], MUTED, False)]
+            + ([(f'from a dip-slip subsection, also the cap (see 6 and 7)', CAPCOL, False)] if CAP else []))
 
     # 2. step-over
     ax = axs[1]; panel(ax, '2. Step-over: faults side by side')
@@ -184,7 +190,8 @@ def geometry(out):
     label(ax, 7.0, 1.5, 'a step; its gaps\ntake λ_GAP (see 1)', col=MUTED, fontsize=9, va='center')
     m = q_stats({'lam_ds_km': 3})
     caption(ax, [('q = exp(−d / λ_DS); its bends as any: A / λ_BEND', COL['lam_ds_km'], True), (pfmt(*m), TXT, False),
-                 (f'λ_DS {LAM["lam_ds_km"]}:', MUTED, False), (SRC['lam_ds_km'], MUTED, False)])
+                 (f'λ_DS {LAM["lam_ds_km"]}:', MUTED, False), (SRC['lam_ds_km'], MUTED, False)]
+            + ([(f'cap: left out where (1 − w) d_3D > {CAP:g} km (w = 0 here)', CAPCOL, False)] if CAP else []))
 
     # 7. oblique
     ax = axs[6]; panel(ax, '7. Oblique fault: rates blended by rake')
@@ -195,7 +202,8 @@ def geometry(out):
     m = q_stats({'lam_ss_km': 1.5, 'lam_ds_km': 1.5})
     caption(ax, [('q = exp(−w d / λ_SS − (1 − w) d / λ_DS)', TXT, True), (pfmt(*m), TXT, False),
                  ('w: the departing subsection\'s strike-slip share, |cos| / (|cos| + |sin|) of the rake;', MUTED, False),
-                 ('bends charged A / λ_BEND, as any. NZ: 49% oblique, w ≈ 0.27 or 0.73', MUTED, False)])
+                 ('bends charged A / λ_BEND, as any. NZ: 49% oblique, w ≈ 0.27 or 0.73', MUTED, False)]
+            + ([(f'cap: (1 − w) d_3D ≤ {CAP:g} km, so d_3D ≤ {CAP / 0.5:g} km here (rake 20: {CAP / (0.342 / 1.282):.0f})', CAPCOL, False)] if CAP else []))
 
     # 8. mechanism change
     ax = axs[7]; panel(ax, '8. Change of mechanism')
@@ -228,7 +236,9 @@ def geometry(out):
     fig.text(0.02, 0.004, 'P: the mean over the length scales\' posteriors (as Build averages it), with the 5–95% range of q over draws. '
              'Black: ruptured; grey: fault; dashed arrow: jump, coloured by the length scale that charges it.\n'
              'B&W: Biasi & Wesnousky; RP: Rodriguez Padilla et al. The 3 km and 20–30° examples are illustrative; Build charges each '
-             'subsection boundary a rupture crosses.', fontsize=9, color=MUTED)
+             'subsection boundary a rupture crosses.'
+             + (f'\nDark red: the dip-slip cap (DS_MAX_3D_KM {CAP:g} km), on the closest 3D approach of the two subsections, which can be '
+                'shorter than d, on the traces, where faults dip towards each other.' if CAP else ''), fontsize=9, color=MUTED)
     fig.tight_layout(rect=(0, 0.025, 1, 0.985))
     p = os.path.join(out, f'p_geometry{SUFFIX}.png'); fig.savefig(p, dpi=130); plt.close(fig)
     return p
@@ -266,9 +276,10 @@ SHORT = {'strike-slip steps (B&W 2016)': 'B&W 2016 steps', 'strike-slip step-ove
 def curves(out):
     D = ep.data(True)
     fig, axs = plt.subplots(2, 3, figsize=(16, 10.4))
+    xc = max(16, math.ceil(CAP * 4 / 3 / 4) * 4) if CAP else 16   # room past the cap
     specs = [('lam_ss_km', 'lam_ss_step_km', 'Strike-slip steps', 'jump distance d (km)', 16),
-             ('lam_gap_km', 'lam_ss_gap_km', 'Strike-slip gaps', 'jump distance d (km)', 16),
-             ('lam_ds_km', 'lam_ds_step_km', 'Dip-slip steps', 'jump distance d (km)', 16),
+             ('lam_gap_km', 'lam_ss_gap_km', 'Strike-slip gaps', 'jump distance d (km)', xc),
+             ('lam_ds_km', 'lam_ds_step_km', 'Dip-slip steps', 'jump distance d (km)', xc),
              ('lam_bend_deg', 'lam_ss_bend_deg', 'Strike-slip bends', 'turn A (degrees)', 70)]
     med = LAM
     for ax, (par, dname, title, xl, xmax) in zip([axs[0, 0], axs[0, 1], axs[0, 2], axs[1, 0]], specs):
@@ -292,9 +303,11 @@ def curves(out):
         if par == 'lam_ss_km':
             lines += [f'- - -  half with step-overs ≥ 1 km: {HALF[par][0]} km', f'·······  half with all: {HALF[par][1]} km']
         if par == 'lam_gap_km':
-            lines += [f'- - -  the half from gaps ≥ 1 km ({HALF[par][0]} km)', f'·······  the half from all 130 ({HALF[par][1]} km)']
+            lines += [f'- - -  half from gaps ≥ 1 km: {HALF[par][0]} km', f'·······  half from all 130: {HALF[par][1]} km']
+        capped = CAP and par in ('lam_ds_km', 'lam_gap_km')
+        right, top = (CAP / xmax - 0.02, 0.84) if capped else (0.97, 0.80)   # left of the cap's band
         for k, t in enumerate(lines):
-            ax.text(0.97, 0.80 - 0.05 * k, t, transform=ax.transAxes, ha='right', fontsize=8.6, color=MUTED)
+            ax.text(right, top - 0.05 * k, t, transform=ax.transAxes, ha='right', fontsize=8.6, color=MUTED)
         ax.set_xlim(0, xmax); ax.set_ylim(-0.08 - 0.07 * len(sets), 1.08 + 0.07 * len(sets))
         ax.set_yticks([0, 0.25, 0.5, 0.75, 1]); ax.axhline(0, color='#dddddd', lw=0.8, zorder=0); ax.axhline(1, color='#dddddd', lw=0.8, zorder=0)
         ax.set_xlabel(xl, fontsize=10); ax.set_ylabel('passing probability q', fontsize=10)
@@ -302,6 +315,14 @@ def curves(out):
         for sp in ('top', 'right'):
             ax.spines[sp].set_visible(False)
         ax.tick_params(colors=MUTED, labelsize=9)
+        if CAP and par in ('lam_ds_km', 'lam_gap_km'):   # the dip-slip cap
+            ax.axvspan(CAP, xmax, color=CAPCOL, alpha=0.07, lw=0, zorder=0)
+            ax.axvline(CAP, color=CAPCOL, lw=1.5, ls=(0, (5, 2)), zorder=1)
+            ax.text(CAP - 0.25, 0.04, f'DS_MAX_3D_KM {CAP:g}', rotation=90, color=CAPCOL, fontsize=8.6, ha='right', va='bottom')
+            t = ('left out where\n(1 − w) d_3D\n> {c:g} km, so\nd_3D over\n{c:g} at ±90,\n{a:.1f} at 70/110,\n{b:g} at ±135,\n{e:.0f} at 20/160'
+                 if par == 'lam_ds_km' else 'dip-slip\ndepartures\'\ngaps left out\nwhere\n(1 − w) d_3D\n> {c:g} km\n(rake ±90:\nd_3D > {c:g})')
+            ax.text(CAP + 0.25, 0.97, t.format(c=CAP, a=CAP / (1 - 0.342 / 1.282), b=2 * CAP, e=CAP / (0.342 / 1.282)),
+                    color=CAPCOL, fontsize=8.2, va='top')
     # the tails: the distance curves on a log scale to the 75 km budget (2026-12-18; 70 before), and bends to 480 deg
     ax = axs[1, 1]; x = np.linspace(0, 75, 500); ends = {}
     for par in ('lam_ss_km', 'lam_gap_km', 'lam_ds_km'):
@@ -313,6 +334,9 @@ def curves(out):
     ax.set_xlabel('jump exposure X (km, summed along the rupture)', fontsize=10); ax.set_ylabel('mean P (log)', fontsize=10)
     ax.set_title('Long jumps: the tails, to the 75 km budget', fontsize=11, loc='left', color=TXT)
     ax.text(0.03, 0.04, 'thin lines: 90% band', transform=ax.transAxes, fontsize=8.6, color=MUTED)
+    if CAP:
+        ax.text(0.03, 0.10, f'the dip-slip cap is on each jump, not on X:\neach jump\'s (1 − w) d_3D ≤ {CAP:g} km', transform=ax.transAxes,
+                fontsize=8.6, color=CAPCOL)
     ax = axs[1, 2]; x = np.linspace(0, 480, 500)
     mean = band(ax, 'lam_bend_deg', x)
     ax.text(486, mean[-1], f'λ_BEND {mean[-1]:.1e}', color=COL['lam_bend_deg'], fontsize=9.5, va='center', fontweight='bold')
@@ -327,8 +351,11 @@ def curves(out):
                  fontsize=13, x=0.02, ha='left')
     fig.text(0.02, 0.004, 'Ticks: the features, passed (above 1, coloured) and stopped (below 0, grey), one row per data set. They are fitted in '
              'Biasi & Wesnousky\'s convention (each data set\'s own offset,\nln N_pass / N_stop), so the ticks are not pass rates the curve '
-             'should follow. B&W: Biasi & Wesnousky; RP: Rodriguez Padilla et al.', fontsize=9, color=MUTED)
-    fig.tight_layout(rect=(0, 0.035, 0.97, 0.97))
+             'should follow. B&W: Biasi & Wesnousky; RP: Rodriguez Padilla et al.'
+             + (f'\nDark red: the dip-slip cap (DS_MAX_3D_KM {CAP:g} km, from 2026-12-22): a jump whose dip-slip part, (1 − w) times the closest '
+                '3D approach of its two subsections, is over it is left out; every other keeps the q drawn.\nd here is on the traces, '
+                'which can be longer than the 3D distance where faults dip towards each other.' if CAP else ''), fontsize=9, color=MUTED)
+    fig.tight_layout(rect=(0, 0.06 if CAP else 0.035, 0.97, 0.97))
     p = os.path.join(out, f'p_curves{SUFFIX}.png'); fig.savefig(p, dpi=130); plt.close(fig)
     return p
 
@@ -338,7 +365,10 @@ if __name__ == '__main__':
     ap.add_argument('out')
     ap.add_argument('--prior', choices=ep.PRIORS, default='log_uniform',
                     help="the length scales' prior: flat in ln lambda (default) or each fit's Jeffreys prior")
+    ap.add_argument('--ds-cap', type=float, default=15.0,
+                    help="the dip-slip cap drawn, km (the notebook's DS_MAX_3D_KM; default 15, the benchmark's; 0 for none)")
     a = ap.parse_args()
+    CAP = a.ds_cap
     setup(a.prior)
     os.makedirs(a.out, exist_ok=True)
     print(geometry(a.out)); print(curves(a.out))
