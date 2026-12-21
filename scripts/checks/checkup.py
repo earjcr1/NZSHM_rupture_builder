@@ -1388,8 +1388,18 @@ def main():
     # the caches read here against those the build read: its own counts of what it loaded
     say(f'  caches: {os.path.basename(st["work"])}, {os.path.basename(st["stiff"])}' if st['caches_known'] else
         '  caches: not recorded (a run from before labeled caches): checked against WORK_DIR as it is now')
+    # (2026-12-22) the build counts its candidate landings before the dip-slip cap leaves out the rake-90 ones beyond it,
+    # the reference after: those added back here, and the cap's own counts compared below
+    cap_n = getattr(ref, 'counts', {}).get('dscap_left', 0) if st.get('ds_cap') else 0
     seen_c = dict(touching=len(ref.touch) // 2, junction=len(ref.W.junctions(st['tol'])) // 2,
-                  landings=sum(len(v) for v in ref.cand.values()))
+                  landings=sum(len(v) for v in ref.cand.values()) + cap_n)
+    mcap = re.search(r'of (\d+) candidate landings, (\d+) left out \(w 0: rake \+-90\), (\d+) capped', log)
+    if st.get('ds_cap') and mcap:
+        bc = (int(mcap.group(2)), int(mcap.group(3)))
+        rc = (ref.counts.get('dscap_left'), ref.counts.get('dscap_capped'))
+        if bc != rc:
+            flags.append(f'the dip-slip cap: the build left out and capped {bc} candidate landings, the reference {rc}')
+        say(f'  the dip-slip cap: left out and capped, the build {bc}, the reference {rc}')
     m1 = re.search(r'(\d+) touching fault-section pairs; (\d+) junction edge pairs', log)
     m2 = re.search(r'connections kept: (\d+) of', log)
     if m1 and m2:
