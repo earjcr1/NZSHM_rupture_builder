@@ -505,6 +505,9 @@ public class Build {
            DataOutputStream nout = nodes ? new DataOutputStream(new BufferedOutputStream(new FileOutputStream(nFile), 1<<20)) : null;
            DataOutputStream xout = expo ? new DataOutputStream(new BufferedOutputStream(new FileOutputStream(xFile), 1<<20)) : null) {
         short[] buf = new short[4096];
+        // the posterior's medians, once (2026-12-21: recomputed for every rupture before, ~5,000 exp() each over the
+        // posterior's rows: most of the 100 km build's 6.2 hours was this pass)
+        final double[] em = new double[NE]; if (expo) for (int k=0;k<NE;k++) em[k] = emedian(k);
         while (true) { long key; try { key = in.readLong(); } catch (EOFException e) { break; }
           long cm = in.readLong(); int L = in.readShort(); for (int q=0;q<L;q++) buf[q] = in.readShort(); nPaths++;
           if (seen.take(key, cm)) {
@@ -512,8 +515,8 @@ public class Build {
             if (pout != null) { double pr = seen.pOf(key); pout.writeDouble(pr); pSum += pr; if (pr == 0) pZero++; }
             if (nout != null) { seen.nodesOf(key, fb); for (int k=0;k<PK;k++) { nout.writeFloat(fb[k]); nSum[k] += Math.pow(10, fb[k]); } }
             if (xout != null) { seen.exposuresOf(key, xb); for (int k=0;k<NX;k++) { xout.writeDouble(xb[k]); xMax[k] = Math.max(xMax[k], xb[k]); }
-              pMed += Math.exp(-xb[0]/emedian(0) - xb[1]/emedian(1) - xb[3]/emedian(3))
-                * (EBC * Math.exp(-xb[2]/emedian(2)) + (1 - EBC) * Math.exp(-xb[4]/emedian(2))); } } } }
+              pMed += Math.exp(-xb[0]/em[0] - xb[1]/em[1] - xb[3]/em[3])
+                * (EBC * Math.exp(-xb[2]/em[2]) + (1 - EBC) * Math.exp(-xb[4]/em[2])); } } } }
       if (relp) System.out.printf("%s P: sum %.4f over %d ruptures, %d with P = 0 (%s)%n", PCONS ? (nodes ? "conserved (the nodes' weighted mean)" : "conserved") : PEMP ? (PPOST != null ? "empirical (the posterior mean)" : "empirical") : "relative Coulomb", pSum, nKept, pZero, pFile);
       if (expo) System.out.printf("empirical P at the posterior medians (lamSS %.4g km, lamDS %.4g km, lamBend %.4g deg, lamGap %.4g km): sum %.4f; the largest exposures X_SS %.2f km, X_DS %.2f km, X_BEND %.1f deg, X_GAP %.2f km, X_BEND_SS %.1f deg (%s)%n",
           emedian(0), emedian(1), emedian(2), emedian(3), pMed, xMax[0], xMax[1], xMax[2], xMax[3], xMax[4], new File(xFile).getName());
