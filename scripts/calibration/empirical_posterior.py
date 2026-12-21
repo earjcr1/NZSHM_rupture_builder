@@ -78,6 +78,12 @@ data set its own offset):
       releasing and restraining double bends 31.2 and 26.9 deg (overlapping: not split).
 Each length scale's posterior: flat prior on ln lambda, on a grid (0.1 to 3000); a mixture's components each normalised
 before they are added. The four are independent (separate data).
+The prior (2026-12-21, the user's request; the notebook's LENGTH_SCALE_PRIOR): 'log_uniform', flat in ln lambda (the
+default, as before); or 'jeffreys', each component's Jeffreys prior, the square root of the expected Fisher information
+in kappa = 1/lambda of its observations (every feature's width or angle, passed or stopped, its data set's offset held
+fixed), summed over its data sets. For pass/stop data it goes as kappa^-1/2 at large lambda (flat in ln lambda:
+kappa^-1; flat in 1/lambda: kappa^0), so it thins the upper tails, most where there are few stops: LAM_DS 7.05 km
+(4.61-12.3), its mean factor at a 96 km step 1.5e-4 against 2.9e-4.
 
 Result: LAM_SS 3.11 km (90% 2.41-4.26), LAM_GAP 4.85 km (2.78-11.1), LAM_DS 7.51 km (4.80-13.7), LAM_BEND 27.1 deg
 (22.5-33.2). A stretched exponential exp(-(x/lam)^k) was tried (2026-12-16): strike-slip steps' maximum likelihood k is
@@ -98,7 +104,7 @@ nodes); hence the exposures, and the posterior itself, written whole: rows param
 lam_gap_km, lam_ds_km, lam_bend_deg), the grid's points whose weight is at least 1e-30 of the largest, weights normalised
 per param (Build's arg 29; the notebook writes it in the run folder as prob_posterior.csv).
 
-    python empirical_posterior.py [--no-pool-rp] [--out prob_posterior.csv]
+    python empirical_posterior.py [--no-pool-rp] [--prior jeffreys] [--out prob_posterior.csv]
 prints the posteriors (and the mean P's inflation) and writes the posterior."""
 import argparse, math, os
 import numpy as np
@@ -202,32 +208,54 @@ PARAMS = {'lam_ss_step_km': 'lam_ss_km', 'lam_ss_gap_km': 'lam_gap_km', 'lam_ds_
           'lam_ss_bend_deg': 'lam_bend_deg'}   # data() -> Build's param names
 
 
-def density(comps, grid=GRID):
+PRIORS = ('log_uniform', 'jeffreys')
+
+
+def log_jeffreys(sets, grid=GRID):
+    """ln of a component's Jeffreys prior on the grid of ln lambda: sqrt of the expected Fisher information in kappa =
+    1/lambda of its data sets' observations (each feature, passed or stopped, by its width or angle x; P(pass) =
+    sigmoid(logit q + c), c its data set's offset, as loglik), times |d kappa / d ln lambda| = kappa"""
+    k = np.exp(-grid)
+    I = 0
+    with np.errstate(over='ignore', under='ignore', divide='ignore'):
+        for P, S, _ in sets:
+            x = np.asarray(list(P) + list(S), float)
+            c = math.log(len(P) / len(S))
+            a = -np.outer(k, x)                         # ln q
+            om = -np.expm1(a)                           # 1 - q
+            z = a - np.log(om) + c                      # logit P(pass)
+            e = np.exp(-np.abs(z))
+            I = I + np.sum(e / (1 + e) ** 2 * (x[None, :] / om) ** 2, axis=1)   # p (1 - p) (dz / d kappa)^2
+        return 0.5 * np.log(I) - grid
+
+
+def density(comps, grid=GRID, prior='log_uniform'):
     """a length scale's posterior on the grid (weights summing to 1): its components' posteriors, each normalised,
-    in proportion to their weights"""
+    in proportion to their weights; prior: 'log_uniform' (flat in ln lambda) or 'jeffreys' (each component's own)"""
+    assert prior in PRIORS, prior
     W = 0
     for wt, sets in comps:
-        L = sum(loglik(P, S, grid) for P, S, _ in sets)
+        L = sum(loglik(P, S, grid) for P, S, _ in sets) + (log_jeffreys(sets, grid) if prior == 'jeffreys' else 0)
         w = np.exp(L - L.max())
         W = W + wt * w / w.sum()
     return W / W.sum()
 
 
-def posterior(pool_rp=True, floor=1e-30, grid=GRID):
+def posterior(pool_rp=True, floor=1e-30, grid=GRID, prior='log_uniform'):
     """{Build's param: (lambdas, weights)}: each length scale's posterior on the grid, the points with weight >= floor x
     the largest, weights normalised"""
     out = {}
     for name, (comps, unit) in data(pool_rp).items():
-        W = density(comps, grid); keep = W >= floor * W.max()
+        W = density(comps, grid, prior); keep = W >= floor * W.max()
         out[PARAMS[name]] = (np.exp(grid[keep]), W[keep] / W[keep].sum())
     return out
 
 
-def write_posterior(path, pool_rp=True):
+def write_posterior(path, pool_rp=True, prior='log_uniform'):
     """the posterior as Build reads it (arg 29): param,lambda,weight"""
     with open(path, 'w') as f:
         f.write('param,lambda,weight\n')
-        for par, (lam, w) in posterior(pool_rp).items():
+        for par, (lam, w) in posterior(pool_rp, prior=prior).items():
             f.writelines(f'{par},{l!r},{x!r}\n' for l, x in zip(lam.tolist(), w.tolist()))
     return path
 
@@ -242,24 +270,26 @@ def main():
     ap.add_argument('--pool-rp', action=argparse.BooleanOptionalAction, default=True,
                     help="use Rodriguez Padilla et al.'s step-overs (pooled into LAM_SS) and gaps (LAM_GAP) (default; "
                          "--no-pool-rp: B&W's alone, gaps as B&W's steps). Bends are B&W's alone either way.")
+    ap.add_argument('--prior', choices=PRIORS, default='log_uniform',
+                    help="the length scales' prior: flat in ln lambda (default) or each component's Jeffreys prior")
     ap.add_argument('--out', default=None)
     a = ap.parse_args()
-    post = posterior(a.pool_rp)
+    post = posterior(a.pool_rp, prior=a.prior)
     for name, (comps, unit) in data(a.pool_rp).items():
         for wt, sets in comps:
             for P, S, what in sets:
                 print(f'{what}: {len(P)} passed, {len(S)} stopped' + (f' (weight {wt:g})' if len(comps) > 1 else ''))
             if len(comps) > 1:
-                W = density([(1.0, sets)])
+                W = density([(1.0, sets)], prior=a.prior)
                 print(f'  this component alone: lambda {quantile(W, .5):.3g} {unit} (90% {quantile(W, .05):.3g}-{quantile(W, .95):.3g})')
-        W = density(comps)
+        W = density(comps, prior=a.prior)
         lam, w = post[PARAMS[name]]
         med = lam[np.searchsorted(np.cumsum(w), 0.5)]
         xs = (5, 10, 20, 50, 75) if unit == 'km' else (30, 60, 120, 240, 480)
         print(f'  {PARAMS[name]}: lambda {quantile(W, .5):.3g} {unit} (90% {quantile(W, .05):.3g}-{quantile(W, .95):.3g}); {len(lam)} rows written; '
               'mean P / P at the median: ' + ', '.join(f'{x:g} {unit} {(w @ np.exp(-x / lam)) / math.exp(-x / med):.3g}' for x in xs))
     if a.out:
-        write_posterior(a.out, a.pool_rp)
+        write_posterior(a.out, a.pool_rp, a.prior)
         print('written:', a.out)
 
 

@@ -144,6 +144,8 @@ def settings_key(raw):
     # DIST_KM: a fixed rule from 2026-12-14 to 12-19, a knob since; compared wherever it is recorded
     knobs['DIST_KM'] = raw['knobs'].get('DIST_KM', raw['fixed_rules'].get('DIST_KM'))
     knobs['BUILD_PRUNE_P'] = raw['run_settings'].get('BUILD_PRUNE_P')   # (2026-12-21) Build's pruning changes what it builds
+    # (2026-12-21) the length scales' prior: flat in ln lambda before LENGTH_SCALE_PRIOR
+    knobs['LENGTH_SCALE_PRIOR'] = raw['knobs'].get('LENGTH_SCALE_PRIOR') or ('log_uniform' if raw['knobs'].get('PROBABILITY') == 'empirical' else None)
     return dict(knobs=knobs, fixed_rules=fixed, subset=sub, caches=raw.get('caches'))
 
 
