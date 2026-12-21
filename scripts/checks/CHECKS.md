@@ -108,7 +108,7 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    every core).
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
-Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 130
+Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 165
 settings, each knob and fixed rule moved in turn (selectall and cff_01 since 2026-12-10; the cases of the stress jump
 limit and cff_01_C removed with them on 2026-12-14; the width rule's, 2026-12-11 to 12-18, then run without it at the same
 larger radii, 30-50 km, where the trace distances depart most from the 3D ones). Since 2026-12-18 both builders measure
@@ -140,11 +140,15 @@ test value per length scale, all different, or the calibration's posterior): eac
 ln f, the reference sums it outright), its exposures (`_pexp.bin`) giving that P by the reference's own f, and with one
 value each the reference's best path's exposures within 1e-9 (X_BEND_SS only where it enters P, a weight on dip-slip bends
 charged below 1: at 1, a rupture walked either way over a junction has one P and two values of it, and the last bit of
-X_BEND, which Java and Python may round apart, picks the path). `--quick`:
+X_BEND, which Java and Python may round apart, picks the path). Bends within the mapping error (`BEND_TOL` 'mapping',
+Build's `-Dbendtol=mapping`, the reference's `--bend-tol mapping`, 2026-12-21): a turn A between consecutive subsections s
+and j is not charged when A <= atan(TOL/L_s) + atan(TOL/L_j), L a subsection's chord; 5 cases, on all three regions, with
+one value per length scale and with the posterior, dip-slip bends at 0.3 with edge midpoints, and pruned at a P floor
+(2026-12-21: these 5 and 3 earlier cases, 8 of 8 agree). `--quick`:
 Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 139 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
+purpose in 175 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
 table and stored exposures, and its gap share's angle, power, sign, direction, path and weight; (2026-12-18) the jumps
 on the traces: the candidates' jumps 3D and 0 at a junction (as before), a junction counted 0 although its traces are
 apart, the radius by the 3D distance or exclusive, the mapping tolerance not applied, the distance truncated, the trace
@@ -155,7 +159,10 @@ normalisation, pairing, factors and stored path; an off-by-one, a flipped edge, 
 subsection or with the landing one, the jump on the traces, the two rules swapped, the stretch never restarted, restarted
 at a junction too, or restarted without the landing subsection, the whole length on the current fault only, the plan
 measuring every departure at the fault's entry, the rule applied after bestpair's choice, beststress and closest/all
-without it, the lengths from the wrong column, the candidates' reach not the budget), 15 caught, 2012 s. A
+without it, the lengths from the wrong column, the candidates' reach not the budget), 15 caught, 2012 s. And on 2026-12-21, on 111 cases, the 6 for the bends within the mapping error
+(`--only 'Bend tolerance'`: the tolerance ignored, the departing subsection's term alone, subtracted from every turn
+rather than a threshold, doubled (each of the four ends 150 m off), not applied at a switch, not along a fault), 6
+caught, 2286 s (1841 s of it the references). A
 mutant may now be several edits (a list), for a bug that moves a rule from one place to another. Before: 2026-12-14, on 54 cases, 80 of 81 caught; the survivor broke a code path that had become unreachable, and was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:

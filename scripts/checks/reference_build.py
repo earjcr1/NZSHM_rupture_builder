@@ -47,7 +47,8 @@ class Reference:
                  rule='cff', landing='subsection',
                  selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
-                 gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None):
+                 gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
+                 bend_tol=None):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -259,6 +260,16 @@ class Reference:
             raise ValueError('pfloor: only with the empirical probability (bestpair)')
         if self.pfloor:
             self.counts['pruned'] = 0
+        # bend_tol (2026-12-21, Build's -Dbendtol): 'mapping', a turn within the mapping error not charged: A <= atan(tol /
+        # L_s) + atan(tol / L_j), L a subsection's chord (its direction of travel), each term the angle a tol offset of one
+        # end across it turns it; a larger turn charged whole. None: every turn charged
+        if bend_tol not in (None, 'none', 'mapping'):
+            raise ValueError(f"bend_tol {bend_tol!r}: None or 'mapping'")
+        self.bend_half = None
+        if bend_tol == 'mapping':
+            if not (self.pemp and connection == 'bestpair'):
+                raise ValueError("bend_tol 'mapping': only with the empirical probability (bestpair), which charges the turns")
+            self.bend_half = [math.degrees(math.atan(tol / math.sqrt(float(v @ v)))) for v in (W.travel(s, 0) for s in range(len(W.parent)))]
         if self.pemp:
             if connection != 'bestpair':
                 raise ValueError("the empirical probability needs connection 'bestpair'")
@@ -415,6 +426,10 @@ class Reference:
             l2 = self.lnf(2, x[4]); m = max(lb, l2)
             lb = m + math.log(self.ebc * math.exp(lb - m) + (1.0 - self.ebc) * math.exp(l2 - m))
         return math.exp(sum(lb if k == 2 else self.lnf(k, x[k]) for k in range(len(self.epar))))
+
+    def bend_a(self, A, s, j):
+        """The turn the empirical P charges from s to j: 0 within the mapping error under bend_tol 'mapping' (2026-12-21)."""
+        return 0.0 if self.bend_half is not None and A <= self.bend_half[s] + self.bend_half[j] else A
 
     def exp_step(self, x, s, dm, A, g=0.0):
         """The exposures after a step from s of dm metres (0 along a fault, at a junction), turning A degrees, gap share g."""
@@ -845,7 +860,7 @@ class Reference:
                 fc, fj = self.conserved_shares(path, s, d, jl, vc)
         if nx >= 0 and W.ins[nx] and (self.only is None or nx in self.only):
             if self.pemp:
-                pn = self.exp_step(pc, s, 0, angle(W.travel(s, d), W.travel(nx, d)))
+                pn = self.exp_step(pc, s, 0, self.bend_a(angle(W.travel(s, d), W.travel(nx, d)), s, nx))
             elif self.pcons:
                 pn = tuple(p * f for p, f in zip(pc, fc)) if scored else pc
             else:
@@ -916,7 +931,7 @@ class Reference:
             if self.only is not None and (j not in self.only or clen < len(self.only_run[W.parent[s]]) or not self.entry_ok(j, e)):
                 continue
             if self.pemp:
-                pj = self.exp_step(pc, s, dm, angle(W.travel(s, d), W.travel(j, e)), self.gap_share(s, d, j, e) if dm > 0 else 0.0)
+                pj = self.exp_step(pc, s, dm, self.bend_a(angle(W.travel(s, d), W.travel(j, e)), s, j), self.gap_share(s, d, j, e) if dm > 0 else 0.0)
             elif self.pcons:
                 pj = tuple(p * f for p, f in zip(pc, fj[W.parent[j]])) if scored and W.parent[j] in fj else (0.0,) * len(self.pw)
             elif self.connection != 'bestpair' or not scored:
@@ -959,6 +974,7 @@ def main():
                     help="the jump tests' points (Build's -Djumppoints; 2026-12-20): upper_edge_ends (the notebook's) or edge_midpoints (before)")
     ap.add_argument('--slip', default='unit', choices=('unit', 'area'),
                     help="the stress test's slip (Build's -Dslip; 2026-12-21): unit (1 m) or area (each model's sources by the average slip of a rupture of their area; needs --areas)")
+    ap.add_argument('--bend-tol', default=None, choices=('mapping',), help="empirical: mapping, a turn within the mapping error not charged (Build's -Dbendtol; 2026-12-21)")
     ap.add_argument('--maxpath', type=float, default=None, help="the largest angle between the jump vector and the pre-jump direction (Build's -Dmaxpath; default 90 under upper_edge_ends, --turn under edge_midpoints)")
     a = ap.parse_args()
     t0 = time.time()
@@ -969,7 +985,7 @@ def main():
                   prob=a.prob, areas=a.areas, pm0=a.pm0, pdsig=a.pdsig, pnodes=a.pnodes, posterior=a.posterior, plam=a.plam,
                   jumps_on_traces=not a.jumps_3d, ds_bend_charged=a.ds_bend_charged,
                   gaps_any_mechanism=not a.gaps_strike_slip_only, runlen={None: 0, 'jump': 1, 'total': 2}[a.runlen],
-                  jump_points=a.jump_points, maxpath=a.maxpath, slip=a.slip).run()
+                  jump_points=a.jump_points, maxpath=a.maxpath, slip=a.slip, bend_tol=a.bend_tol).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

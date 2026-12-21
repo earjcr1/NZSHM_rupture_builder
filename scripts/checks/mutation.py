@@ -21,6 +21,19 @@ SRC = os.path.join(HERE, '..', 'java', 'Build.java')
 # (name, text in Build.java, replacement): each text must occur exactly once. (2026-12-19) Or (name, [texts], [replacements]):
 # several edits, applied in order, for a bug that moves a rule from one place to another
 MUTANTS = [
+    # bends within the mapping error (2026-12-21, -Dbendtol=mapping): the tolerance, its two terms, the threshold, every boundary
+    ('Bend tolerance: ignored (every turn charged)',
+     'return BENDMAP && A <= BHALF[s] + BHALF[j] ? 0 : A;', 'return A;'),
+    ('Bend tolerance: the departing subsection\'s term alone',
+     'return BENDMAP && A <= BHALF[s] + BHALF[j] ? 0 : A;', 'return BENDMAP && A <= BHALF[s] ? 0 : A;'),
+    ('Bend tolerance: subtracted from every turn (not a threshold)',
+     'return BENDMAP && A <= BHALF[s] + BHALF[j] ? 0 : A;', 'return BENDMAP ? Math.max(0, A - BHALF[s] - BHALF[j]) : A;'),
+    ('Bend tolerance: doubled (each of the four ends 150 m off)',
+     'BHALF[i] = Math.toDegrees(Math.atan(TOL / norm(sub(Ex[i], Sx[i]))));', 'BHALF[i] = Math.toDegrees(Math.atan(2 * TOL / norm(sub(Ex[i], Sx[i]))));'),
+    ('Bend tolerance: not at a switch',
+     'expStep(s, dm, bendA(turn(s, d, j, e), s, j), je[5]);', 'expStep(s, dm, turn(s, d, j, e), je[5]);'),
+    ('Bend tolerance: not along a fault',
+     'expStep(s, 0, bendA(turn(s, d, nx, d), s, nx), 0);', 'expStep(s, 0, turn(s, d, nx, d), 0);'),
     # pruning at a P floor (2026-12-21, -Dpfloor): the cut, where it is made, and its count
     ('Pruning: at ten times the floor',
      'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; return; }', 'if (PFLOOR > 0 && pAt[len-1] <= 10*PFLOOR) { pruned++; return; }'),
@@ -574,6 +587,8 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'lower NI edge midpoints, empirical, posterior, selectall (dist 50, cumjump 50, kagan 90, thr 0)',
                                          'kaikoura edge midpoints, empirical, posterior, selectall (dist 100, cumjump 50, kagan 90, thr 0)',
                                          'empirical, pruned at 0.01',   # (2026-12-21) the pruning's
+                                         'empirical, bends within the mapping error free',   # (2026-12-21) the bend tolerance's
+                                         'kaikoura empirical, posterior, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)',
                                          'kaikoura empirical, posterior, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)',
                                          'cumjump 5, thr 0.01', 'cumjump 5, closest, thr 0.01', 'cumjump 0.01, thr 0.01',
                                          'taper 0.8, thr 0.01', 'taper 0.8, closest, thr 0',

@@ -98,7 +98,8 @@
 // edge midpoint to edge midpoint at mid-depth, the candidate test's path), 0 at 90 deg or more (a jump straight ahead,
 // between faults end to end, a gap; sideways or back, between overlapping faults, a step); A the turn (degrees) between the departing subsection's direction of travel and the next
 // one's, charged whatever the mechanism (2026-12-17, the user's choice: dip-slip bends as strike-slip ones; before, w A,
-// dip-slip bends passing, as B&W 2017 find no trend with angle for them). DS BENDS (2026-12-18 late, the user's choice: 50/50
+// dip-slip bends passing, as B&W 2017 find no trend with angle for them); with -Dbendtol=mapping (2026-12-21) 0 where the
+// turn is within the mapping error, atan(TOL / L) of each subsection's chord L (see BENDTOL). DS BENDS (2026-12-18 late, the user's choice: 50/50
 // between the two): an optional argument after the length scales (arg 30 after a posterior, arg 33 after four values; 1 when
 // absent) is the weight EBC on dip-slip bends charged; the rest is on their passing, the bend term then w A (the departing
 // subsection's w). One choice for the whole model, so a path's P is its mean over it too: f_BEND(X_BEND) is replaced by
@@ -192,6 +193,14 @@ public class Build {
   // so P only falls along a path; every rupture above the floor is then built, with its P, exactly as without, since the
   // walk of a path never depends on another's. 0 (the default): off
   static final double PFLOOR = Double.parseDouble(System.getProperty("pfloor", "0"));
+  // -Dbendtol (2026-12-21, the user's request): 'mapping', a turn within the mapping error is not charged in the empirical
+  // P. A subsection's direction of travel is its chord (Sx to Ex), and a TOL offset of one end turns it by atan(TOL / its
+  // length), so a turn A between s and j passes free when A <= atan(TOL / L_s) + atan(TOL / L_j); a larger turn is
+  // charged whole, as a jump of more than TOL is. Every subsection boundary: along a fault, at a junction or a jump. The
+  // turn limits are unchanged. 'none' (the default): every turn charged
+  static final String BENDTOL = System.getProperty("bendtol", "none");
+  static final boolean BENDMAP = BENDTOL.equals("mapping");
+  static double[] BHALF;   // -Dbendtol=mapping: per subsection, atan(TOL / its chord length), degrees
   static final boolean SLIPAREA = SLIP.equals("area");
   static final double KSLIP = 0.07462403795227798;   // m per sqrt(km2): 10^(1.5 x 4.2 + 9.05) / (3e10 x 1e6)
   static final boolean UPPER = JUMPPTS.equals("upper_edge_ends");
@@ -445,6 +454,13 @@ public class Build {
       if (PPOST == null) System.out.println("probability: empirical: "+f+"; lamSS "+ELAM[0][0]+" km, lamDS "+ELAM[1][0]+" km, lamBend "+ELAM[2][0]+" deg, lamGap "+ELAM[3][0]+" km");
       else System.out.println("probability: empirical: "+f+"; its mean over the length scales' posterior ("+new File(PPOST).getName()+": "
           +ELAM[0].length+", "+ELAM[1].length+", "+ELAM[2].length+", "+ELAM[3].length+" rows; medians "+String.format("%.4g km, %.4g km, %.4g deg, %.4g km", emedian(0), emedian(1), emedian(2), emedian(3))+")"); }
+    if (!BENDMAP && !BENDTOL.equals("none")) throw new IllegalArgumentException("-Dbendtol "+BENDTOL+": 'none' or 'mapping'");
+    if (BENDMAP && !(PEMP && CONNECTION.equals("bestpair")))
+      throw new IllegalArgumentException("-Dbendtol=mapping: only with the empirical probability ('bestpair'), which charges the turns");
+    if (BENDMAP) { BHALF = new double[n]; for (int i=0;i<n;i++) BHALF[i] = Math.toDegrees(Math.atan(TOL / norm(sub(Ex[i], Sx[i]))));
+      double[] h = BHALF.clone(); Arrays.sort(h);
+      System.out.printf("bends within the mapping tolerance (-Dbendtol=mapping): a turn A between subsections s and j not charged when A <= atan(TOL/L_s) + atan(TOL/L_j), L a subsection's chord (its direction of travel), TOL %.0f m; atan(TOL/L) median %.3f deg, largest %.3f deg%n",
+          TOL*1000, h[n/2], h[n-1]); }
     if (!(PFLOOR >= 0 && PFLOOR < 1)) throw new IllegalArgumentException("-Dpfloor "+PFLOOR+": from 0 (off) to below 1");
     if (PFLOOR > 0 && !(PEMP && CONNECTION.equals("bestpair")))
       throw new IllegalArgumentException("-Dpfloor: only with the empirical probability ('bestpair'), whose P only falls along a path");
@@ -586,6 +602,8 @@ public class Build {
     System.out.println("candidate landings on the fault traces: "+nz+" apart, "+nTol+" within the mapping tolerance (0)"); }
   // the turn (degrees) from s's direction of travel (d) to j's (e): travel() and ang() as the candidate tests compute them
   static double turn(int s, int d, int j, int e) { return ang(travel(s, d), travel(j, e)); }
+  // the turn the empirical P charges from s to j (-Dbendtol=mapping, 2026-12-21: 0 within the mapping error)
+  static double bendA(double A, int s, int j) { return BENDMAP && A <= BHALF[s] + BHALF[j] ? 0 : A; }
   // a jump's gap share (2026-12-17): cos^2 of the angle between s's direction of travel (d) and the jump path, 0 at 90
   // deg or more (and for a path of length 0); since 2026-12-18 in map view on the traces: s's trace from its first point
   // to its last (d 0) or back (d 1), the path from its leading trace end to j's trailing one (e); before, the edge
@@ -1101,7 +1119,7 @@ public class Build {
           for (int q=0;q<nOpt;q++) optF[q*PK+k] = sum > 0 ? go * optF[q*PK+k] / sum : 0; } }
       int nOptHere = nOpt; int[] optJHere = nOpt > 0 ? Arrays.copyOf(optJ, nOpt) : null; double[] optFHere = nOpt > 0 ? Arrays.copyOf(optF, nOpt*PK) : null;   // (the walk below reuses optJ, optF)
       if (nx >= 0 && inSubset[nx]) { pdir[len] = d; push(nx);
-        if (relp) { if (PEMP) expStep(s, 0, turn(s, d, nx, d), 0);
+        if (relp) { if (PEMP) expStep(s, 0, bendA(turn(s, d, nx, d), s, nx), 0);
           else if (PCONS) setP(len-1, len-2, scored ? fcK : null, 0);
           else pAt[len-1] = !scored || onFirst ? pHere : (Double.isNaN(vc) ? 0 : pHere * (vc / mx)); }
         explore(nx, d, clen+1); len--; }
@@ -1111,7 +1129,7 @@ public class Build {
         List<double[]> js = plans.peek().get(s); if (js == null) return;
         for (double[] je : js) { int j = (int)je[0], e = (int)je[1]; if (visitedParent[parent[j]] || !globalOK(j, e, len) || !detourOK(j, (long)je[2], len)) continue; nPass.incrementAndGet();
           long dm = (long)je[2]; if (over(s, dm)) continue; cumM += dm; pdir[len] = e; push(j);
-          if (relp) { if (PEMP) expStep(s, dm, turn(s, d, j, e), je[5]); else if (PCONS) jumpP(scored, j, nOptHere, optJHere, optFHere); else pAt[len-1] = !scored ? 0 : pHere * (je[4] / mx); }
+          if (relp) { if (PEMP) expStep(s, dm, bendA(turn(s, d, j, e), s, j), je[5]); else if (PCONS) jumpP(scored, j, nOptHere, optJHere, optFHere); else pAt[len-1] = !scored ? 0 : pHere * (je[4] / mx); }
           visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }
         return;
       }

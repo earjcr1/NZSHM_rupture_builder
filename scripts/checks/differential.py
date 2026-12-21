@@ -28,7 +28,9 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
                prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None, slip='unit',
-               pfloor=None)
+               pfloor=None, bendtol=None)
+# bendtol (2026-12-21): Build's -Dbendtol, 'mapping': a turn within the mapping error, atan(tol / L) of each of the two
+# subsections' chords L summed, not charged in the empirical P (None: every turn charged)
 # pfloor (2026-12-21): Build's -Dpfloor, a path neither written nor extended once its P is at or below it (the empirical
 # P). Each such case is also checked against the same Build without it (prune_exact): the ruptures above the floor, their
 # P and exposures, exactly
@@ -153,6 +155,13 @@ CASES = [
     ('lower NI empirical, posterior, pruned at 1e-3 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, pfloor=1e-3, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
     ('kaikoura empirical, posterior, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('kaikoura empirical, posterior, dip-slip bends 50/50, pruned at 1e-3, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, dsb=0.5, pfloor=1e-3, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
+    # bends within the mapping error not charged (2026-12-21, Build's -Dbendtol=mapping): alone, with the posterior, pruned
+    # (the free turns change which paths fall below the floor), with dip-slip bends as a mixture, and on the 100 km Kaikoura reach
+    ('empirical, bends within the mapping error free', 'wellington', dict(prob='empirical', bendtol='mapping')),
+    ('empirical, posterior, bends within the mapping error free, pruned at 0.05, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, bendtol='mapping', pfloor=0.05, minper=1, thr=0.01)),
+    ('empirical, bends within the mapping error free, dip-slip bends 0.3 charged, edge midpoints', 'wellington', dict(prob='empirical', bendtol='mapping', dsb=0.3, jpts='edge_midpoints')),
+    ('lower NI empirical, posterior, bends within the mapping error free, pruned at 1e-3 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, bendtol='mapping', pfloor=1e-3, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
+    ('kaikoura empirical, posterior, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('lower NI default', 'lowerNI', {}),
     ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
     ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
@@ -276,7 +285,7 @@ def posterior_file(tmp):
 
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None, mem='8g'):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -422,7 +431,7 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         posterior=posterior_file(tmp) if cfg['prob'] == 'empirical' and cfg['post'] else None,
         plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None,
         ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb'], runlen=int(cfg['runlen']),
-        jump_points=cfg['jpts'], maxpath=cfg['maxpath'], slip=cfg['slip'], pfloor=cfg['pfloor']).run()
+        jump_points=cfg['jpts'], maxpath=cfg['maxpath'], slip=cfg['slip'], pfloor=cfg['pfloor'], bend_tol=cfg['bendtol']).run()
 
 
 def prune_exact(pruned, full, floor):

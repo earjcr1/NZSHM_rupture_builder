@@ -146,6 +146,7 @@ def settings_key(raw):
     knobs['BUILD_PRUNE_P'] = raw['run_settings'].get('BUILD_PRUNE_P')   # (2026-12-21) Build's pruning changes what it builds
     # (2026-12-21) the length scales' prior: flat in ln lambda before LENGTH_SCALE_PRIOR
     knobs['LENGTH_SCALE_PRIOR'] = raw['knobs'].get('LENGTH_SCALE_PRIOR') or ('log_uniform' if raw['knobs'].get('PROBABILITY') == 'empirical' else None)
+    knobs['BEND_TOL'] = raw['knobs'].get('BEND_TOL')   # (2026-12-21) every turn charged before BEND_TOL
     return dict(knobs=knobs, fixed_rules=fixed, subset=sub, caches=raw.get('caches'))
 
 
@@ -1228,6 +1229,11 @@ def main():
             flags.append('the stress test\'s slip: the run folder has no section_areas.csv')
     elif 'stress slip:' in log:
         flags.append('the build scaled the stress test\'s slip by the rupture\'s area (STRESS_SLIP area), which settings.json does not record')
+    # bends within the mapping error (2026-12-21, BEND_TOL 'mapping', Build's -Dbendtol): the build log states it
+    if st.get('bend_tol') == 'mapping':
+        expect.append('bends within the mapping tolerance (-Dbendtol=mapping): a turn A between subsections s and j not charged when A <= atan(TOL/L_s) + atan(TOL/L_j)')
+    elif 'bends within the mapping tolerance (-Dbendtol=mapping)' in log:
+        flags.append('the build left turns within the mapping error uncharged (-Dbendtol=mapping), which settings.json does not record (BEND_TOL)')
     if st['landing'] == 'minimum':
         expect.append(f'landing receivers: the first {st["minper"]} subsections of the landing fault')
     elif 'landing receivers:' in log:
@@ -1350,7 +1356,7 @@ def main():
                     **dict(prob_args(st), **({'areas': st['areas']} if st['slip'] == 'area' else {})), slip=st['slip'],
                     jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
                     gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
-                    runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'])
+                    runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'))
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',
