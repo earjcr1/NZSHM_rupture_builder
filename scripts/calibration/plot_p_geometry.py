@@ -1,14 +1,16 @@
 """Figures of the empirical probability (2026-12-17): which length scale charges which fault geometry, with what P, from
 which data.
 
-    python plot_p_geometry.py OUT_DIR
+    python plot_p_geometry.py OUT_DIR [--prior jeffreys]
 
 writes OUT_DIR/p_geometry.png (map-view sketches of the situations Build meets, each with the q it charges, its mean
 over the posterior and 90% range, and the data behind it) and OUT_DIR/p_curves.png (each length scale's passing curve
 with its 90% band, the features it was fitted to, and the long-jump tails). The P values come from the posterior
 empirical_posterior.py writes (as Build reads it); a range is the 5-95% of q over draws of the length scales.
+--prior: the length scales' prior (the notebook's LENGTH_SCALE_PRIOR; 2026-12-21): 'log_uniform' (default) or
+'jeffreys', which writes p_geometry_jeffreys.png and p_curves_jeffreys.png.
 """
-import math, os, sys
+import argparse, math, os, sys
 import numpy as np
 import matplotlib
 matplotlib.use('Agg')
@@ -28,9 +30,25 @@ SRC = {'lam_ss_km': 'B&W 2016 steps + RP 2024 step-overs: ½ with those ≥ 1 km
        'lam_ds_km': 'B&W 2016 normal and reverse steps',
        'lam_bend_deg': 'B&W 2017 bends of 5° or more'}
 
-POST = ep.posterior(True)
-RNG = np.random.default_rng(0)
-DRAW = {k: RNG.choice(l, size=200000, p=w) for k, (l, w) in POST.items()}
+PRIOR = 'log_uniform'
+
+
+def setup(prior):
+    """the posteriors under the prior, their draws, and the caption strings (median and 90% range of each length scale,
+    and of each half of a mixture)"""
+    global PRIOR, POST, RNG, DRAW, LAM, HALF, JTITLE, SUFFIX
+    PRIOR = prior
+    JTITLE = ' with the Jeffreys prior on the length scales' if prior == 'jeffreys' else ''
+    SUFFIX = '_jeffreys' if prior == 'jeffreys' else ''
+    POST = ep.posterior(True, prior=prior)
+    RNG = np.random.default_rng(0)
+    DRAW = {k: RNG.choice(l, size=200000, p=w) for k, (l, w) in POST.items()}
+    g = lambda v: f'{v:#.3g}'.rstrip('.')
+    LAM, HALF = {}, {}
+    for name, (comps, unit) in ep.data(True).items():
+        W = ep.density(comps, prior=prior); u = '°' if unit == 'deg' else f' {unit}'
+        LAM[ep.PARAMS[name]] = f'{g(ep.quantile(W, .5))}{u} ({g(ep.quantile(W, .05))}–{g(ep.quantile(W, .95))})'
+        HALF[ep.PARAMS[name]] = [g(ep.quantile(ep.density([(1.0, sets)], prior=prior), .5)) for _, sets in comps]
 
 
 def f(par, X):
@@ -111,7 +129,7 @@ def geometry(out):
     label(ax, 5.5, 1.6, 'straight ahead: g = 1', col=MUTED, ha='center', fontsize=9)
     m = q_stats({'lam_gap_km': 3})
     caption(ax, [('q = exp(−d / λ_GAP)', COL['lam_gap_km'], True), (pfmt(*m), TXT, False),
-                 (f'λ_GAP 4.85 km (2.78–11.1):', MUTED, False), (SRC['lam_gap_km'], MUTED, False)])
+                 (f'λ_GAP {LAM["lam_gap_km"]}:', MUTED, False), (SRC['lam_gap_km'], MUTED, False)])
 
     # 2. step-over
     ax = axs[1]; panel(ax, '2. Step-over: faults side by side')
@@ -121,7 +139,7 @@ def geometry(out):
     label(ax, 7.0, 2.6, 'sideways: g = 0', col=MUTED, fontsize=9)
     m = q_stats({'lam_ss_km': 3})
     caption(ax, [('q = exp(−d / λ_SS)', COL['lam_ss_km'], True), (pfmt(*m), TXT, False),
-                 ('λ_SS 3.11 km (2.41–4.26):', MUTED, False), (SRC['lam_ss_km'], MUTED, False)])
+                 (f'λ_SS {LAM["lam_ss_km"]}:', MUTED, False), (SRC['lam_ss_km'], MUTED, False)])
 
     # 3. offset and apart
     ax = axs[2]; panel(ax, '3. Offset and apart: split by angle')
@@ -145,7 +163,7 @@ def geometry(out):
     label(ax, 5, 4.2, 'every turn between subsections, however\nsmall (first fault too); dip-slip too (12-17)', col=MUTED, ha='center', fontsize=9)
     m = q_stats({'lam_bend_deg': 20})
     caption(ax, [('q = exp(−A / λ_BEND)', COL['lam_bend_deg'], True), (pfmt(*m), TXT, False),
-                 ('λ_BEND 27.1° (22.5–33.2):', MUTED, False), (SRC['lam_bend_deg'], MUTED, False)])
+                 (f'λ_BEND {LAM["lam_bend_deg"]}:', MUTED, False), (SRC['lam_bend_deg'], MUTED, False)])
 
     # 5. junction
     ax = axs[4]; panel(ax, '5. Junction: onto a branching fault')
@@ -156,7 +174,7 @@ def geometry(out):
     label(ax, 2.5, 3.6, 'traces within 150 m: d = 0\n(no jump distance)', col=MUTED, ha='center', fontsize=9)
     m = q_stats({'lam_bend_deg': 30})
     caption(ax, [('q = exp(−A / λ_BEND): the turn only', COL['lam_bend_deg'], True), (pfmt(*m), TXT, False),
-                 ('λ_BEND 27.1° (22.5–33.2):', MUTED, False), (SRC['lam_bend_deg'], MUTED, False)])
+                 (f'λ_BEND {LAM["lam_bend_deg"]}:', MUTED, False), (SRC['lam_bend_deg'], MUTED, False)])
 
     # 6. dip-slip step
     ax = axs[5]; panel(ax, '6. Dip-slip step (reverse or normal)')
@@ -166,7 +184,7 @@ def geometry(out):
     label(ax, 7.0, 1.5, 'a step; its gaps\ntake λ_GAP (see 1)', col=MUTED, fontsize=9, va='center')
     m = q_stats({'lam_ds_km': 3})
     caption(ax, [('q = exp(−d / λ_DS); its bends as any: A / λ_BEND', COL['lam_ds_km'], True), (pfmt(*m), TXT, False),
-                 ('λ_DS 7.51 km (4.80–13.7):', MUTED, False), (SRC['lam_ds_km'], MUTED, False)])
+                 (f'λ_DS {LAM["lam_ds_km"]}:', MUTED, False), (SRC['lam_ds_km'], MUTED, False)])
 
     # 7. oblique
     ax = axs[6]; panel(ax, '7. Oblique fault: rates blended by rake')
@@ -205,14 +223,14 @@ def geometry(out):
                  ('averaged exactly over the four independent posteriors;', MUTED, False),
                  ('a straight rupture with no jump has P = 1', MUTED, False)])
 
-    fig.suptitle('The empirical P: what each geometry is charged, and from which data (strike-slip unless marked; map view)',
+    fig.suptitle(f'The empirical P{JTITLE}: what each geometry is charged, and from which data (strike-slip unless marked; map view)',
                  fontsize=13, x=0.02, ha='left', y=0.995)
     fig.text(0.02, 0.004, 'P: the mean over the length scales\' posteriors (as Build averages it), with the 5–95% range of q over draws. '
              'Black: ruptured; grey: fault; dashed arrow: jump, coloured by the length scale that charges it.\n'
              'B&W: Biasi & Wesnousky; RP: Rodriguez Padilla et al. The 3 km and 20–30° examples are illustrative; Build charges each '
              'subsection boundary a rupture crosses.', fontsize=9, color=MUTED)
     fig.tight_layout(rect=(0, 0.025, 1, 0.985))
-    p = os.path.join(out, 'p_geometry.png'); fig.savefig(p, dpi=130); plt.close(fig)
+    p = os.path.join(out, f'p_geometry{SUFFIX}.png'); fig.savefig(p, dpi=130); plt.close(fig)
     return p
 
 
@@ -252,15 +270,14 @@ def curves(out):
              ('lam_gap_km', 'lam_ss_gap_km', 'Strike-slip gaps', 'jump distance d (km)', 16),
              ('lam_ds_km', 'lam_ds_step_km', 'Dip-slip steps', 'jump distance d (km)', 16),
              ('lam_bend_deg', 'lam_ss_bend_deg', 'Strike-slip bends', 'turn A (degrees)', 70)]
-    med = {'lam_ss_km': '3.11 km (2.41–4.26)', 'lam_gap_km': '4.85 km (2.78–11.1)', 'lam_ds_km': '7.51 km (4.80–13.7)',
-           'lam_bend_deg': '27.1° (22.5–33.2)'}
+    med = LAM
     for ax, (par, dname, title, xl, xmax) in zip([axs[0, 0], axs[0, 1], axs[0, 2], axs[1, 0]], specs):
         x = np.linspace(0, xmax, 400)
         band(ax, par, x)
         mix = len(D[dname][0]) > 1
         if mix:   # the mixture's two halves
             for (wt, sets), ls in zip(D[dname][0], ('--', ':')):
-                W = ep.density([(1.0, sets)]); lam = np.exp(ep.GRID)
+                W = ep.density([(1.0, sets)], prior=PRIOR); lam = np.exp(ep.GRID)
                 ax.plot(x, [W @ np.exp(-v / lam) for v in x], color=COL[par], lw=1.2, ls=ls)
         # the features: passed above, stopped below, one row per data set (the first next to the curve's range)
         sets = [s for _, ss in D[dname][0] for s in ss]
@@ -273,9 +290,9 @@ def curves(out):
             row = '' if len(sets) == 1 else ('inner rows: ' if k == 0 else 'outer rows: ')
             lines += [f'{row}{SHORT[what]}', f'{len(P)} passed, {len(S)} stopped' + (f' ({beyond} beyond {xmax:g})' if beyond else '')]
         if par == 'lam_ss_km':
-            lines += ['- - -  half with step-overs ≥ 1 km: 3.44 km', '·······  half with all: 2.87 km']
+            lines += [f'- - -  half with step-overs ≥ 1 km: {HALF[par][0]} km', f'·······  half with all: {HALF[par][1]} km']
         if par == 'lam_gap_km':
-            lines += ['- - -  the half from gaps ≥ 1 km (6.05 km)', '·······  the half from all 130 (3.96 km)']
+            lines += [f'- - -  the half from gaps ≥ 1 km ({HALF[par][0]} km)', f'·······  the half from all 130 ({HALF[par][1]} km)']
         for k, t in enumerate(lines):
             ax.text(0.97, 0.80 - 0.05 * k, t, transform=ax.transAxes, ha='right', fontsize=8.6, color=MUTED)
         ax.set_xlim(0, xmax); ax.set_ylim(-0.08 - 0.07 * len(sets), 1.08 + 0.07 * len(sets))
@@ -306,17 +323,22 @@ def curves(out):
         for sp in ('top', 'right'):
             a.spines[sp].set_visible(False)
         a.tick_params(colors=MUTED, labelsize=9); a.grid(axis='y', color='#eeeeee', lw=0.8)
-    fig.suptitle('The empirical P\'s passing curves: the mean over each posterior (line) and its 90% band, with the features fitted',
+    fig.suptitle(f'The empirical P\'s passing curves{JTITLE}: the mean over each posterior (line) and its 90% band, with the features fitted',
                  fontsize=13, x=0.02, ha='left')
     fig.text(0.02, 0.004, 'Ticks: the features, passed (above 1, coloured) and stopped (below 0, grey), one row per data set. They are fitted in '
              'Biasi & Wesnousky\'s convention (each data set\'s own offset,\nln N_pass / N_stop), so the ticks are not pass rates the curve '
              'should follow. B&W: Biasi & Wesnousky; RP: Rodriguez Padilla et al.', fontsize=9, color=MUTED)
     fig.tight_layout(rect=(0, 0.035, 0.97, 0.97))
-    p = os.path.join(out, 'p_curves.png'); fig.savefig(p, dpi=130); plt.close(fig)
+    p = os.path.join(out, f'p_curves{SUFFIX}.png'); fig.savefig(p, dpi=130); plt.close(fig)
     return p
 
 
 if __name__ == '__main__':
-    out = sys.argv[1]
-    os.makedirs(out, exist_ok=True)
-    print(geometry(out)); print(curves(out))
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('out')
+    ap.add_argument('--prior', choices=ep.PRIORS, default='log_uniform',
+                    help="the length scales' prior: flat in ln lambda (default) or each fit's Jeffreys prior")
+    a = ap.parse_args()
+    setup(a.prior)
+    os.makedirs(a.out, exist_ok=True)
+    print(geometry(a.out)); print(curves(a.out))
