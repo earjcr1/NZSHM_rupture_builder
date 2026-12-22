@@ -164,7 +164,20 @@ checkup flags a run made under it. The strike-slip share (`STRIKE_SLIP_SHARE`, B
 departing subsection's rake, in every empirical case but 2 run under 'cos2', cos^2 (the rule before: Wellington with the
 posterior; Kaikoura with the posterior and the cap at 15 km) (2026-12-22: 42 of 42 empirical cases agree; under
 `-Dwshare=cos2` Build's output on one thread is byte-identical to the commit before it, on Wellington, lower North Island
-with dip-slip bends at 0.3, Kaikoura and Kaikoura with the cap at 15 km). `--quick`:
+with dip-slip bends at 0.3, Kaikoura and Kaikoura with the cap at 15 km). The cap at 22.85 and 16.75 km (2026-12-22
+pm): two Wellington cases where near.csv's distance and the exact one lie either side of the cap by more than sqrt 2
+km (Wharekauhau and Aotea - Evans Bay: 24.41 km on OpenSHA's grid, 22.72 exact), which catch the mutant that trusts
+OpenSHA's quick estimates within sqrt 2 km of the cap (2 of 2 agree; the 7 cap mutants then 7 of 7 caught, 1803 s).
+exact_dist3.py allows near.csv to read up to 5 m short (Grampian and Stonewall: 2.1 m short at 32.45 km). Least
+jumping (`LEAST_JUMPING`, Build's `-Dleastjump`, the reference's `leastjump`, 2026-12-22): on entering a fault its
+walks (crossings whose traces come within tol) are planned first, and no jump to a subsection their coverage (with
+their walk routes') reaches; the planned jumps are then accepted in order of distance, each dropped where the coverage
+so far reaches its landing with less jumping; the detour rule works per subsection, at landings only. Build's and the
+reference's counts of planned walks, jump landings left out and planned jumps dropped compared; 10 cases, on all
+three regions, under each probability, with the posterior, the cap, free bends and pruning, selectall with an 8 km
+budget, minper 3 with a 110 deg turn limit, and without the global checks (2026-12-22: 10 of 10 agree; without the
+rule Build's output on one thread is byte-identical to the commit before it, on Wellington with the posterior and
+the cap, Kaikoura at 100 km and lower North Island). `--quick`:
 Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on

@@ -28,7 +28,10 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
                prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None, slip='unit',
-               pfloor=None, bendtol=None, dscap=None, wshare=None)
+               pfloor=None, bendtol=None, dscap=None, wshare=None, leastjump=0)
+# leastjump (2026-12-22): Build's -Dleastjump=true, least jumping (part of no indirect paths, under 'bestpair'): no
+# landing on a subsection with more jumping than another route would need to reach it, walking along traces within tol
+# included (landings only, not the steps along a fault)
 # wshare (2026-12-22): Build's -Dwshare, the strike-slip share w of the rake (None: not passed, Build's default 'component',
 # |cos| / (|cos| + |sin|)); 'cos2', cos^2(rake), the rule before
 # dscap (2026-12-21; this rule 2026-12-22): Build's -Ddscap, the dip-slip cap in km (None: off): a jump's dip-slip part,
@@ -179,9 +182,27 @@ CASES = [
     ('kaikoura empirical, posterior, strike-slip share cos^2, dip-slip cap 15, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, wshare='cos2', dscap=15.0, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('empirical, posterior, dip-slip cap 3, pruned at 0.01, bends within the mapping error free, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, dscap=3.0, pfloor=0.01, bendtol='mapping', minper=1, thr=0.01)),
     ('empirical, dip-slip cap 5, dip-slip bends 0.3 charged, edge midpoints, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', dscap=5.0, dsb=0.3, jpts='edge_midpoints', selectall=1, cumjump=8.0, kagan=90.0, thr=0.01)),
+    # (2026-12-22) caps at which near.csv's quick estimate, more than sqrt 2 km long, would decide wrongly: Wharekauhau
+    # (rake 90) to Aotea - Evans Bay, near.csv 24.41 km, exact 22.72 km, the traces 28.4 km apart; and the other way (w
+    # 0.27): (1 - w) exact 16.66 km, (1 - w)(near.csv's - sqrt 2) 16.86 km
+    ('empirical, dip-slip cap 22.85, dist 30, cumjump 30, thr 0.01', 'wellington', dict(prob='empirical', dscap=22.85, dist=30.0, cumjump=30.0, thr=0.01)),
+    ('empirical, dip-slip cap 16.75, dist 30, cumjump 30, thr 0.01', 'wellington', dict(prob='empirical', dscap=16.75, dist=30.0, cumjump=30.0, thr=0.01)),
     ('lower NI empirical, posterior, dip-slip cap 8 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, dscap=8.0, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
     ('kaikoura empirical, dip-slip cap 6, selectall (dist 21, cumjump 10, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', dscap=6.0, selectall=1, dist=21.0, cumjump=10.0, kagan=90.0, thr=0)),
     ('kaikoura empirical, posterior, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
+    # least jumping (2026-12-22, Build's -Dleastjump=true): each probability; with the posterior, the dip-slip cap, free
+    # bends and pruning; selectall and a small budget; minper 3 and a tighter turn limit (room, the routes' MINPER and
+    # turns); without the global checks; on all three subsets, and the 15 km cap on the 100 km Kaikoura reach
+    ('least jumping', 'wellington', dict(leastjump=1)),
+    ('conserved, least jumping', 'wellington', dict(prob='conserved', leastjump=1)),
+    ('empirical, least jumping', 'wellington', dict(prob='empirical', leastjump=1)),
+    ('empirical, posterior, least jumping, dip-slip cap 15, bends within the mapping error free, pruned at 0.01, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, leastjump=1, dscap=15.0, bendtol='mapping', pfloor=0.01, minper=1, thr=0.01)),
+    ('empirical, least jumping, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', leastjump=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01)),
+    ('empirical, least jumping, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', leastjump=1, minper=3, turn=110.0, thr=0.01)),
+    ('least jumping, no global checks', 'wellington', dict(leastjump=1, glob=0)),
+    ('lower NI empirical, posterior, least jumping (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, leastjump=1, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
+    ('kaikoura empirical, least jumping, selectall (dist 21, cumjump 10, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', leastjump=1, selectall=1, dist=21.0, cumjump=10.0, kagan=90.0, thr=0)),
+    ('kaikoura empirical, posterior, least jumping, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, leastjump=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
     ('lower NI default', 'lowerNI', {}),
     ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
     ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
@@ -317,7 +338,7 @@ def ds_exact_file(work, tmp, cap, wshare=None):
 
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None, mem='8g'):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"])}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + (['-Dleastjump=true'] if cfg['leastjump'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"])}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -347,6 +368,9 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     m = re.search(r'of (\d+) candidate landings, (\d+) left out \((\d+) of them rake \+-90', r.stdout)   # (2026-12-22) -Ddscap's counts
     if m:
         counts['dscap_left'], counts['dscap_left90'] = int(m.group(2)), int(m.group(3))
+    m = re.search(r'least jumping: (\d+) planned walks .*?; (\d+) jump landings left out .*?; (\d+) planned jumps dropped', r.stdout)   # (2026-12-22) -Dleastjump's counts, compared with the reference's
+    if m:
+        counts['lj_walks'], counts['lj_covered'], counts['lj_dropped'] = (int(x) for x in m.groups())
     m = re.search(r'running length: (\d+) landing subsections left out', r.stdout)   # (2026-12-19) Build's own count, not compared: shows the rule binds
     if m:
         counts['runlen_out'] = int(m.group(1))
@@ -383,7 +407,8 @@ def compare(java, ref):
     if a != b:
         problems.append(f'ruptures differ: {len(a - b)} only in Build, {len(b - a)} only in the reference')
     for k in ('emitted', 'unique', 'tests', 'passed') + (('pruned',) if 'pruned' in rc or 'pruned' in jc else ()) \
-            + (('dscap_left', 'dscap_left90') if 'dscap_left' in rc or 'dscap_left' in jc else ()):
+            + (('dscap_left', 'dscap_left90') if 'dscap_left' in rc or 'dscap_left' in jc else ()) \
+            + (('lj_walks', 'lj_covered', 'lj_dropped') if 'lj_walks' in rc or 'lj_walks' in jc else ()):
         if jc.get(k) != rc.get(k):
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
     # the relative Coulomb P ('bestpair', 2026-12-14): each rupture's, to the bit (the same sums, medians and products).
@@ -469,7 +494,7 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb'], runlen=int(cfg['runlen']),
         jump_points=cfg['jpts'], maxpath=cfg['maxpath'], slip=cfg['slip'], pfloor=cfg['pfloor'], bend_tol=cfg['bendtol'],
         ds_cap=cfg['dscap'], ds_exact=ds_exact_file(work, tmp, float(cfg['dscap']), cfg['wshare']) if cfg['dscap'] else None,
-        w_share=cfg['wshare'] or 'component').run()
+        w_share=cfg['wshare'] or 'component', leastjump=bool(cfg['leastjump'])).run()
 
 
 def prune_exact(pruned, full, floor):

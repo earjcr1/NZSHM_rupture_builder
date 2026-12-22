@@ -82,7 +82,10 @@ def exact_dist3(fault_sections, geom_dir, cap_km, out, w_share='component'):
         rows.append((int(i), int(j), float(g), min(tritri(a, b) for a in A for b in B)))
     df = pd.DataFrame(rows, columns=['i', 'j', 'grid_km', 'exact_km'])
     ex = df.grid_km.values - df.exact_km.values
-    over = (ex < -1e-3) | (ex > near.bound.values + 1e-3)
+    # (2026-12-22) near.csv may read a few metres short: OpenSHA's grid points lie on its own construction of the surface,
+    # which can differ from exact_geometry's by metres away from the trace (Grampian / Stonewall, 32.45 km: 2.1 m short);
+    # 5 m allowed, which cannot change what the cap decides
+    over = (ex < -5e-3) | (ex > near.bound.values + 1e-3)
     if over.any():
         k = int(np.argmax(np.where(over, np.abs(ex), -1)))
         raise RuntimeError(f'near.csv reads {ex[k]:.4f} km off the exact distance for subsections {df.i[k]} and {df.j[k]} '

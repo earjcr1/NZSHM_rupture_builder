@@ -386,6 +386,8 @@ def run_settings(run_dir):
                 ds_exact=os.path.join(run_dir, 'ds_cap_exact_dist3.csv') if k.get('DS_MAX_3D_KM') else None,
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],
+                # (2026-12-22) Build's -Dleastjump: least jumping, part of no indirect paths (a fixed rule)
+                leastjump=bool(f.get('LEAST_JUMPING', False)),
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],
                 # selectall (2026-12-10) and the width rule (2026-12-11): fixed rules of the notebook, recorded in
                 # settings.json; the length rule (2026-12-08 to 2026-12-11, retired): recorded only to refuse its runs

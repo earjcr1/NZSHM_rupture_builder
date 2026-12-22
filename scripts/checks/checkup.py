@@ -1214,6 +1214,11 @@ def main():
         expect.append(f'total jump distance <= {float(st["cumjump"])} km')
     if st['noindirect'] and st['connection'] == 'bestpair':
         expect.append('no detour: no landing on a fault that an earlier fault\'s plan crossed to directly in less jump distance')
+    # least jumping (2026-12-22, LEAST_JUMPING, Build's -Dleastjump): the build log states it
+    if st.get('leastjump'):
+        expect.append('least jumping (-Dleastjump=true, part of no indirect paths)')
+    elif 'least jumping (-Dleastjump=true' in log:
+        flags.append('the build used least jumping (-Dleastjump=true), which settings.json does not record (LEAST_JUMPING)')
     if st['taper']:
         expect.append(f'weighted median: full weight up to {float(st["taper"])},')
     if st['rule'] == 'shear_or_unclamping':
@@ -1376,7 +1381,8 @@ def main():
                     jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
                     gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
                     runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'),
-                    ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'])
+                    ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'],
+                    leastjump=bool(st.get('leastjump')))
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',
