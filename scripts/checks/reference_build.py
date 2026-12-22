@@ -159,7 +159,7 @@ class Reference:
         kag = W.kagan_pairs() if kagan < 180 else {}
         self.counts = dict(emitted=0, tests=0, passed=0)
         if self.leastjump:
-            self.counts.update(lj_walks=0, lj_covered=0, lj_dropped=0)
+            self.counts.update(lj_walks=0, lj_covered=0, lj_dropped=0, lj_route_checked=0, lj_route_refused=0)
         # each subsection's unit direction (forward), for the checks against the whole rupture
         self.U = [(W.E[i] - W.S[i]) / math.sqrt(float((W.E[i] - W.S[i]) @ (W.E[i] - W.S[i]))) for i in range(W.n)]
         # Kagan angles between fault sections (each its first subsection's mechanism), stored as float32 as Build does
@@ -650,57 +650,78 @@ class Reference:
                 return False
         return True
 
-    def lj_routes(self, j, e):
-        """The walk routes from a landing on j in direction e: {landing reached (with room): the minimal sets of the faults
-        of the routes reaching it, j's included}. A route walks j's fault from j in direction e and crosses onto other
-        faults by walks (no jump distance: the traces within tol), each walked on from its landing: no fault twice,
-        min(minper, size) subsections on a fault before leaving it, each landing with stiffness (run_ok), and elem_ok
-        against every route subsection (touching, turn, Kagan). No stress test; nothing of the rupture before it."""
+    def lj_has(self, j, e):
+        """A landing on j in direction e with routes: a walk (no jump distance) leaves j's fault, after min(minper, size)
+        subsections, for a landing with stiffness (run_ok) and room. Every route starts so (Build's LJHAS)."""
         r = self._ljr.get((j, e))
-        if r is not None:
-            return r
-        W, out = self.W, {}
-
-        def add(k, m):
-            lst = out.setdefault(k, [])
-            if not any(o <= m for o in lst):
-                lst[:] = [o for o in lst if not m <= o] + [m]
-
-        def walk(y, ey, P, Pd, mask):
-            cur, x, c, P, Pd = W.parent[y], y, 1, list(P), list(Pd)
-            while True:
-                P.append(x)
-                Pd.append(ey)
+        if r is None:
+            W, x, c, r = self.W, j, 1, False
+            while not r and x >= 0 and W.ins[x]:
                 if c >= min(self.minper, W.psize[x]):
-                    for (b, eb), dm in zip(self.cand[(x, ey)], self.candm[(x, ey)]):
-                        g = W.parent[b]
-                        if dm != 0 or g in mask or not self.has_stiff(b) or not self.run_ok(b, eb):
+                    r = any(dm == 0 and self.has_stiff(b) and self.run_ok(b, eb) and self.lj_room(b, eb)
+                            for (b, eb), dm in zip(self.cand[(x, e)], self.candm[(x, e)]))
+                x, c = (W.next[x] if e == 0 else W.prev[x]), c + 1
+            self._ljr[(j, e)] = r
+        return r
+
+    def stress_passes(self, r, path):
+        """The stress test of a landing with receivers r after path (both models), as score_dirs applies it."""
+        if self.rule == 'cff':
+            m1 = self.score(r, path)
+            m2 = self.score(r, path[:-1]) if len(path) > 1 else -math.inf   # no model 2 after one subsection: fails
+            return min(m1, m2) >= self.thr
+        p = self.pair_score(r, path)
+        return p is not None and p >= self.thr
+
+    def to_dep(self, path, dirs, d, dep):
+        """The rupture path (its last subsection the fault's entry), its fault walked on in direction d to dep."""
+        W, p, ds, x = self.W, list(path), list(dirs), path[-1]
+        while x != dep:
+            x = W.next[x] if d == 0 else W.prev[x]
+            p.append(x)
+            ds.append(d)
+        return p, ds
+
+    def lj_walk(self, cover, j, e, dm, p, ds, visited, hist, cum):
+        """The walk routes from a landing on j in direction e after the rupture p (directions ds; its fault walked to the
+        landing's departure): j's fault walked from j in direction e, crossing onto other faults by walks (no jump
+        distance), each walked on from its landing, after min(minper, size) subsections on a fault, onto a landing with
+        stiffness (run_ok), no fault twice (the rupture's included), and checked as the build would check it against the
+        rupture and the route so far: the running-length rule, whole_ok, the detour rule against the faults the rupture has
+        left (the jump to j, dm, counted), and the stress test. Each landing reached with room covered at dm (2026-12-22; that morning, the routes were
+        found once, with no stress test after their first crossing and nothing of the rupture but its faults)."""
+        W = self.W
+
+        def walk(y, ey, P, Pd, vis):
+            x, c, P, Pd = y, 1, P + [y], Pd + [ey]
+            while True:
+                if c >= min(self.minper, W.psize[x]):
+                    for (b, eb), mb, d3 in zip(self.cand[(x, ey)], self.candm[(x, ey)], self.cand3[(x, ey)]):
+                        if mb != 0 or W.parent[b] in vis or not self.has_stiff(b) or not self.run_ok(b, eb):
                             continue
-                        if not all(self.elem_ok(p, dp, b, eb, cur) for p, dp in zip(P, Pd)):
+                        self.counts['lj_route_checked'] += 1
+                        if not (self.reach_ok(P, d3) and self.whole_ok(P, Pd, b, eb) and self.detour_ok(hist, cum, b, dm)
+                                and self.stress_passes(self.run_of(b, eb), P)):
+                            self.counts['lj_route_refused'] += 1
                             continue
                         if self.lj_room(b, eb):
-                            add((b, eb), mask | {g})
-                        walk(b, eb, P, Pd, mask | {g})
+                            self.lj_put(cover, b, eb, dm)
+                        walk(b, eb, P, Pd, vis | {W.parent[b]})
                 nx = W.next[x] if ey == 0 else W.prev[x]
                 if nx < 0 or not W.ins[nx]:
                     break
-                x, c = nx, c + 1
-        walk(j, e, [], [], frozenset([W.parent[j]]))
-        self._ljr[(j, e)] = out
-        return out
+                x, c, P, Pd = nx, c + 1, P + [nx], Pd + [ey]
+        walk(j, e, list(p), list(ds), set(visited) | {W.parent[j]})
 
-    def lj_cover(self, cover, j, e, dm, visited):
+    def lj_cover(self, cover, j, e, dm, visited, p, ds, hist, cum):
         """Add to cover the coverage of a landing on j in direction e at dm metres of jumping (j and every subsection beyond
-        it, in direction e, to its fault's end), and its walk routes' (each landing they reach), for a rupture whose faults
-        are visited: a route with none of them and no fault after j's touching one of them. False (nothing added) where
-        the landing has no room."""
+        it, in direction e, to its fault's end), and its walk routes' (lj_walk; p, ds: the rupture, its fault walked to the
+        landing's departure). False (nothing added) where the landing has no room."""
         if not self.lj_room(j, e):
             return False
-        pj = self.W.parent[j]
         self.lj_put(cover, j, e, dm)
-        for (b, eb), masks in self.lj_routes(j, e).items():
-            if any(not (m & visited) and not any((f, v) in self.touch for f in m - {pj} for v in visited) for m in masks):
-                self.lj_put(cover, b, eb, dm)
+        if self.lj_has(j, e):
+            self.lj_walk(cover, j, e, dm, p, ds, visited, hist, cum)
         return True
 
     def lj_put(self, cover, b, eb, dm):
@@ -710,7 +731,7 @@ class Reference:
                 cover[x] = dm
             x = W.next[x] if eb == 0 else W.prev[x]
 
-    def lj_accept(self, best, cover, d, visited):
+    def lj_accept(self, best, cover, d, visited, path, dirs, hist, cum):
         """The planned jumps (best's keys >= 0) by distance: each dropped where cover reaches its landing with less jumping;
         else its coverage added at its distance (ties: none dropped, the same in any order)."""
         js = []
@@ -718,14 +739,14 @@ class Reference:
             if key >= 0:
                 js.append((next(m for (jj, _), m in zip(self.cand[(dep, d)], self.candm[(dep, d)]) if jj == j), key))
         for dm, key in sorted(js):
-            _, j, _, ve, okd = best[key]
+            dep, j, _, ve, okd = best[key]
             if cover.get(j, math.inf) < dm:
                 del best[key]
                 self.counts['lj_dropped'] += 1
                 continue
             for e in (0, 1):
                 if ve.get(e) is not None and e in okd:
-                    self.lj_cover(cover, j, e, dm, visited)
+                    self.lj_cover(cover, j, e, dm, visited, *self.to_dep(path, dirs, d, dep), hist, cum)
 
     def entry_m(self, x, d, j, e):
         """The jump distance toward the total of the candidate entry (j, e) from x in direction d."""
@@ -927,12 +948,12 @@ class Reference:
         for ph in ((0, 1) if self.leastjump else (None,)):
             self._plan_phase(path, dirs, visited, s0, d, cum, hist, best, cur, ph, cover)
             if ph == 0:
-                for _, j, _, ve, okd in best.values():   # (phase 0: only walks)
+                for dep, j, _, ve, okd in best.values():   # (phase 0: only walks)
                     for e in (0, 1):
-                        if ve.get(e) is not None and e in okd and self.lj_cover(cover, j, e, 0, visited):
+                        if ve.get(e) is not None and e in okd and self.lj_cover(cover, j, e, 0, visited, *self.to_dep(path, dirs, d, dep), hist, cum):
                             self.counts['lj_walks'] += 1
         if self.leastjump:
-            self.lj_accept(best, cover, d, visited)
+            self.lj_accept(best, cover, d, visited, path, dirs, hist, cum)
         pl = Plan()
         pl.cover = cover
         for dep, j, _, ve, okd in best.values():

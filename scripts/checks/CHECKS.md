@@ -172,10 +172,13 @@ exact_dist3.py allows near.csv to read up to 5 m short (Grampian and Stonewall: 
 jumping (`LEAST_JUMPING`, Build's `-Dleastjump`, the reference's `leastjump`, 2026-12-22): on entering a fault its
 walks (crossings whose traces come within tol) are planned first, and no jump to a subsection their coverage (with
 their walk routes') reaches; the planned jumps are then accepted in order of distance, each dropped where the coverage
-so far reaches its landing with less jumping; the detour rule works per subsection, at landings only. Build's and the
-reference's counts of planned walks, jump landings left out and planned jumps dropped compared; 10 cases, on all
+so far reaches its landing with less jumping; the detour rule works per subsection, at landings only. The walk routes
+are walked at plan time, each crossing checked as the build would against the rupture and the route so far, the stress
+test included (2026-12-22 pm; before, found once, before the build). Build's and the reference's counts of planned
+walks, jump landings left out, planned jumps dropped, and route crossings checked and refused compared; 10 cases, on all
 three regions, under each probability, with the posterior, the cap, free bends and pruning, selectall with an 8 km
-budget, minper 3 with a 110 deg turn limit, and without the global checks (2026-12-22: 10 of 10 agree; without the
+budget, minper 3 with a 110 deg turn limit, and without the global checks (2026-12-22: 10 of 10 agree, and again with
+the routes checked at plan time; without the
 rule Build's output on one thread is byte-identical to the commit before it, on Wellington with the posterior and
 the cap, Kaikoura at 100 km and lower North Island). `--quick`:
 Wellington only.

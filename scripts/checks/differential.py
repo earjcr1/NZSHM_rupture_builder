@@ -368,9 +368,9 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     m = re.search(r'of (\d+) candidate landings, (\d+) left out \((\d+) of them rake \+-90', r.stdout)   # (2026-12-22) -Ddscap's counts
     if m:
         counts['dscap_left'], counts['dscap_left90'] = int(m.group(2)), int(m.group(3))
-    m = re.search(r'least jumping: (\d+) planned walks .*?; (\d+) jump landings left out .*?; (\d+) planned jumps dropped', r.stdout)   # (2026-12-22) -Dleastjump's counts, compared with the reference's
+    m = re.search(r'least jumping: (\d+) planned walks .*?; (\d+) jump landings left out .*?; (\d+) planned jumps dropped .*?; (\d+) route crossings checked .*?, (\d+) of them refused', r.stdout)   # (2026-12-22) -Dleastjump's counts, compared with the reference's
     if m:
-        counts['lj_walks'], counts['lj_covered'], counts['lj_dropped'] = (int(x) for x in m.groups())
+        counts['lj_walks'], counts['lj_covered'], counts['lj_dropped'], counts['lj_route_checked'], counts['lj_route_refused'] = (int(x) for x in m.groups())
     m = re.search(r'running length: (\d+) landing subsections left out', r.stdout)   # (2026-12-19) Build's own count, not compared: shows the rule binds
     if m:
         counts['runlen_out'] = int(m.group(1))
@@ -408,7 +408,7 @@ def compare(java, ref):
         problems.append(f'ruptures differ: {len(a - b)} only in Build, {len(b - a)} only in the reference')
     for k in ('emitted', 'unique', 'tests', 'passed') + (('pruned',) if 'pruned' in rc or 'pruned' in jc else ()) \
             + (('dscap_left', 'dscap_left90') if 'dscap_left' in rc or 'dscap_left' in jc else ()) \
-            + (('lj_walks', 'lj_covered', 'lj_dropped') if 'lj_walks' in rc or 'lj_walks' in jc else ()):
+            + (('lj_walks', 'lj_covered', 'lj_dropped', 'lj_route_checked', 'lj_route_refused') if 'lj_walks' in rc or 'lj_walks' in jc else ()):
         if jc.get(k) != rc.get(k):
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
     # the relative Coulomb P ('bestpair', 2026-12-14): each rupture's, to the bit (the same sums, medians and products).
