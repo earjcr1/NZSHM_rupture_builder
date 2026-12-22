@@ -30,7 +30,10 @@ re-derived from the caches in `common.py` and `reference_build.py`.
 1. The run: `settings.json` against the build log's own statement of its rules (including the jump limit, the jump
    distances (on the fault traces since 2026-12-18), the taper, selectall and, in older runs, the width rule); the build
    finished; the rupture count matches.
-2. Every rupture's shape: one-way contiguous runs along each fault, no fault twice, `MIN_PER_FAULT`, no duplicates. One
+2. Every rupture's shape: one-way contiguous runs along each fault, no fault twice, `MIN_PER_FAULT`, no duplicates,
+   and (2026-12-22) no two non-consecutive faults whose own subsections touch (within the mapping tolerance in 3D,
+   `contacts.csv`). Under least jumping the build no longer refuses them, the touching rule being deprecated, so this
+   check would catch any it built. One
    pass per rupture (numba), so a 20-million-rupture build fits in memory; after a thinning, on both `ruptures_all.bin`
    (the build's set) and `ruptures.bin` (the thinned set).
 3. On a sample of multi-fault ruptures (since 2026-12-14: 1,000, or 300 where an earlier checkup in the same `WORK_DIR`
@@ -169,22 +172,33 @@ pm): two Wellington cases where near.csv's distance and the exact one lie either
 km (Wharekauhau and Aotea - Evans Bay: 24.41 km on OpenSHA's grid, 22.72 exact), which catch the mutant that trusts
 OpenSHA's quick estimates within sqrt 2 km of the cap (2 of 2 agree; the 7 cap mutants then 7 of 7 caught, 1803 s).
 exact_dist3.py allows near.csv to read up to 5 m short (Grampian and Stonewall: 2.1 m short at 32.45 km). Least
-jumping (`LEAST_JUMPING`, Build's `-Dleastjump`, the reference's `leastjump`, 2026-12-22): on entering a fault its
+jumping (Build's `-Dleastjump`, the reference's `leastjump`, 2026-12-22; hardcoded in the notebook, recorded as
+`LEAST_JUMPING` in `settings.json`): on entering a fault its
 walks (crossings whose traces come within tol) are planned first, and no jump to a subsection their coverage (with
 their walk routes') reaches; the planned jumps are then accepted in order of distance, each dropped where the coverage
 so far reaches its landing with less jumping; the detour rule works per subsection, at landings only. The walk routes
 are walked at plan time, each crossing checked as the build would against the rupture and the route so far, the stress
 test included (2026-12-22 pm; before, found once, before the build). Build's and the reference's counts of planned
-walks, jump landings left out, planned jumps dropped, and route crossings checked and refused compared; 10 cases, on all
-three regions, under each probability, with the posterior, the cap, free bends and pruning, selectall with an 8 km
+walks, jump landings left out, planned jumps dropped, and route crossings checked and refused compared; 12 cases, on all
+four subsets (the West Coast from 2026-12-22 eve, its trace systems dense; its two cases with the posterior, the P
+without it 4e-8 apart there on precision), under each probability, with the posterior, the cap, free bends and pruning, selectall with an 8 km
 budget, minper 3 with a 110 deg turn limit, and without the global checks (2026-12-22: 10 of 10 agree, and again with
-the routes checked at plan time; without the
+the routes checked at plan time; 2026-12-23, the touching rule off, 12 of 12; without the
 rule Build's output on one thread is byte-identical to the commit before it, on Wellington with the posterior and
-the cap, Kaikoura at 100 km and lower North Island). `--quick`:
+the cap, Kaikoura at 100 km and lower North Island). Landing room and direct crossings (Build's `-Dlandroom` and
+`-Dljdirect`, the reference's `land_room` and `ljdirect`, 2026-12-22 late; hardcoded in the notebook, recorded as
+`LANDING_ROOM` and `DIRECT_CROSSINGS` in `settings.json`): a plan's landing directions need room for min(minper, size)
+subsections; the detour rule's coverage also takes every crossing that passes in a plan, after its planned jumps, by
+distance, each skipped where the coverage so far reaches its landing with less jumping, with its walk routes. Build's
+and the reference's counts of direct crossings compared; 10 cases: room alone, and with minper 3; direct crossings
+without room and with it; under each probability; with the posterior, the cap and free bends; minper 3 with a 110 deg
+turn limit; on all four subsets, Kaikoura at 100 km with pruning (2026-12-23: 10 of 10 agree; without the two flags
+Build's output on one thread is byte-identical to the commit before it, on Wellington, Kaikoura and lower North
+Island, with least jumping and without). `--quick`:
 Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 175 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
+purpose in 221 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
 table and stored exposures, and its gap share's angle, power, sign, direction, path and weight; (2026-12-18) the jumps
 on the traces: the candidates' jumps 3D and 0 at a junction (as before), a junction counted 0 although its traces are
 apart, the radius by the 3D distance or exclusive, the mapping tolerance not applied, the distance truncated, the trace
@@ -200,6 +214,15 @@ without it, the lengths from the wrong column, the candidates' reach not the bud
 rather than a threshold, doubled (each of the four ends 150 m off), not applied at a switch, not along a fault), 6
 caught, 2286 s (1841 s of it the references). A
 mutant may now be several edits (a list), for a bug that moves a rule from one place to another. Before: 2026-12-14, on 54 cases, 80 of 81 caught; the survivor broke a code path that had become unreachable, and was retargeted to the cached-sums path and then caught on its own (by the 'minimum' landing case). Two mutants that cannot change a result on real stress values were taken out earlier, with the reason in mutation.py.)
+Least jumping (2026-12-22): its 26 mutants on its 10 cases, 17 caught; the 9 survivors also survived the two West
+Coast cases, and on the whole model (the benchmark's settings, the touching rule then on) each built the same rupture
+sets as Build, so none made a difference there (to be checked again with the touching rule off). The touching rule's
+deprecation under least jumping (2026-12-22 late): its 2 mutants (the rule applied again; the old lookup) caught.
+Landing room and direct crossings (2026-12-23): their 10 mutants on their 10 cases, 7 caught (893 s). Survivors: a
+plan's scores without room while its candidates still need it, which cannot change a result under LANDING_RECEIVER
+'subsection' (both landing directions share one receiver, and no case runs 'minimum' with room); direct crossings'
+ties skipped; and directions failing the whole-rupture checks counted, through the score they share with the other
+direction. The last two need geometry the cases lack.
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under

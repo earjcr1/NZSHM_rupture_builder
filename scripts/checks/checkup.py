@@ -257,20 +257,23 @@ def rupture(buf, off, i):
 
 SHAPE = ('a run along a fault not contiguous', 'a run along a fault reversing direction',
          'a fault with fewer than MIN_PER_FAULT subsections', 'a fault visited twice', 'fewer than 2 subsections',
-         'a fault outside the subset')
+         'a fault outside the subset', 'non-consecutive faults whose own subsections touch')   # (the last: 2026-12-22)
 
 
 @nb.njit(cache=True)
-def shape_pass(buf, off, parent, nxt, prv, psize, ins, minper, c1, c2):
+def shape_pass(buf, off, parent, nxt, prv, psize, ins, minper, c1, c2, tptr, tnb):
     """Every rupture's shape, one pass (no per-subsection arrays: 20 million ruptures fit): per rupture a bit per
     violation in SHAPE's order, its number of runs (faults), and its order-free 128-bit key (the wrapping sums of two
-    random 64-bit codes per subsection)."""
+    random 64-bit codes per subsection). (2026-12-22) tptr, tnb: the subsections touching each subsection on other
+    fault sections (touch_csr), for the self-touching check (the touching rule deprecated under least jumping)."""
     n = len(off)
     bad = np.zeros(n, np.int8)
     nruns = np.zeros(n, np.int32)
     k1 = np.zeros(n, np.uint64)
     k2 = np.zeros(n, np.uint64)
     seen = np.full(int(parent.max()) + 1, -1, np.int64)     # the last rupture that visited each fault
+    stamp = np.full(len(tptr) - 1, -1, np.int64)             # the last rupture that visited each subsection,
+    runat = np.zeros(len(tptr) - 1, np.int64)                # and its run (fault) there
     for r in range(n):
         k0 = off[r]
         m = buf[k0]
@@ -310,6 +313,12 @@ def shape_pass(buf, off, parent, nxt, prv, psize, ins, minper, c1, c2):
                     b |= 2
                 dprev = d
                 runlen += 1
+            for u in range(tptr[s], tptr[s + 1]):              # a subsection of this rupture two or more faults back touching s
+                t = tnb[u]
+                if stamp[t] == r and runat[t] <= runs - 3:
+                    b |= 64
+            stamp[s] = r
+            runat[s] = runs - 1
             prev = s
         if m > 0 and runlen < min(minper, psize[first]):
             b |= 4
@@ -338,10 +347,25 @@ def rows_equal(a, off_a, b, off_b, rows):
     return nd
 
 
-def shape_report(name, buf, off, W, minper, c1, c2, say, flags):
-    """Part 2 for one .bin: the violations, faults per rupture, duplicates; returns (runs per rupture, sorted keys)."""
+def touch_csr(W, tol):
+    """(2026-12-22) The subsection pairs on different fault sections whose surfaces come within tol (contacts.csv, as the
+    touching rule reads it), per subsection as CSR arrays (tptr, tnb): what the self-touching check looks up."""
+    nbs = [[] for _ in range(W.n)]
+    for t in read_csv_rows(os.path.join(W.work, 'contacts.csv'))[1]:
+        i, j = int(t[0]), int(t[1])
+        if float(t[2]) <= tol and W.parent[i] != W.parent[j]:
+            nbs[i].append(j)
+            nbs[j].append(i)
+    tptr = np.zeros(W.n + 1, np.int64)
+    tptr[1:] = np.cumsum([len(x) for x in nbs])
+    return tptr, np.array([y for x in nbs for y in x], np.int64)
+
+
+def shape_report(name, buf, off, W, minper, c1, c2, say, flags, tc):
+    """Part 2 for one .bin: the violations, faults per rupture, duplicates; returns (runs per rupture, sorted keys).
+    tc: touch_csr's arrays."""
     bad, nruns, k1, k2 = shape_pass(buf, off, W.parent.astype(np.int64), W.next.astype(np.int64), W.prev.astype(np.int64),
-                                    W.psize.astype(np.int64), W.ins.astype(np.bool_), minper, c1, c2)
+                                    W.psize.astype(np.int64), W.ins.astype(np.bool_), minper, c1, c2, tc[0], tc[1])
     viol = {SHAPE[i]: int(((bad >> i) & 1).sum()) for i in range(len(SHAPE))}
     order = np.lexsort((k2, k1))
     ks = np.stack([k1[order], k2[order]], 1)
@@ -1212,13 +1236,21 @@ def main():
               f'friction sweep 0..{st["mumax"]}']
     if st['cumjump']:
         expect.append(f'total jump distance <= {float(st["cumjump"])} km')
-    if st['noindirect'] and st['connection'] == 'bestpair':
+    if st['noindirect'] and st['connection'] == 'bestpair' and not st.get('leastjump'):
         expect.append('no detour: no landing on a fault that an earlier fault\'s plan crossed to directly in less jump distance')
     # least jumping (2026-12-22, LEAST_JUMPING, Build's -Dleastjump): the build log states it
     if st.get('leastjump'):
         expect.append('least jumping (-Dleastjump=true, part of no indirect paths)')
+        expect.append('no indirect paths (least jumping; the touching rule off, deprecated)')   # (2026-12-22 late)
     elif 'least jumping (-Dleastjump=true' in log:
         flags.append('the build used least jumping (-Dleastjump=true), which settings.json does not record (LEAST_JUMPING)')
+    # landing room and direct crossings (2026-12-22 late, LANDING_ROOM, DIRECT_CROSSINGS; Build's -Dlandroom, -Dljdirect)
+    for key, flag, line in (('land_room', 'LANDING_ROOM', 'landing room (-Dlandroom=true)'),
+                            ('ljdirect', 'DIRECT_CROSSINGS', 'direct crossings (-Dljdirect=true)')):
+        if st.get(key):
+            expect.append(line)
+        elif line in log:
+            flags.append(f'the build used {line}, which settings.json does not record ({flag})')
     if st['taper']:
         expect.append(f'weighted median: full weight up to {float(st["taper"])},')
     if st['rule'] == 'shear_or_unclamping':
@@ -1382,7 +1414,7 @@ def main():
                     gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
                     runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'),
                     ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'],
-                    leastjump=bool(st.get('leastjump')))
+                    leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')))
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',
@@ -1426,11 +1458,12 @@ def main():
     c1 = rng0.integers(0, 2 ** 63, W.n, dtype=np.uint64) * np.uint64(2) + np.uint64(1)
     c2 = rng0.integers(0, 2 ** 63, W.n, dtype=np.uint64) * np.uint64(2) + np.uint64(1)
     say('2. SHAPE (every rupture)')
-    runs_per, nf, ks = shape_report(os.path.basename(built_bin), buf, off, W, st['minper'], c1, c2, say, flags)
+    tc = touch_csr(W, st['tol'])
+    runs_per, nf, ks = shape_report(os.path.basename(built_bin), buf, off, W, st['minper'], c1, c2, say, flags, tc)
     if thinned:
         tbuf = read_raw(os.path.join(a.run, 'ruptures.bin'))
         toff = offsets(tbuf)
-        _, nf, _ = shape_report('ruptures.bin (thinned)', tbuf, toff, W, st['minper'], c1, c2, say, flags)
+        _, nf, _ = shape_report('ruptures.bin (thinned)', tbuf, toff, W, st['minper'], c1, c2, say, flags, tc)
 
     # ---- 3. the rules at every switch, and prefix closure ----
     rng = random.Random(a.seed)

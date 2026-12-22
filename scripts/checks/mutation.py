@@ -21,6 +21,27 @@ SRC = os.path.join(HERE, '..', 'java', 'Build.java')
 # (name, text in Build.java, replacement): each text must occur exactly once. (2026-12-19) Or (name, [texts], [replacements]):
 # several edits, applied in order, for a bug that moves a rule from one place to another
 MUTANTS = [
+    # landing room and direct crossings (2026-12-22 late, -Dlandroom=true, -Dljdirect=true)
+    ('Landing room: a plan\'s scores without room (its candidates still need it)',
+     '(!LANDROOM || ljRoom(j, e)) && globalOK(j, e, plen)', 'globalOK(j, e, plen)'),
+    ('Landing room: a plan\'s candidates without room (its scores still need it)',
+     '(!LANDROOM || ljRoom(j, cand_[r+1]))', 'true'),
+    ('Direct crossings: not counted',
+     'if (xs != null) ljDirect(xs, best, cov, d);', ''),
+    ('Direct crossings: counted before the planned jumps (they drop planned jumps)',
+     ['ljAccept(best, cov, d); if (xs != null) ljDirect(xs, best, cov, d);'], ['if (xs != null) ljDirect(xs, best, cov, d); ljAccept(best, cov, d);']),
+    ('Direct crossings: none skipped by the coverage so far',
+     'if (taken.contains((long)dep << 32 | j) || ljD(cov, j) < u[0]) continue;', 'if (taken.contains((long)dep << 32 | j)) continue;'),
+    ('Direct crossings: ties skipped',
+     'if (taken.contains((long)dep << 32 | j) || ljD(cov, j) < u[0]) continue;', 'if (taken.contains((long)dep << 32 | j) || ljD(cov, j) <= u[0]) continue;'),
+    ('Direct crossings: longest first',
+     'xs.sort((u, v) -> Long.compare(u[0], v[0]));', 'xs.sort((u, v) -> Long.compare(v[0], u[0]));'),
+    ('Direct crossings: without their routes (the landing only)',
+     'if (ljCover(cov, dep, d, j, e, u[0])) sw[13]++;', 'if (ljRoom(j, e)) { ljPut(cov, j, e, u[0]); sw[13]++; }'),
+    ('Direct crossings: directions failing the whole-rupture checks counted',
+     'if (ok(ve[e]) && okD[e]) xs.add(', 'if (ok(ve[e])) xs.add('),
+    ('Direct crossings: only the walks',
+     'xs.add(new long[]{candM[x][d][q/3], x, j, e});', '{ if (candM[x][d][q/3] == 0) xs.add(new long[]{0, x, j, e}); }'),
     # least jumping (2026-12-22, -Dleastjump=true): the walks first, the jumps' order, coverage and its direction, room, the
     # routes and their checks, landings only, the detour rule per subsection
     ('Least jumping: jumps planned to landings a planned walk covers (then dropped by distance)',
@@ -60,7 +81,9 @@ MUTANTS = [
      ' || !passes(RUN[b][eb], len)) { sw[12]++; continue; }', ') { sw[12]++; continue; }'),
     ('Least jumping: routes\' stress test with the rupture alone as its sources (not the route so far)',
      '!passes(RUN[b][eb], len)) { sw[12]++;', '!passes(RUN[b][eb], ljLen0)) { sw[12]++;'),
-    ('Least jumping: routes without the whole-rupture checks (touching, turn, Kagan)',
+    ('Least jumping: the touching rule still applied (deprecated under least jumping, 2026-12-22)',
+     'if (NOINDIRECT && !LEASTJUMP) { int cur', 'if (NOINDIRECT) { int cur'),
+    ('Least jumping: routes without the whole-rupture checks (turn, Kagan)',
      ' || globalFails(b, eb, len) != 0 || !detourOK(b, 0, ljLen0)', ' || !detourOK(b, 0, ljLen0)'),
     ('Least jumping: routes without the detour rule',
      ' || !detourOK(b, 0, ljLen0) || !passes(', ' || !passes('),
@@ -673,6 +696,8 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'empirical, posterior, strike-slip share cos^2',   # (2026-12-22) the cos^2 share's
                                          # (2026-12-22) least jumping's
                                          'least jumping', 'conserved, least jumping', 'empirical, least jumping',
+                                         'west coast empirical, posterior, least jumping, dip-slip cap 15, bends within the mapping error free (dist 21, cumjump 21, kagan 90, thr 0)',
+                                         'west coast empirical, posterior, least jumping, minper 3 (dist 21, cumjump 21, kagan 90, thr 0)',
                                          'empirical, least jumping, minper 3, turn 110, thr 0.01', 'least jumping, no global checks',
                                          'lower NI empirical, posterior, least jumping (dist 21, cumjump 21, kagan 90, thr 0)',
                                          'kaikoura empirical, posterior, least jumping, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)',

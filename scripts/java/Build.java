@@ -50,6 +50,16 @@
 // LEAST JUMPING (2026-12-22, the user's choice; -Dleastjump, under 'bestpair'): a rupture may not land on a subsection with
 // more jumping than another route would need to reach it, walking along traces within TOL of one another included; the
 // detour rule then works per subsection (LEASTJUMP below).
+// THE TOUCHING RULE DEPRECATED (2026-12-22, the user's choice): under least jumping, non-consecutive faults may touch.
+// The rule counted a contact anywhere along two fault sections (3D, within TOL) as a free direct route, without the
+// build's checks; per subsection it would refuse nothing at the benchmark's settings, the other rules already keeping a
+// rupture's non-consecutive faults' subsections apart. Checkup flags any rupture whose own subsections touch.
+// LANDING ROOM (2026-12-22, the user's choice; -Dlandroom, 'bestpair'): a plan chooses only landings with room for
+// min(MINPER, size) subsections ahead; before, a landing that ends its rupture could be a fault pair's one crossing.
+// DIRECT CROSSINGS (2026-12-22, the user's choice; -Dljdirect, under least jumping): the detour rule counts every
+// crossing from a fault the rupture has left that passes there (the whole-rupture checks, the stress test, room), not
+// only the one per neighbouring fault its plan chose: a rupture may not jump two strands over and one back when one
+// jump would have reached the same subsection with less jumping.
 // RELATIVE COULOMB PROBABILITY (2026-12-14, the user's definition; under 'bestpair'): computed in the walk, for the
 // thinning. At every step where a switch is allowed (as for a jump: the cluster has its minimum, two subsections in all),
 // the options are continuing to the next subsection along the fault, where it passes the stress test, and the jumps this
@@ -222,7 +232,7 @@ public class Build {
   // faults by walks, each walked on from its landing, as the build would: no fault section twice, at least min(MINPER,
   // size) subsections on a fault section before leaving it, each landing's receivers with stiffness (RUNOK), and the
   // the running-length rule, the whole-rupture checks against the rupture and the route so far (a landing's fault touching no
-  // earlier fault but the one it leaves; under GLOBAL, its direction within MAXTURN of every subsection's and its Kagan
+  // earlier fault but the one it leaves, except under least jumping; under GLOBAL, its direction within MAXTURN of every subsection's and its Kagan
   // angle within MAXKAGAN of every fault section's), the detour rule against the faults the rupture has left, and the
   // stress test with the rupture and the route so far as its sources: each crossing as the plan of the fault it leaves
   // would test it, were the rupture to walk there (2026-12-22; that morning, the routes were found once, before the build,
@@ -241,6 +251,19 @@ public class Build {
   // walk leaves the landing's fault section, after min(MINPER, size) subsections, for a landing with room; every route
   // starts so); trace systems (the fault sections joined by walks, within the subset) for the log.
   static final boolean LEASTJUMP = Boolean.getBoolean("leastjump");
+  // -Dlandroom (2026-12-22, the user's choice; 'bestpair'): a plan's landing directions need room (ljRoom: min(MINPER, size)
+  // subsections from the landing in its direction, in the subset), in scoreDirs and the plan's candidates alike. Before, a
+  // landing without room (no rupture is written from it: its fault ends before the minimum) could be chosen as the one
+  // crossing to its fault, and no other crossing to that fault was planned (Moumahaki - Okaia 4 to Ridge Road - Okaia 2)
+  static final boolean LANDROOM = Boolean.getBoolean("landroom");
+  // -Dljdirect (2026-12-22, the user's choice; under -Dleastjump): direct crossings counted. A plan's coverage for the
+  // detour rule also takes every crossing from its fault that passes in the plan (a direction that passes the whole-rupture
+  // checks and the stress test, with room), not only bestpair's one per neighbouring fault: after the planned jumps
+  // (ljAccept), by distance, each skipped where the coverage so far reaches its landing with less jumping (ties: none
+  // skipped), else its coverage and its routes' added at its distance (ljDirect), as a planned jump's. For the detour rule
+  // only: the plan (its jumps, those dropped) is as without, so the direct crossing that refuses a detour may itself be
+  // unbuilt where bestpair chose another crossing to its fault
+  static final boolean LJDIRECT = Boolean.getBoolean("ljdirect");
   static int[] LJSYS; static int[][] LJMEM;   // per fault section (tpar): its trace system (-1 outside the subset); per system, its fault sections (tpar, ascending)
   static int[][] LJW; static boolean[] LJHAS;   // LJW[x*2+e]: the walks from x in direction e (the indices q of cand[x][e] with candM 0); LJHAS[j*2+e]: the landing (j, e) has routes (see -Dleastjump above)
   static final double DSBAND = Math.sqrt(2);   // km: near.csv's 3D distance reads at most this much longer than the exact one
@@ -366,7 +389,7 @@ public class Build {
           for (int k=0;k<PK;k++) { if (!(w[k] > 0) || !(PM0[k] > 0) || !(PDSIG[k] >= 0)) throw new IllegalArgumentException("nodes: row "+k+" of "+a[30]+": M0 and the weight must be > 0, dsig >= 0"); sw += w[k]; }
           PW = new double[PK]; for (int k=0;k<PK;k++) PW[k] = w[k] / sw; }
         else { PM0 = new double[]{Double.parseDouble(a[30])}; PDSIG = new double[]{Double.parseDouble(a[31])}; } } }
-    System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? "; no indirect paths (non-consecutive faults may not touch"+(CONNECTION.equals("bestpair") ? "; no detour: no landing on a fault that an earlier fault's plan crossed to directly in less jump distance" : "")+")" : "")+"; mapping tolerance "+TOL+" km (junctions, touching)"
+    System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? (LEASTJUMP ? "; no indirect paths (least jumping; the touching rule off, deprecated)" : "; no indirect paths (non-consecutive faults may not touch"+(CONNECTION.equals("bestpair") ? "; no detour: no landing on a fault that an earlier fault's plan crossed to directly in less jump distance" : "")+")") : "")+"; mapping tolerance "+TOL+" km (junctions, touching)"
         +(SELECTALL ? "; selectall: bestpair and beststress choose each fault's landing among all candidates, the jump budget then applied" : ""));
     System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km" : "; no total jump limit"));
     if (RUNLEN == 2) System.out.println("running length: a jump's 3D distance (near.csv) <= the rupture's along-strike length so far (its subsections' trace lengths, geom.csv lenkm, the departing one included); landings beyond it left out before a fault's landing is chosen");
@@ -517,6 +540,10 @@ public class Build {
     if (!(PFLOOR >= 0 && PFLOOR < 1)) throw new IllegalArgumentException("-Dpfloor "+PFLOOR+": from 0 (off) to below 1");
     if (PFLOOR > 0 && !(PEMP && CONNECTION.equals("bestpair")))
       throw new IllegalArgumentException("-Dpfloor: only with the empirical probability ('bestpair'), whose P only falls along a path");
+    if (LANDROOM && !CONNECTION.equals("bestpair")) throw new IllegalArgumentException("-Dlandroom: under 'bestpair'");
+    if (LJDIRECT && !LEASTJUMP) throw new IllegalArgumentException("-Dljdirect: with -Dleastjump");
+    if (LANDROOM) System.out.println("landing room (-Dlandroom=true): a plan chooses only landing directions with room (min("+MINPER+", the fault section's size) subsections ahead, in the subset)");
+    if (LJDIRECT) System.out.println("direct crossings (-Dljdirect=true): the detour rule counts every crossing that passes in the plan of a fault the rupture has left (with room), not only the plan's own, each as a planned jump's coverage");
     if (PFLOOR > 0) System.out.println("pruning: a path is neither written nor extended once its P is at or below "+PFLOOR
         +" (-Dpfloor; P only falls along a path, so every rupture above it is built as without)");
     // stiffness
@@ -597,11 +624,12 @@ public class Build {
     System.out.printf("starts done %d/%d; emitted %d, unique %d; jump tests %d, passed %d; %.0f s%n", Math.min(nextStart.get(),2*n), 2*n,
         nEmit.get(), nUnique.get(), nTests.get(), nPass.get(), (System.currentTimeMillis()-t0)/1000.0);
     System.out.println("best paths: "+nImproved.get()+" ruptures found again by a path with a smaller total jump"+(out != null ? " ("+nPaths+" paths written, "+nKept+" kept)" : ""));
-    if (CONNECTION.equals("bestpair")) { long[] sw = new long[13]; synchronized (walkers) { for (Walker w : walkers) for (int k=0;k<13;k++) sw[k] += w.sw[k]; }
+    if (CONNECTION.equals("bestpair")) { long[] sw = new long[14]; synchronized (walkers) { for (Walker w : walkers) for (int k=0;k<14;k++) sw[k] += w.sw[k]; }
       if (RUNLEN > 0) System.out.printf("running length: %d landing subsections left out at a departure (a rupture so far x a departure subsection x a landing subsection) as farther in 3D than the rupture's length %s%n", sw[7], RUNLEN == 1 ? "since its last jump" : "so far");
       System.out.printf("switch options in the walk ('bestpair' plans: a rupture so far x a departure subsection x a landing subsection and direction, within the setup's limits): %d considered, %d passed; rejected against the rupture so far by the turn limit (some subsection's direction) %d, the Kagan limit (some fault section's) %d, both %d; an earlier fault touched (no indirect paths) %d; the detour rule (where the others pass) %d. Each rejection stops every rupture that would grow through it%n",
           sw[0], sw[6], sw[2], sw[3], sw[4], sw[1], sw[5]);
-      if (LEASTJUMP) System.out.printf("least jumping: %d planned walks (a fault entered x a walk that passes, per direction with room); %d jump landings left out at a departure (a planned walk reaches them); %d planned jumps dropped (the plan's walks or shorter jumps reach their landing with less jumping); %d route crossings checked (a walk from a route's fault onto a landing with stiffness), %d of them refused (against the rupture and the route so far: the running length, the whole-rupture checks, the detour rule or the stress test)%n", sw[9], sw[8], sw[10], sw[11], sw[12]); }
+      if (LEASTJUMP) System.out.printf("least jumping: %d planned walks (a fault entered x a walk that passes, per direction with room); %d jump landings left out at a departure (a planned walk reaches them); %d planned jumps dropped (the plan's walks or shorter jumps reach their landing with less jumping); %d route crossings checked (a walk from a route's fault onto a landing with stiffness), %d of them refused (against the rupture and the route so far: the running length, the whole-rupture checks, the detour rule or the stress test)%n", sw[9], sw[8], sw[10], sw[11], sw[12]);
+      if (LJDIRECT) System.out.printf("direct crossings: %d counted for the detour rule (a fault entered x a crossing that passes there, with room, that its plan did not take and that its coverage did not already reach with as little jumping)%n", sw[13]); }
     if (PFLOOR > 0) { long pr = 0; synchronized (walkers) { for (Walker w : walkers) pr += w.pruned; }
       System.out.printf("pruned at P <= %s: %d paths cut there, neither written nor extended%n", PFLOOR, pr); }
     long peak = 0;   // (2026-12-15) the heap's use: each pool's peak, summed (an upper bound on the whole heap's peak)
@@ -1113,7 +1141,7 @@ public class Build {
     // (2026-12-17) the switch counters ('bestpair' plans): options considered, then those failing an earlier fault touched,
     // the turn limit, the Kagan limit, both of the last two, the detour rule (checked where the others pass), and passing
     long pruned;                     // -Dpfloor: paths cut at the floor (each with all its extensions)
-    final long[] sw = new long[13];   // sw[7]: RUNLEN, landing subsections left out at a departure as farther than the rupture's length so far; sw[8..12]: LEASTJUMP's counts
+    final long[] sw = new long[14];   // sw[7]: RUNLEN, landing subsections left out at a departure as farther than the rupture's length so far; sw[8..12]: LEASTJUMP's counts; sw[13]: LJDIRECT's
     // the jump budget: true where a jump of dm metres (on the traces) from subsection s may not be taken
     boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M; }
     void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; for (int k=0;k<NX;k++) xAt[k] = 0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
@@ -1141,7 +1169,7 @@ public class Build {
     // okOut (if given): each direction's whole-rupture checks (globalOK, the detour rule), before any sharing of scores
     double scoreDirs(int[] cl, int[] cm, int j, int plen, double[] ve, boolean needValue, boolean[] okOut) {   // needValue false: ve and the result only pass (MAX_VALUE) or fail; cm: cl's jump distances
       boolean[] okE = new boolean[2]; boolean[] has = new boolean[2];
-      for (int r=0; r<cl.length; r+=3) if (cl[r]==j) { int e = cl[r+1]; has[e] = true; if (!okE[e] && RUNOK[j][e] && globalOK(j, e, plen) && detourOK(j, cm[r/3], plen)) okE[e] = true; }
+      for (int r=0; r<cl.length; r+=3) if (cl[r]==j) { int e = cl[r+1]; has[e] = true; if (!okE[e] && RUNOK[j][e] && (!LANDROOM || ljRoom(j, e)) && globalOK(j, e, plen) && detourOK(j, cm[r/3], plen)) okE[e] = true; }   // (LANDROOM: room)
       if (okOut != null) { okOut[0] = okE[0]; okOut[1] = okE[1]; }
       ve[0] = ve[1] = Double.NaN;
       for (int e=0;e<2;e++) { if (!okE[e]) continue;
@@ -1156,6 +1184,7 @@ public class Build {
     Map<Integer, List<double[]>> plan(int s0, int d) {
       Map<Integer, double[]> best = new HashMap<>();     // landing fault -> {departure, landing, score, score per direction (2), whole-rupture checks passed per direction (2)}
       int len0 = len; Map<Integer, long[]> cov = LEASTJUMP ? new HashMap<>() : null; if (LEASTJUMP) ljLen0 = len0;   // LEASTJUMP: the plan's coverage
+      List<long[]> xs = LJDIRECT ? new ArrayList<>() : null;   // LJDIRECT: every crossing that passes {jump (metres, on the traces), departure, landing, direction}
       for (int ph = LEASTJUMP ? 0 : 1; ph < 2; ph++) { int x = s0, cl = 1; len = len0;   // LEASTJUMP: the walks (ph 0), then the jumps (ph 1)
       while (true) {
         if (cl >= Math.min(MINPER, parentSize[x]) && len > 1) {
@@ -1166,7 +1195,7 @@ public class Build {
             if (!reachOK(x, d, q)) { sw[7]++; sc.put(j, Double.NaN); continue; }   // RUNLEN: farther than the rupture's length since its last jump (or so far): not a candidate here (j's other direction too: one distance per pair)
             if (!SELECTALL && over(x, candM[x][d][q/3])) continue;   // beyond the rupture's remaining jump budget
             boolean anyE = false;
-            for (int r=0; r<cand_.length; r+=3) if (cand_[r]==j && RUNOK[j][cand_[r+1]]) { int gf = globalFails(j, cand_[r+1], len); sw[0]++;   // (counted: one option per landing direction)
+            for (int r=0; r<cand_.length; r+=3) if (cand_[r]==j && RUNOK[j][cand_[r+1]] && (!LANDROOM || ljRoom(j, cand_[r+1]))) { int gf = globalFails(j, cand_[r+1], len); sw[0]++;   // (counted: one option per landing direction)
               if (gf != 0) { if ((gf & 1) != 0) sw[1]++; if ((gf & 2) != 0) sw[2]++; if ((gf & 4) != 0) sw[3]++; if ((gf & 6) == 6) sw[4]++; }
               else if (!detourOK(j, candM[x][d][r/3], len)) sw[5]++;
               else { anyE = true; sw[6]++; } }
@@ -1175,13 +1204,14 @@ public class Build {
             int bk = LEASTJUMP && candM[x][d][q/3] == 0 ? -1 - parent[j] : parent[j];   // LEASTJUMP: a walk kept apart from the jumps to its fault
             double[] ve = new double[2]; boolean[] okD = new boolean[2]; double[] b = best.get(bk); boolean lz = lazy(b);
             double v = scoreDirs(cand_, candM[x][d], j, len, ve, !lz, okD); sc.put(j, v);
+            if (xs != null && ok(v)) for (int e=0;e<2;e++) if (ok(ve[e]) && okD[e]) xs.add(new long[]{candM[x][d][q/3], x, j, e});   // LJDIRECT: each direction that passes (the whole-rupture checks too)
             if (lz && ok(v)) { if (!beats(j, len, ve, b[2])) continue; v = scoreDirs(cand_, candM[x][d], j, len, ve, true, okD); }
             if (ok(v)) { if (b == null || v > b[2]) best.put(bk, new double[]{x, j, v, ve[0], ve[1], okD[0] ? 1 : 0, okD[1] ? 1 : 0}); } } }
         int nx = d==0 ? nextS[x] : prevS[x]; if (nx < 0 || !inSubset[nx]) break;
         pdir[len] = d; push(nx); x = nx; cl++; }
       if (ph == 0) ljWalks(best, cov, d); }   // (ph 0: LEASTJUMP only)
       len = len0;
-      if (LEASTJUMP) { ljAccept(best, cov, d); ljPlanCov = cov; }
+      if (LEASTJUMP) { ljAccept(best, cov, d); if (xs != null) ljDirect(xs, best, cov, d); ljPlanCov = cov; }
       Map<Integer, List<double[]>> pl = new HashMap<>();
       for (double[] b : best.values()) { int dep = (int)b[0], j = (int)b[1]; int[] cand_ = cand[dep][d];
         for (int q=0; q<cand_.length; q+=3) if (cand_[q] == j) { int e = cand_[q+1]; if (!ok(b[3+e])) continue;   // only the directions that pass
@@ -1196,7 +1226,7 @@ public class Build {
     // some fault section so far)
     int globalFails(int j, int e, int plen) {
       int m = 0;
-      if (NOINDIRECT) { int cur = parent[path[plen-1]];   // no indirect paths: j's fault may touch no earlier fault but the current
+      if (NOINDIRECT && !LEASTJUMP) { int cur = parent[path[plen-1]];   // no indirect paths: j's fault may touch no earlier fault but the current (the touching rule: deprecated under least jumping, 2026-12-22)
         boolean[] tj = TOUCH[tpar[j]];
         for (int q=0;q<plen;q++) { int pq = parent[path[q]]; if (pq != cur && tj[tpar[path[q]]]) { m |= 1; break; } } }
       if (!GLOBAL) return m;
@@ -1252,6 +1282,15 @@ public class Build {
       for (long[] u : js) { int key = (int)u[1]; double[] b = best.get(key); int j = (int)b[1];
         if (ljD(cov, j) < u[0]) { best.remove(key); sw[10]++; continue; }
         for (int e=0;e<2;e++) if (ok(b[3+e]) && b[5+e] == 1) ljCover(cov, (int)b[0], d, j, e, u[0]); } }
+    // LJDIRECT: the crossings that pass (xs) and that the plan did not take (its departure and landing), by distance: each
+    // skipped where the coverage so far reaches its landing with less jumping (ties: none skipped, the same in any order);
+    // else its coverage, and its routes', added at its distance (sw[13]). After ljAccept: for the detour rule only
+    void ljDirect(List<long[]> xs, Map<Integer, double[]> best, Map<Integer, long[]> cov, int d) {
+      Set<Long> taken = new HashSet<>(); for (double[] b : best.values()) taken.add((long)b[0] << 32 | (long)b[1]);
+      xs.sort((u, v) -> Long.compare(u[0], v[0]));
+      for (long[] u : xs) { int dep = (int)u[1], j = (int)u[2], e = (int)u[3];
+        if (taken.contains((long)dep << 32 | j) || ljD(cov, j) < u[0]) continue;
+        if (ljCover(cov, dep, d, j, e, u[0])) sw[13]++; } }
     Map<Integer, Long> dmByFault(Map<Integer, List<double[]>> pl) {
       Map<Integer, Long> m = new HashMap<>();
       for (List<double[]> js : pl.values()) for (double[] je : js) if (je[3] == 1) m.merge(parent[(int)je[0]], (long)je[2], Math::min);   // the directions it could take

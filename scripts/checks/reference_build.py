@@ -53,7 +53,8 @@ class Reference:
                  selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
                  gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
-                 bend_tol=None, ds_cap=None, ds_exact=None, w_share='component', leastjump=False):
+                 bend_tol=None, ds_cap=None, ds_exact=None, w_share='component', leastjump=False,
+                 land_room=False, ljdirect=False):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -151,15 +152,27 @@ class Reference:
         self.touch = W.touching(tol)
         # least jumping (2026-12-22, the user's choice; Build's -Dleastjump): no landing on a subsection with more jumping
         # than another route would need to reach it (plan, lj_cover, detour_ok per subsection; landings only, not the steps
-        # along a fault); part of no indirect paths, under 'bestpair'
+        # along a fault); part of no indirect paths, under 'bestpair'. Under it the touching rule is off (deprecated
+        # 2026-12-22, the user's choice): elem_ok, whole_ok
         if leastjump and (not noindirect or connection != 'bestpair'):
             raise ValueError('leastjump: with noindirect, under bestpair')
         self.leastjump, self._ljr = bool(leastjump), {}
+        # landing room (2026-12-22, the user's choice; Build's -Dlandroom, 'bestpair'): a plan chooses only landing
+        # directions with room (lj_room; score_dirs, _plan_phase). Direct crossings (2026-12-22, the user's choice; Build's
+        # -Dljdirect, under least jumping): the plan's coverage for the detour rule also takes every crossing that passes
+        # in it, after the planned jumps (lj_direct)
+        if land_room and connection != 'bestpair':
+            raise ValueError('land_room: under bestpair')
+        if ljdirect and not leastjump:
+            raise ValueError('ljdirect: with leastjump')
+        self.land_room, self.ljdirect = bool(land_room), bool(ljdirect)
         junction = self.junction = W.junctions(tol)
         kag = W.kagan_pairs() if kagan < 180 else {}
         self.counts = dict(emitted=0, tests=0, passed=0)
         if self.leastjump:
             self.counts.update(lj_walks=0, lj_covered=0, lj_dropped=0, lj_route_checked=0, lj_route_refused=0)
+        if self.ljdirect:
+            self.counts['lj_direct'] = 0
         # each subsection's unit direction (forward), for the checks against the whole rupture
         self.U = [(W.E[i] - W.S[i]) / math.sqrt(float((W.E[i] - W.S[i]) @ (W.E[i] - W.S[i]))) for i in range(W.n)]
         # Kagan angles between fault sections (each its first subsection's mechanism), stored as float32 as Build does
@@ -584,7 +597,7 @@ class Reference:
         """whole_ok's checks of a landing on j (direction e) against one subsection p of the path (its direction dp), the
         path's last fault cur: no indirect paths, direction and Kagan."""
         par = self.W.parent
-        if self.noindirect and par[p] != cur and (par[p], par[j]) in self.touch:
+        if self.noindirect and not self.leastjump and par[p] != cur and (par[p], par[j]) in self.touch:
             return False
         if not self.glob:
             return True
@@ -595,7 +608,7 @@ class Reference:
     def whole_ok(self, path, dirs, j, e):
         """No indirect paths; direction and Kagan against every subsection so far."""
         par = self.W.parent
-        if self.noindirect:
+        if self.noindirect and not self.leastjump:   # the touching rule (deprecated under least jumping, 2026-12-22)
             cur = par[path[-1]]
             for p in path:
                 if par[p] != cur and (par[p], par[j]) in self.touch:
@@ -748,6 +761,17 @@ class Reference:
                 if ve.get(e) is not None and e in okd:
                     self.lj_cover(cover, j, e, dm, visited, *self.to_dep(path, dirs, d, dep), hist, cum)
 
+    def lj_direct(self, extras, best, cover, d, visited, path, dirs, hist, cum):
+        """Direct crossings (Build's -Dljdirect): the crossings that pass in the plan (extras) and that it did not take (its
+        departure and landing), by distance: each skipped where cover reaches its landing with less jumping; else its
+        coverage, and its routes', added at its distance. After lj_accept, for the detour rule only."""
+        taken = {(dep, j) for dep, j, *_ in best.values()}
+        for dm, x, j, e in sorted(extras, key=lambda t: t[0]):
+            if (x, j) in taken or cover.get(j, math.inf) < dm:
+                continue
+            if self.lj_cover(cover, j, e, dm, visited, *self.to_dep(path, dirs, d, x), hist, cum):
+                self.counts['lj_direct'] += 1
+
     def entry_m(self, x, d, j, e):
         """The jump distance toward the total of the candidate entry (j, e) from x in direction d."""
         for (jj, ee), dm in zip(self.cand[(x, d)], self.candm[(x, d)]):
@@ -808,7 +832,8 @@ class Reference:
         min(model 1, model 2) of the test's own score); None where it fails. Then the landing's score: the highest of the
         directions that pass, or None; and the directions that pass the whole-rupture checks (the detour rule's crossings)."""
         has = {e for jj, e in self.cand[(x, d)] if jj == j}
-        ok = {e for e in has if self.run_ok(j, e) and (wok(j, e) if wok else self.whole_ok(path, dirs, j, e))
+        ok = {e for e in has if self.run_ok(j, e) and (not self.land_room or self.lj_room(j, e))   # (landing room)
+              and (wok(j, e) if wok else self.whole_ok(path, dirs, j, e))
               and self.detour_ok(hist, cum, j, self.entry_m(x, d, j, e))}
         ve = {}
         for e in (0, 1):
@@ -945,8 +970,9 @@ class Reference:
         cur = W.parent[s0]
         # least jumping (2026-12-22): the walks first (phase 0), their coverage, then the jumps (phase 1)
         cover = {}
+        extras = [] if self.ljdirect else None   # direct crossings: every crossing that passes, (dm, departure, landing, direction)
         for ph in ((0, 1) if self.leastjump else (None,)):
-            self._plan_phase(path, dirs, visited, s0, d, cum, hist, best, cur, ph, cover)
+            self._plan_phase(path, dirs, visited, s0, d, cum, hist, best, cur, ph, cover, extras)
             if ph == 0:
                 for dep, j, _, ve, okd in best.values():   # (phase 0: only walks)
                     for e in (0, 1):
@@ -954,6 +980,8 @@ class Reference:
                             self.counts['lj_walks'] += 1
         if self.leastjump:
             self.lj_accept(best, cover, d, visited, path, dirs, hist, cum)
+            if extras is not None:
+                self.lj_direct(extras, best, cover, d, visited, path, dirs, hist, cum)
         pl = Plan()
         pl.cover = cover
         for dep, j, _, ve, okd in best.values():
@@ -962,7 +990,7 @@ class Reference:
                     pl.setdefault(dep, []).append((j, e, dm, e in okd))
         return pl
 
-    def _plan_phase(self, path, dirs, visited, s0, d, cum, hist, best, cur, ph, cover):
+    def _plan_phase(self, path, dirs, visited, s0, d, cum, hist, best, cur, ph, cover, extras=None):
         """plan's walk along the fault: ph None, every crossing; least jumping, 0 the walks, 1 the jumps (none to a landing
         a planned walk covers)."""
         W = self.W
@@ -999,12 +1027,14 @@ class Reference:
                         continue
                     if not self.selectall and not self.fits(cum, dm, x):
                         continue
-                    if not any(self.run_ok(jj, ee) and wok(jj, ee) and self.detour_ok(hist, cum, jj, mm)
+                    if not any(self.run_ok(jj, ee) and (not self.land_room or self.lj_room(jj, ee)) and wok(jj, ee) and self.detour_ok(hist, cum, jj, mm)
                                for (jj, ee), mm in zip(self.cand[(x, d)], self.candm[(x, d)]) if jj == j):
                         continue
                     scored.add(j)
                     self.counts['tests'] += 1
                     ve, v, okd = self.score_dirs(x, d, j, p, ds, hist, cum, wok)
+                    if extras is not None and v is not None:   # direct crossings: each direction that passes, whole-rupture checks too
+                        extras.extend((dm, x, j, e) for e in (0, 1) if ve.get(e) is not None and e in okd)
                     if v is not None:
                         # least jumping (2026-12-22): a walk kept apart from the jumps to its fault
                         key = -1 - W.parent[j] if self.leastjump and dm == 0 else W.parent[j]
