@@ -42,6 +42,23 @@ MUTANTS = [
      'if (ok(ve[e]) && okD[e]) xs.add(', 'if (ok(ve[e])) xs.add('),
     ('Direct crossings: only the walks',
      'xs.add(new long[]{candM[x][d][q/3], x, j, e});', '{ if (candM[x][d][q/3] == 0) xs.add(new long[]{0, x, j, e}); }'),
+    # plus closest (2026-12-23, -Dplusclosest=true): which crossing is the closest, and how it joins the plan
+    ('Plus closest: not planned',
+     'if (cls != null) for (Map.Entry', 'if (false) for (Map.Entry'),
+    ('Plus closest: the farthest',
+     'if (c0 == null || dq < c0[7])', 'if (c0 == null || dq > c0[7])'),
+    ('Plus closest: ties to the last',
+     'if (c0 == null || dq < c0[7])', 'if (c0 == null || dq <= c0[7])'),
+    ('Plus closest: walks too, under least jumping',
+     'if (cls != null && ok(v) && !(LEASTJUMP && candM[x][d][q/3] == 0))', 'if (cls != null && ok(v))'),
+    ('Plus closest: without the stress test',
+     'if (cls != null && ok(v) && !(LEASTJUMP && candM[x][d][q/3] == 0))', 'if (cls != null && !(LEASTJUMP && candM[x][d][q/3] == 0))'),
+    ('Plus closest: added where it is bestpair\'s own',
+     'if (b == null || b[0] != c[0] || b[1] != c[1])', 'if (true)'),
+    ('Plus closest: in place of bestpair\'s',
+     'best.put(en.getKey() + (1 << 22), Arrays.copyOf(c, 7));', 'best.put(en.getKey(), Arrays.copyOf(c, 7));'),
+    ('Plus closest: directions failing the jump tests kept',
+     'new double[]{x, j, v, ve[0], ve[1], okD[0] ? 1 : 0, okD[1] ? 1 : 0, dq}', 'new double[]{x, j, v, ve[0], ve[1], 1, 1, dq}'),
     # least jumping (2026-12-22, -Dleastjump=true): the walks first, the jumps' order, coverage and its direction, room, the
     # routes and their checks, landings only, the detour rule per subsection
     ('Least jumping: jumps planned to landings a planned walk covers (then dropped by distance)',

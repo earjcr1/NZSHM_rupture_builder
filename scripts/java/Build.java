@@ -60,6 +60,10 @@
 // crossing from a fault the rupture has left that passes there (the whole-rupture checks, the stress test, room), not
 // only the one per neighbouring fault its plan chose: a rupture may not jump two strands over and one back when one
 // jump would have reached the same subsection with less jumping.
+// PLUS CLOSEST (2026-12-23, the user's choice; -Dplusclosest, 'bestpair' with the empirical P): a plan also keeps, per
+// neighbouring fault, the closest crossing that passes (the same tests as bestpair's choice), beside bestpair's most
+// stress-compatible one. Under least jumping, bestpair's is then dropped wherever the closest reaches its landing with
+// less jumping.
 // RELATIVE COULOMB PROBABILITY (2026-12-14, the user's definition; under 'bestpair'): computed in the walk, for the
 // thinning. At every step where a switch is allowed (as for a jump: the cluster has its minimum, two subsections in all),
 // the options are continuing to the next subsection along the fault, where it passes the stress test, and the jumps this
@@ -264,6 +268,10 @@ public class Build {
   // only: the plan (its jumps, those dropped) is as without, so the direct crossing that refuses a detour may itself be
   // unbuilt where bestpair chose another crossing to its fault
   static final boolean LJDIRECT = Boolean.getBoolean("ljdirect");
+  // -Dplusclosest (2026-12-23, the user's choice, hardcoded in the notebook; 'bestpair', the empirical P): a plan also keeps, per neighbouring fault, the closest
+  // crossing that passes (smallest jump distance; ties: the first departure, then the candidates' order; under least
+  // jumping, jumps only: the walks are 0 km already), as a second planned jump where it is not bestpair's own (sw[14])
+  static final boolean PLUSCLOSEST = Boolean.getBoolean("plusclosest");
   static int[] LJSYS; static int[][] LJMEM;   // per fault section (tpar): its trace system (-1 outside the subset); per system, its fault sections (tpar, ascending)
   static int[][] LJW; static boolean[] LJHAS;   // LJW[x*2+e]: the walks from x in direction e (the indices q of cand[x][e] with candM 0); LJHAS[j*2+e]: the landing (j, e) has routes (see -Dleastjump above)
   static final double DSBAND = Math.sqrt(2);   // km: near.csv's 3D distance reads at most this much longer than the exact one
@@ -542,6 +550,8 @@ public class Build {
       throw new IllegalArgumentException("-Dpfloor: only with the empirical probability ('bestpair'), whose P only falls along a path");
     if (LANDROOM && !CONNECTION.equals("bestpair")) throw new IllegalArgumentException("-Dlandroom: under 'bestpair'");
     if (LJDIRECT && !LEASTJUMP) throw new IllegalArgumentException("-Dljdirect: with -Dleastjump");
+    if (PLUSCLOSEST && !(PEMP && CONNECTION.equals("bestpair"))) throw new IllegalArgumentException("-Dplusclosest: under 'bestpair', with the empirical probability");
+    if (PLUSCLOSEST) System.out.println("plus closest (-Dplusclosest=true): each plan also keeps, per neighbouring fault, the closest crossing that passes");
     if (LANDROOM) System.out.println("landing room (-Dlandroom=true): a plan chooses only landing directions with room (min("+MINPER+", the fault section's size) subsections ahead, in the subset)");
     if (LJDIRECT) System.out.println("direct crossings (-Dljdirect=true): the detour rule counts every crossing that passes in the plan of a fault the rupture has left (with room), not only the plan's own, each as a planned jump's coverage");
     if (PFLOOR > 0) System.out.println("pruning: a path is neither written nor extended once its P is at or below "+PFLOOR
@@ -624,11 +634,12 @@ public class Build {
     System.out.printf("starts done %d/%d; emitted %d, unique %d; jump tests %d, passed %d; %.0f s%n", Math.min(nextStart.get(),2*n), 2*n,
         nEmit.get(), nUnique.get(), nTests.get(), nPass.get(), (System.currentTimeMillis()-t0)/1000.0);
     System.out.println("best paths: "+nImproved.get()+" ruptures found again by a path with a smaller total jump"+(out != null ? " ("+nPaths+" paths written, "+nKept+" kept)" : ""));
-    if (CONNECTION.equals("bestpair")) { long[] sw = new long[14]; synchronized (walkers) { for (Walker w : walkers) for (int k=0;k<14;k++) sw[k] += w.sw[k]; }
+    if (CONNECTION.equals("bestpair")) { long[] sw = new long[15]; synchronized (walkers) { for (Walker w : walkers) for (int k=0;k<15;k++) sw[k] += w.sw[k]; }
       if (RUNLEN > 0) System.out.printf("running length: %d landing subsections left out at a departure (a rupture so far x a departure subsection x a landing subsection) as farther in 3D than the rupture's length %s%n", sw[7], RUNLEN == 1 ? "since its last jump" : "so far");
       System.out.printf("switch options in the walk ('bestpair' plans: a rupture so far x a departure subsection x a landing subsection and direction, within the setup's limits): %d considered, %d passed; rejected against the rupture so far by the turn limit (some subsection's direction) %d, the Kagan limit (some fault section's) %d, both %d; an earlier fault touched (no indirect paths) %d; the detour rule (where the others pass) %d. Each rejection stops every rupture that would grow through it%n",
           sw[0], sw[6], sw[2], sw[3], sw[4], sw[1], sw[5]);
       if (LEASTJUMP) System.out.printf("least jumping: %d planned walks (a fault entered x a walk that passes, per direction with room); %d jump landings left out at a departure (a planned walk reaches them); %d planned jumps dropped (the plan's walks or shorter jumps reach their landing with less jumping); %d route crossings checked (a walk from a route's fault onto a landing with stiffness), %d of them refused (against the rupture and the route so far: the running length, the whole-rupture checks, the detour rule or the stress test)%n", sw[9], sw[8], sw[10], sw[11], sw[12]);
+      if (PLUSCLOSEST) System.out.printf("plus closest: %d closest crossings planned beside bestpair's (a fault entered x a neighbouring fault whose closest passing crossing is not bestpair's)%n", sw[14]);
       if (LJDIRECT) System.out.printf("direct crossings: %d counted for the detour rule (a fault entered x a crossing that passes there, with room, that its plan did not take and that its coverage did not already reach with as little jumping)%n", sw[13]); }
     if (PFLOOR > 0) { long pr = 0; synchronized (walkers) { for (Walker w : walkers) pr += w.pruned; }
       System.out.printf("pruned at P <= %s: %d paths cut there, neither written nor extended%n", PFLOOR, pr); }
@@ -1141,7 +1152,7 @@ public class Build {
     // (2026-12-17) the switch counters ('bestpair' plans): options considered, then those failing an earlier fault touched,
     // the turn limit, the Kagan limit, both of the last two, the detour rule (checked where the others pass), and passing
     long pruned;                     // -Dpfloor: paths cut at the floor (each with all its extensions)
-    final long[] sw = new long[14];   // sw[7]: RUNLEN, landing subsections left out at a departure as farther than the rupture's length so far; sw[8..12]: LEASTJUMP's counts; sw[13]: LJDIRECT's
+    final long[] sw = new long[15];   // sw[7]: RUNLEN, landing subsections left out at a departure as farther than the rupture's length so far; sw[8..12]: LEASTJUMP's counts; sw[13]: LJDIRECT's
     // the jump budget: true where a jump of dm metres (on the traces) from subsection s may not be taken
     boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M; }
     void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; for (int k=0;k<NX;k++) xAt[k] = 0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
@@ -1184,6 +1195,7 @@ public class Build {
     Map<Integer, List<double[]>> plan(int s0, int d) {
       Map<Integer, double[]> best = new HashMap<>();     // landing fault -> {departure, landing, score, score per direction (2), whole-rupture checks passed per direction (2)}
       int len0 = len; Map<Integer, long[]> cov = LEASTJUMP ? new HashMap<>() : null; if (LEASTJUMP) ljLen0 = len0;   // LEASTJUMP: the plan's coverage
+      Map<Integer, double[]> cls = PLUSCLOSEST ? new HashMap<>() : null;   // PLUSCLOSEST: per landing fault, the closest crossing that passes {as best's, jump}
       List<long[]> xs = LJDIRECT ? new ArrayList<>() : null;   // LJDIRECT: every crossing that passes {jump (metres, on the traces), departure, landing, direction}
       for (int ph = LEASTJUMP ? 0 : 1; ph < 2; ph++) { int x = s0, cl = 1; len = len0;   // LEASTJUMP: the walks (ph 0), then the jumps (ph 1)
       while (true) {
@@ -1204,6 +1216,8 @@ public class Build {
             int bk = LEASTJUMP && candM[x][d][q/3] == 0 ? -1 - parent[j] : parent[j];   // LEASTJUMP: a walk kept apart from the jumps to its fault
             double[] ve = new double[2]; boolean[] okD = new boolean[2]; double[] b = best.get(bk); boolean lz = lazy(b);
             double v = scoreDirs(cand_, candM[x][d], j, len, ve, !lz, okD); sc.put(j, v);
+            if (cls != null && ok(v) && !(LEASTJUMP && candM[x][d][q/3] == 0)) { int dq = candM[x][d][q/3]; double[] c0 = cls.get(parent[j]);
+              if (c0 == null || dq < c0[7]) cls.put(parent[j], new double[]{x, j, v, ve[0], ve[1], okD[0] ? 1 : 0, okD[1] ? 1 : 0, dq}); }
             if (xs != null && ok(v)) for (int e=0;e<2;e++) if (ok(ve[e]) && okD[e]) xs.add(new long[]{candM[x][d][q/3], x, j, e});   // LJDIRECT: each direction that passes (the whole-rupture checks too)
             if (lz && ok(v)) { if (!beats(j, len, ve, b[2])) continue; v = scoreDirs(cand_, candM[x][d], j, len, ve, true, okD); }
             if (ok(v)) { if (b == null || v > b[2]) best.put(bk, new double[]{x, j, v, ve[0], ve[1], okD[0] ? 1 : 0, okD[1] ? 1 : 0}); } } }
@@ -1211,6 +1225,8 @@ public class Build {
         pdir[len] = d; push(nx); x = nx; cl++; }
       if (ph == 0) ljWalks(best, cov, d); }   // (ph 0: LEASTJUMP only)
       len = len0;
+      if (cls != null) for (Map.Entry<Integer, double[]> en : cls.entrySet()) { double[] b = best.get(en.getKey()), c = en.getValue();   // PLUSCLOSEST: a second planned jump
+        if (b == null || b[0] != c[0] || b[1] != c[1]) { best.put(en.getKey() + (1 << 22), Arrays.copyOf(c, 7)); sw[14]++; } }
       if (LEASTJUMP) { ljAccept(best, cov, d); if (xs != null) ljDirect(xs, best, cov, d); ljPlanCov = cov; }
       Map<Integer, List<double[]>> pl = new HashMap<>();
       for (double[] b : best.values()) { int dep = (int)b[0], j = (int)b[1]; int[] cand_ = cand[dep][d];

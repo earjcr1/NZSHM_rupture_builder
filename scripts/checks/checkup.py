@@ -1246,7 +1246,8 @@ def main():
         flags.append('the build used least jumping (-Dleastjump=true), which settings.json does not record (LEAST_JUMPING)')
     # landing room and direct crossings (2026-12-22 late, LANDING_ROOM, DIRECT_CROSSINGS; Build's -Dlandroom, -Dljdirect)
     for key, flag, line in (('land_room', 'LANDING_ROOM', 'landing room (-Dlandroom=true)'),
-                            ('ljdirect', 'DIRECT_CROSSINGS', 'direct crossings (-Dljdirect=true)')):
+                            ('ljdirect', 'DIRECT_CROSSINGS', 'direct crossings (-Dljdirect=true)'),
+                            ('plus_closest', 'PLUS_CLOSEST', 'plus closest (-Dplusclosest=true)')):
         if st.get(key):
             expect.append(line)
         elif line in log:
@@ -1414,7 +1415,8 @@ def main():
                     gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
                     runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'),
                     ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'],
-                    leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')))
+                    leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')),
+                    plus_closest=bool(st.get('plus_closest')))
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',

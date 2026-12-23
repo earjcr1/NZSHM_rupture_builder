@@ -194,11 +194,17 @@ and the reference's counts of direct crossings compared; 10 cases: room alone, a
 without room and with it; under each probability; with the posterior, the cap and free bends; minper 3 with a 110 deg
 turn limit; on all four subsets, Kaikoura at 100 km with pruning (2026-12-23: 10 of 10 agree; without the two flags
 Build's output on one thread is byte-identical to the commit before it, on Wellington, Kaikoura and lower North
-Island, with least jumping and without). `--quick`:
+Island, with least jumping and without). Plus closest (Build's `-Dplusclosest`, the reference's `plus_closest`, 2026-12-23;
+hardcoded in the notebook with the empirical P, recorded as `PLUS_CLOSEST`): a plan also keeps, per neighbouring fault, the
+closest crossing that passes, where it is not bestpair's. Build's and the reference's counts of closest crossings
+compared; 6 cases: with least jumping, room and direct crossings on all four subsets (Kaikoura at 100 km with pruning),
+with minper 3, and with room alone, without least jumping (2026-12-23: 6 of 6 agree, and the 22 least-jumping and room
+cases with them; without the flag Build's output on one thread is byte-identical to the commit before it, on
+Wellington, Kaikoura and lower North Island, with least jumping, room and direct crossings and without). `--quick`:
 Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 221 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
+purpose in 229 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
 table and stored exposures, and its gap share's angle, power, sign, direction, path and weight; (2026-12-18) the jumps
 on the traces: the candidates' jumps 3D and 0 at a junction (as before), a junction counted 0 although its traces are
 apart, the radius by the 3D distance or exclusive, the mapping tolerance not applied, the distance truncated, the trace
@@ -223,6 +229,9 @@ plan's scores without room while its candidates still need it, which cannot chan
 'subsection' (both landing directions share one receiver, and no case runs 'minimum' with room); direct crossings'
 ties skipped; and directions failing the whole-rupture checks counted, through the score they share with the other
 direction. The last two need geometry the cases lack.
+Plus closest (2026-12-23): its 8 mutants on its 6 cases, 6 caught (504 s). Survivors: ties in jump distance going to
+the last crossing, and directions failing the jump tests kept in the closest crossing's entry; on the whole model (the
+benchmark's settings) each built the same 2,987,220 rupture sets as Build, so neither makes a difference there.
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under

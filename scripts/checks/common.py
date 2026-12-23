@@ -390,6 +390,7 @@ def run_settings(run_dir):
                 leastjump=bool(f.get('LEAST_JUMPING', False)),
                 # (2026-12-22 late) Build's -Dlandroom and -Dljdirect: landing room, direct crossings (fixed rules)
                 land_room=bool(f.get('LANDING_ROOM', False)), ljdirect=bool(f.get('DIRECT_CROSSINGS', False)),
+                plus_closest=bool(f.get('PLUS_CLOSEST', False)),   # (2026-12-23) Build's -Dplusclosest
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],
                 # selectall (2026-12-10) and the width rule (2026-12-11): fixed rules of the notebook, recorded in
                 # settings.json; the length rule (2026-12-08 to 2026-12-11, retired): recorded only to refuse its runs

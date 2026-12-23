@@ -54,7 +54,7 @@ class Reference:
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
                  gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
                  bend_tol=None, ds_cap=None, ds_exact=None, w_share='component', leastjump=False,
-                 land_room=False, ljdirect=False):
+                 land_room=False, ljdirect=False, plus_closest=False):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -166,6 +166,11 @@ class Reference:
         if ljdirect and not leastjump:
             raise ValueError('ljdirect: with leastjump')
         self.land_room, self.ljdirect = bool(land_room), bool(ljdirect)
+        # plus closest (2026-12-23, the user's choice; Build's -Dplusclosest): a plan also keeps, per neighbouring fault, the closest
+        # crossing that passes, beside bestpair's (_plan_phase, plan)
+        if plus_closest and (connection != 'bestpair' or prob != 'empirical'):
+            raise ValueError('plus_closest: under bestpair, with the empirical probability')
+        self.plus_closest = bool(plus_closest)
         junction = self.junction = W.junctions(tol)
         kag = W.kagan_pairs() if kagan < 180 else {}
         self.counts = dict(emitted=0, tests=0, passed=0)
@@ -173,6 +178,8 @@ class Reference:
             self.counts.update(lj_walks=0, lj_covered=0, lj_dropped=0, lj_route_checked=0, lj_route_refused=0)
         if self.ljdirect:
             self.counts['lj_direct'] = 0
+        if self.plus_closest:
+            self.counts['closest_added'] = 0
         # each subsection's unit direction (forward), for the checks against the whole rupture
         self.U = [(W.E[i] - W.S[i]) / math.sqrt(float((W.E[i] - W.S[i]) @ (W.E[i] - W.S[i]))) for i in range(W.n)]
         # Kagan angles between fault sections (each its first subsection's mechanism), stored as float32 as Build does
@@ -971,13 +978,20 @@ class Reference:
         # least jumping (2026-12-22): the walks first (phase 0), their coverage, then the jumps (phase 1)
         cover = {}
         extras = [] if self.ljdirect else None   # direct crossings: every crossing that passes, (dm, departure, landing, direction)
+        closest = {} if self.plus_closest else None   # plus closest: per landing fault, (dm, best's entry)
         for ph in ((0, 1) if self.leastjump else (None,)):
-            self._plan_phase(path, dirs, visited, s0, d, cum, hist, best, cur, ph, cover, extras)
+            self._plan_phase(path, dirs, visited, s0, d, cum, hist, best, cur, ph, cover, extras, closest)
             if ph == 0:
                 for dep, j, _, ve, okd in best.values():   # (phase 0: only walks)
                     for e in (0, 1):
                         if ve.get(e) is not None and e in okd and self.lj_cover(cover, j, e, 0, visited, *self.to_dep(path, dirs, d, dep), hist, cum):
                             self.counts['lj_walks'] += 1
+        if closest is not None:   # a second planned jump where the closest is not bestpair's own
+            for pj, (_, b) in closest.items():
+                bb = best.get(pj)
+                if bb is None or (bb[0], bb[1]) != (b[0], b[1]):
+                    best[pj + (1 << 22)] = b
+                    self.counts['closest_added'] += 1
         if self.leastjump:
             self.lj_accept(best, cover, d, visited, path, dirs, hist, cum)
             if extras is not None:
@@ -990,7 +1004,7 @@ class Reference:
                     pl.setdefault(dep, []).append((j, e, dm, e in okd))
         return pl
 
-    def _plan_phase(self, path, dirs, visited, s0, d, cum, hist, best, cur, ph, cover, extras=None):
+    def _plan_phase(self, path, dirs, visited, s0, d, cum, hist, best, cur, ph, cover, extras=None, closest=None):
         """plan's walk along the fault: ph None, every crossing; least jumping, 0 the walks, 1 the jumps (none to a landing
         a planned walk covers)."""
         W = self.W
@@ -1033,6 +1047,10 @@ class Reference:
                     scored.add(j)
                     self.counts['tests'] += 1
                     ve, v, okd = self.score_dirs(x, d, j, p, ds, hist, cum, wok)
+                    if closest is not None and v is not None and not (self.leastjump and dm == 0):   # plus closest: the first at the least distance
+                        c = closest.get(W.parent[j])
+                        if c is None or dm < c[0]:
+                            closest[W.parent[j]] = (dm, (x, j, v, ve, okd))
                     if extras is not None and v is not None:   # direct crossings: each direction that passes, whole-rupture checks too
                         extras.extend((dm, x, j, e) for e in (0, 1) if ve.get(e) is not None and e in okd)
                     if v is not None:

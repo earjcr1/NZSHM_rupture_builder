@@ -844,7 +844,7 @@ def part3(a, st, classes, ctx, say, flags, notes):
     say(f'  the {sub} subset: {n} subsections on {len({f["properties"]["ParentID"] for f in base})} fault sections; each variant through Geom, Geom2, kagan_pairs.py, '
         f'exact_geometry.py and Stiff (radius {radius:g} km), then Build (budget {bud:g} km, the run\'s other rules)')
     cfg = dict(DEFAULT, dist=bud, cumjump=bud, thr=st['thr'], turn=st['turn'], kagan=st['kagan'], minper=st['minper'],
-               tol=st['tol'], connection=st['connection'], glob=int(st['glob']), noindirect=int(st['noindirect']), leastjump=int(bool(st.get('leastjump'))), landroom=int(bool(st.get('land_room'))), ljdirect=int(bool(st.get('ljdirect'))),
+               tol=st['tol'], connection=st['connection'], glob=int(st['glob']), noindirect=int(st['noindirect']), leastjump=int(bool(st.get('leastjump'))), landroom=int(bool(st.get('land_room'))), ljdirect=int(bool(st.get('ljdirect'))), plusclosest=int(bool(st.get('plus_closest'))),
                mumax=st['mumax'], taper=st['taper'], selectall=int(st['selectall']), landing=st['landing'],
                prob='empirical', post=1, maxpath=None, slip='unit', runlen=0)
     # the subset's own pairs within 15 km on the traces (the frame's angles and distances are compared over these)
