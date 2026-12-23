@@ -1,4 +1,4 @@
-# Earthquake rupture set generator for Aotearoa New Zealand
+# Modified OpenSHA earthquake rupture set generator
 
 This workflow builds a rupture set (every multifault rupture an earthquake rate model may use) from an OpenSHA fault model's subsections, in one pass. A rupture may continue from one fault to another where the stress change from the rupture so far favours slip on the next fault, and where its path does not turn too sharply. Each rupture gets a probability P from the rates at which observed surface ruptures pass steps, gaps and bends, times a penalty for jumping far for its length, and the set is thinned by it. A jump whose dip-slip part spans more than 15 km in 3D, where there are no data to judge it by, is left out (`DS_MAX_3D_KM`). Taken most probable first, a rupture is left out when one already kept can stand for it at a cost of at most `MAX_DROP_COST` (1e-5). The cost is its probability times how unlike the two are. The output is an NZSHM22-style rupture-set folder, which the Gibbs sampler of rupture rates (`NZSHM_IFM_Gibbs`) reads as its `DATA_DIR`.
 
