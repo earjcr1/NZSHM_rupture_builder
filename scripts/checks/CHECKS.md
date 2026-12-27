@@ -45,7 +45,11 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    the mapping tolerance; before, 3D and 0 at a junction, as the run's build.log says), and in runs from 2026-12-11 to
    12-18 the width rule (under `'single'`, each jump within the departure subsection's down-dip width; under `'total'`,
    the rupture's total jump within its own mean width; retired 2026-12-18). And prefix closure (under the width rule
-   `'total'`, only for prefixes within their own mean width). A run built with the length rule (retired 2026-12-11), with `JUMP_LIMIT = 'stress'` or `'cff_01_C'` (removed 2026-12-14), or a bestpair or beststress run ranked the old way (before 2026-12-14: no `ranking:` line in its build.log) is refused: check it with the code of its own commit. After a thinning, the sample is of the build's set.
+   `'total'`, only for prefixes within their own mean width). Under least jumping from each start (`FROM_START`,
+   2026-12-27), there are no plans, so bestpair's choice is not checked: each landing needs room, and the rupture must
+   be one that the reference's own search from its first subsection and direction keeps (`fs_search`, exact ties kept).
+   Conversely, every rupture that search keeps with P above the run's floor must be in the build's set, for each start
+   sampled. A run built with the length rule (retired 2026-12-11), with `JUMP_LIMIT = 'stress'` or `'cff_01_C'` (removed 2026-12-14), or a bestpair or beststress run ranked the old way (before 2026-12-14: no `ranking:` line in its build.log) is refused: check it with the code of its own commit. After a thinning, the sample is of the build's set.
 4. Margins: how close the stress scores come to the threshold, in MPa; the odds that Build's 64-bit dedupe dropped a
    rupture.
 5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
@@ -200,8 +204,25 @@ closest crossing that passes, where it is not bestpair's. Build's and the refere
 compared; 6 cases: with least jumping, room and direct crossings on all four subsets (Kaikoura at 100 km with pruning),
 with minper 3, and with room alone, without least jumping (2026-12-23: 6 of 6 agree, and the 22 least-jumping and room
 cases with them; without the flag Build's output on one thread is byte-identical to the commit before it, on
-Wellington, Kaikoura and lower North Island, with least jumping, room and direct crossings and without). `--quick`:
-Wellington only.
+Wellington, Kaikoura and lower North Island, with least jumping, room and direct crossings and without). Least jumping
+from each start (Build's `-Dfromstart` with `-Dfsorder=trace`, the reference's `from_start`, 2026-12-27; hardcoded in
+the notebook with the empirical P, recorded as `FROM_START`). It replaces least jumping's plans, direct crossings, the
+closest crossing and the detour rule, and the touching rule is off. There are no plans. From each start subsection and
+direction, a best-first search takes every crossing that passes. It keeps a landing only where no kept rupture from that
+start reaches its subsection with less total jump on the traces, by landing there or by landing earlier on its fault and
+walking on. Exact ties are kept, and paths at or below the P floor are followed but not written. Build's and the
+reference's counts of arrivals taken from the queues and dropped are compared. 9 cases:
+- on Wellington: room alone; with the posterior, the cap, free bends, pruning at 0.01, minper 1 and a 0.01 MPa
+  threshold; selectall with an 8 km budget and a 90° Kagan limit; minper 3 with a 110° turn limit; without the global
+  checks;
+- the benchmark's settings (the posterior, the cap at 15 km, free bends, pruning at 1e-8, selectall, 100 km) on
+  Wellington, the West Coast and lower North Island;
+- Kaikoura with the posterior, the cap, free bends, pruning at 1e-4, selectall and a 50 km budget.
+
+(2026-12-27: 9 of 9 agree.) Before that, Build was run against the prototype (`dev/trace_sys/proto_d/`, outside the
+repo) on the three subsets, under each of the three route orders: identical sets, P within 1.6e-7, and equal least
+total jumps and tests. The prototype was run against a brute force on Wellington, which enumerates every path and then
+applies the least-jump rule: identical. `--quick`: Wellington only.
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
 purpose in 229 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
@@ -232,6 +253,8 @@ direction. The last two need geometry the cases lack.
 Plus closest (2026-12-23): its 8 mutants on its 6 cases, 6 caught (504 s). Survivors: ties in jump distance going to
 the last crossing, and directions failing the jump tests kept in the closest crossing's entry; on the whole model (the
 benchmark's settings) each built the same 2,987,220 rupture sets as Build, so neither makes a difference there.
+Least jumping from each start (2026-12-27): no mutants yet. Its differential cases and the prototype comparisons above
+are its checks so far.
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under

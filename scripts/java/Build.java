@@ -64,6 +64,14 @@
 // neighbouring fault, the closest crossing that passes (the same tests as bestpair's choice), beside bestpair's most
 // stress-compatible one. Under least jumping, bestpair's is then dropped wherever the closest reaches its landing with
 // less jumping.
+// LEAST JUMPING FROM EACH START (2026-12-23, prototyped; the benchmark's from 2026-12-27, the user's choice: option D of
+// docs/PLANNING_ALTERNATIVES.md; -Dfromstart, 'bestpair' with the empirical P and no indirect paths): no plans, so no
+// bestpair choice of one landing per neighbouring fault, no plus closest, no detour rule and no touching rule. From
+// each start subsection and direction, every crossing that passes the build's checks (the jump tests, turn and Kagan
+// against the whole rupture, the stress test, room on the landing, the budget, the dip-slip cap) is a candidate, and a
+// landing is kept only where no kept rupture from the same start reaches its subsection with less jumping (on the
+// traces, as the total counts it; -Dfsorder): by landing on it, or by landing earlier on its fault section and walking
+// on. Landings only; exact ties kept. Replaces -Dleastjump, -Dljdirect and -Dplusclosest (FROMSTART below).
 // RELATIVE COULOMB PROBABILITY (2026-12-14, the user's definition; under 'bestpair'): computed in the walk, for the
 // thinning. At every step where a switch is allowed (as for a jump: the cluster has its minimum, two subsections in all),
 // the options are continuing to the next subsection along the fault, where it passes the stress test, and the jumps this
@@ -272,6 +280,34 @@ public class Build {
   // crossing that passes (smallest jump distance; ties: the first departure, then the candidates' order; under least
   // jumping, jumps only: the walks are 0 km already), as a second planned jump where it is not bestpair's own (sw[14])
   static final boolean PLUSCLOSEST = Boolean.getBoolean("plusclosest");
+  // -Dfromstart (2026-12-23, the user's choice to try: PLANNING_ALTERNATIVES.md's option D, by distance; 'bestpair', the
+  // empirical P, no indirect paths): no plans. From each start subsection and direction, every crossing that passes the
+  // build's checks (the jump tests, turn and Kagan against the whole rupture, the stress test, room on the landing, the
+  // budget, the dip-slip cap, the running length) is a candidate, and a landing (a crossing onto another fault section, a
+  // walk included) is kept only where no kept rupture from the same start reaches its subsection with less jumping (on the
+  // traces, as the total counts it): by landing on it, or by landing earlier on its fault section and walking on to it.
+  // Landings only: the steps along a fault section after a landing are not checked. Ties (exact metres) are kept. A
+  // best-first search by the jumping so far (fsSearch): the first arrivals at a subsection set its least jumping, and a
+  // later arrival with more is dropped with everything that would grow from it; exact, as whatever has less jumping is
+  // taken first. Replaces least jumping and its routes, direct crossings and plus closest; the touching rule is off.
+  // Under -Dpfloor a path at or below the floor is not written but still followed (it may set a least jumping), so every
+  // rupture above the floor is built as without it (the whole model: 8 s without the floor; pruned there, a path below it
+  // would refuse nothing, and 13,066 more ruptures above 1e-8 were written, 16 of them above 1e-5)
+  static final boolean FROMSTART = Boolean.getBoolean("fromstart");
+  // -Dfsorder (2026-12-27, the user's route order): how -Dfromstart compares the routes from a start to a landing
+  // subsection. 'trace' (the default; 2026-12-23's, the user's choice 2026-12-27 for the benchmark): the least total jump
+  // on the traces alone (as the budget and P count it). Parked (2026-12-27, the user's): 'trace_3d_length', the trace
+  // jump, then the least total 3D jump (each crossing's exact closest approach of its two subsections, -Dfsexact's, 0
+  // within TOL as on the traces: the user's choice), then the least on-fault distance (the along-strike lengths of the
+  // subsections from the start to the subsection, LENM); 'trace_3d', the first two. (All three equal to a Python
+  // prototype on three regions, 2026-12-27: dev/trace_sys/proto_d/test_fs2.py.) The key
+  // never falls along a route, so the search stays exact; ties in all of it are kept. (The user first chose 3D first, then
+  // the trace: 3D reads about 0 between planes that meet at depth however far apart their traces, and P is charged on the
+  // traces, so the route preferred could be the less probable)
+  static final String FSORDER = System.getProperty("fsorder", "trace");
+  static final String FSEXACT = System.getProperty("fsexact");
+  static final boolean FS3D = !FSORDER.equals("trace"), FSLEN = FSORDER.equals("trace_3d_length");
+  static int[][][] candX;           // -Dfromstart, orders with 3D: candX[s][d][q/3], cand[s][d]'s entry q's exact 3D distance (metres, 0 within TOL)
   static int[] LJSYS; static int[][] LJMEM;   // per fault section (tpar): its trace system (-1 outside the subset); per system, its fault sections (tpar, ascending)
   static int[][] LJW; static boolean[] LJHAS;   // LJW[x*2+e]: the walks from x in direction e (the indices q of cand[x][e] with candM 0); LJHAS[j*2+e]: the landing (j, e) has routes (see -Dleastjump above)
   static final double DSBAND = Math.sqrt(2);   // km: near.csv's 3D distance reads at most this much longer than the exact one
@@ -397,7 +433,7 @@ public class Build {
           for (int k=0;k<PK;k++) { if (!(w[k] > 0) || !(PM0[k] > 0) || !(PDSIG[k] >= 0)) throw new IllegalArgumentException("nodes: row "+k+" of "+a[30]+": M0 and the weight must be > 0, dsig >= 0"); sw += w[k]; }
           PW = new double[PK]; for (int k=0;k<PK;k++) PW[k] = w[k] / sw; }
         else { PM0 = new double[]{Double.parseDouble(a[30])}; PDSIG = new double[]{Double.parseDouble(a[31])}; } } }
-    System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? (LEASTJUMP ? "; no indirect paths (least jumping; the touching rule off, deprecated)" : "; no indirect paths (non-consecutive faults may not touch"+(CONNECTION.equals("bestpair") ? "; no detour: no landing on a fault that an earlier fault's plan crossed to directly in less jump distance" : "")+")") : "")+"; mapping tolerance "+TOL+" km (junctions, touching)"
+    System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? (FROMSTART ? "; no indirect paths (least jumping from each start; the touching rule and the detour rule off)" : LEASTJUMP ? "; no indirect paths (least jumping; the touching rule off, deprecated)" : "; no indirect paths (non-consecutive faults may not touch"+(CONNECTION.equals("bestpair") ? "; no detour: no landing on a fault that an earlier fault's plan crossed to directly in less jump distance" : "")+")") : "")+"; mapping tolerance "+TOL+" km (junctions, touching)"
         +(SELECTALL ? "; selectall: bestpair and beststress choose each fault's landing among all candidates, the jump budget then applied" : ""));
     System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km" : "; no total jump limit"));
     if (RUNLEN == 2) System.out.println("running length: a jump's 3D distance (near.csv) <= the rupture's along-strike length so far (its subsections' trace lengths, geom.csv lenkm, the departing one included); landings beyond it left out before a fault's landing is chosen");
@@ -445,7 +481,7 @@ public class Build {
       for (String l : java.nio.file.Files.readAllLines(new File(subsetFile).toPath())) if (!l.isBlank()) ps.add(Integer.parseInt(l.trim()));
       for (int i=0;i<n;i++) inSubset[i] = ps.contains(parent[i]); }
     loadTraces(dir);
-    if (RUNLEN > 0) { LENM = new int[n]; int rows = 0;   // geom.csv: id,parent,"name",cx,cy,cz,fx,fy,npatch,lenkm,dip,rake (the name quoted: lenkm counted from the end)
+    if (RUNLEN > 0 || FROMSTART) { LENM = new int[n]; int rows = 0;   // geom.csv: id,parent,"name",cx,cy,cz,fx,fy,npatch,lenkm,dip,rake (the name quoted: lenkm counted from the end)
       try (BufferedReader br = new BufferedReader(new FileReader(dir+"/geom.csv"))) { String h = br.readLine(); String[] hc = h.split(",");
         if (!hc[hc.length-3].equals("lenkm")) throw new IllegalStateException("geom.csv: lenkm is not the third column from the end: "+h); String l;
         while ((l=br.readLine())!=null) { if (l.isBlank()) continue; String[] t = l.split(","); int i = Integer.parseInt(t[0]);
@@ -552,9 +588,17 @@ public class Build {
     if (LJDIRECT && !LEASTJUMP) throw new IllegalArgumentException("-Dljdirect: with -Dleastjump");
     if (PLUSCLOSEST && !(PEMP && CONNECTION.equals("bestpair"))) throw new IllegalArgumentException("-Dplusclosest: under 'bestpair', with the empirical probability");
     if (PLUSCLOSEST) System.out.println("plus closest (-Dplusclosest=true): each plan also keeps, per neighbouring fault, the closest crossing that passes");
-    if (LANDROOM) System.out.println("landing room (-Dlandroom=true): a plan chooses only landing directions with room (min("+MINPER+", the fault section's size) subsections ahead, in the subset)");
+    if (FROMSTART && !(PEMP && CONNECTION.equals("bestpair") && NOINDIRECT)) throw new IllegalArgumentException("-Dfromstart: under 'bestpair', with the empirical probability and no indirect paths");
+    if (FROMSTART && (LEASTJUMP || LJDIRECT || PLUSCLOSEST)) throw new IllegalArgumentException("-Dfromstart replaces -Dleastjump, -Dljdirect and -Dplusclosest");
+    if (FROMSTART && !(FSORDER.equals("trace_3d_length") || FSORDER.equals("trace_3d") || FSORDER.equals("trace"))) throw new IllegalArgumentException("-Dfsorder "+FSORDER+": trace_3d_length, trace_3d or trace");
+    if (FROMSTART && FS3D && FSEXACT == null) throw new IllegalArgumentException("-Dfromstart with -Dfsorder="+FSORDER+" needs -Dfsexact: the exact 3D distances of every near.csv pair");
+    if (FROMSTART) System.out.println("least jumping from each start: routes to a landing compared by "+"the total jump on the traces"+(FS3D ? ", then the total 3D jump (exact, 0 within TOL)" : "")+(FSLEN ? ", then the on-fault distance" : "")+" (-Dfsorder="+FSORDER+")");
+    if (FROMSTART) System.out.println("least jumping from each start (-Dfromstart=true): no plans; every crossing that passes is a candidate, and a landing is kept only where no kept rupture from the same start reaches its subsection with less jumping (landing on it, or earlier on its fault section and walking on)");
+    if (LANDROOM && !FROMSTART) System.out.println("landing room (-Dlandroom=true): a plan chooses only landing directions with room (min("+MINPER+", the fault section's size) subsections ahead, in the subset)");
+    if (FROMSTART) System.out.println("landing room: every crossing needs room on its landing (min("+MINPER+", the fault section's size) subsections ahead, in the subset), as under -Dlandroom");
     if (LJDIRECT) System.out.println("direct crossings (-Dljdirect=true): the detour rule counts every crossing that passes in the plan of a fault the rupture has left (with room), not only the plan's own, each as a planned jump's coverage");
-    if (PFLOOR > 0) System.out.println("pruning: a path is neither written nor extended once its P is at or below "+PFLOOR
+    if (PFLOOR > 0 && FROMSTART) System.out.println("pruning: a path is not written once its P is at or below "+PFLOOR+" (-Dpfloor), but still followed under -Dfromstart: it may set a least jumping");
+    else if (PFLOOR > 0) System.out.println("pruning: a path is neither written nor extended once its P is at or below "+PFLOOR
         +" (-Dpfloor; P only falls along a path, so every rupture above it is built as without)");
     // stiffness
     loadStiff(stiffDir);
@@ -571,6 +615,7 @@ public class Build {
     if (LANDMIN) System.out.println("landing receivers: "+runShort+" landings (subsection x direction) with fewer than the minimum ahead; "
         +runNoStiff+" with a receiver lacking stiffness (not scored)");
     if (LEASTJUMP) ljSetup();
+    if (FROMSTART && FS3D) setupFsExact();
     // build
     ConcurrentHashMap<String, Boolean> dummy = null;
     // each set of subsections is stored once, by the path that builds it with the smallest total jump distance (the
@@ -641,14 +686,31 @@ public class Build {
       if (LEASTJUMP) System.out.printf("least jumping: %d planned walks (a fault entered x a walk that passes, per direction with room); %d jump landings left out at a departure (a planned walk reaches them); %d planned jumps dropped (the plan's walks or shorter jumps reach their landing with less jumping); %d route crossings checked (a walk from a route's fault onto a landing with stiffness), %d of them refused (against the rupture and the route so far: the running length, the whole-rupture checks, the detour rule or the stress test)%n", sw[9], sw[8], sw[10], sw[11], sw[12]);
       if (PLUSCLOSEST) System.out.printf("plus closest: %d closest crossings planned beside bestpair's (a fault entered x a neighbouring fault whose closest passing crossing is not bestpair's)%n", sw[14]);
       if (LJDIRECT) System.out.printf("direct crossings: %d counted for the detour rule (a fault entered x a crossing that passes there, with room, that its plan did not take and that its coverage did not already reach with as little jumping)%n", sw[13]); }
+    if (FROMSTART) { long ar = 0, dr = 0; synchronized (walkers) { for (Walker w : walkers) { ar += w.fsArr; dr += w.fsDrop; } }
+      System.out.printf("least jumping from each start: %d arrivals taken from the queues, %d of them dropped (a kept rupture from the start reached the landing with less jumping)%n", ar, dr); }
     if (PFLOOR > 0) { long pr = 0; synchronized (walkers) { for (Walker w : walkers) pr += w.pruned; }
-      System.out.printf("pruned at P <= %s: %d paths cut there, neither written nor extended%n", PFLOOR, pr); }
+      System.out.printf("pruned at P <= %s: %d paths cut there, %s%n", PFLOOR, pr, FROMSTART ? "not written (still followed: -Dfromstart)" : "neither written nor extended"); }
     long peak = 0;   // (2026-12-15) the heap's use: each pool's peak, summed (an upper bound on the whole heap's peak)
     for (java.lang.management.MemoryPoolMXBean b : java.lang.management.ManagementFactory.getMemoryPoolMXBeans())
       if (b.getType() == java.lang.management.MemoryType.HEAP) peak += b.getPeakUsage().getUsed();
     System.out.printf("heap: peak at most %.1f GB of %.1f GB%n", peak/1e9, Runtime.getRuntime().maxMemory()/1e9);
   }
 
+  // -Dfromstart's 3D key: every candidate's exact 3D distance from -Dfsexact (i,j,grid_km,exact_km, every near.csv pair:
+  // exact_all3.py), metres, 0 within TOL
+  static void setupFsExact() throws IOException {
+    Map<Long, Integer> ex = new HashMap<>();
+    try (BufferedReader br = new BufferedReader(new FileReader(FSEXACT))) { String h = br.readLine();
+      if (h == null || !h.trim().equals("i,j,grid_km,exact_km")) throw new IllegalArgumentException(FSEXACT+": the header must be i,j,grid_km,exact_km");
+      String l; while ((l = br.readLine()) != null) { if (l.isBlank()) continue; String[] t = l.split(",");
+        int i = Integer.parseInt(t[0]), j = Integer.parseInt(t[1]); int m = (int)Math.round(Double.parseDouble(t[3])*1000);
+        ex.put((long)Math.min(i, j) << 32 | Math.max(i, j), m); } }
+    candX = new int[n][2][]; long nc = 0, n0 = 0, nt0 = 0; int tolm = (int)Math.round(TOL*1000);
+    for (int s=0;s<n;s++) for (int d=0;d<2;d++) { int[] cl = cand[s][d]; if (cl == null) continue; candX[s][d] = new int[cl.length/3];
+      for (int q=0;q<cl.length;q+=3) { int j = cl[q]; Integer m = ex.get((long)Math.min(s, j) << 32 | Math.max(s, j));
+        if (m == null) throw new IllegalStateException(FSEXACT+" has no exact 3D distance for subsections "+s+" and "+j+": made for another geometry?");
+        int v = m <= tolm ? 0 : m; candX[s][d][q/3] = v; nc++; if (v == 0) { n0++; if (candM[s][d][q/3] > 0) nt0++; } } }
+    System.out.printf("exact 3D distances (-Dfsexact): %d candidate entries, %d of them within %.0f m in 3D (counted 0), %d of those farther apart on the traces%n", nc, n0, TOL*1000, nt0); }
   static void setupKagan(String dir) throws IOException {
     double[][] mech = new double[n][]; try (BufferedReader br = new BufferedReader(new FileReader(dir+"/mech.csv"))) { br.readLine(); String l;
       while ((l=br.readLine())!=null) { String[] t=l.split(","); mech[Integer.parseInt(t[0])] = new double[]{Double.parseDouble(t[1]),Double.parseDouble(t[2]),Double.parseDouble(t[3])}; } }
@@ -998,6 +1060,12 @@ public class Build {
       while (i <= j) { while (a[i] < piv) i++; while (a[j] > piv) j--; if (i <= j) { double t=a[i]; a[i]=a[j]; a[j]=t; i++; j--; } }
       if (k <= j) hi = j; else if (k >= i) lo = i; else return a[k]; } return a[k]; }
 
+  // -Dfromstart: a queued arrival: its jumping so far (metres), its place in the queue's order of arrival, the rupture
+  // (subsections, directions, the jumping when each was pushed) and its exposures at the landing
+  static final class Arr { final long cum, k3, kl, seq; final int[] path; final byte[] dirs; final long[] cumAt; final double[] x;   // (cum, k3, kl: the route's key, -Dfsorder)
+    Arr(long cum, long k3, long kl, long seq, int[] path, byte[] dirs, long[] cumAt, double[] x) { this.cum = cum; this.k3 = k3; this.kl = kl; this.seq = seq; this.path = path; this.dirs = dirs; this.cumAt = cumAt; this.x = x; } }
+  // -Dfromstart: is the key (at, a3, al) smaller than (bt, b3, bl)? (the trace jump, the 3D jump, the on-fault distance)
+  static boolean fsLess(long at, long a3, long al, long bt, long b3, long bl) { return at != bt ? at < bt : a3 != b3 ? a3 < b3 : al < bl; }
   static class Walker {
     int[] path = new int[4096], pdir = new int[4096]; int len; long cumM; boolean[] visitedParent = new boolean[200000]; int[] srcBuf = new int[4096];   // cumM: the rupture's jump distance so far, metres
     double[] T = new double[400*RECV_MAX], S = new double[400*RECV_MAX], pool = new double[400*RECV_MAX*101];
@@ -1155,7 +1223,60 @@ public class Build {
     final long[] sw = new long[15];   // sw[7]: RUNLEN, landing subsections left out at a departure as farther than the rupture's length so far; sw[8..12]: LEASTJUMP's counts; sw[13]: LJDIRECT's
     // the jump budget: true where a jump of dm metres (on the traces) from subsection s may not be taken
     boolean over(int s, long dm) { return cumM + dm > CUMJUMP_M; }
-    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; for (int k=0;k<NX;k++) xAt[k] = 0; visitedParent[parent[s0]] = true; explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
+    void start(int s0, int d0) { len = 0; cumM = 0; pdir[0] = d0; push(s0); pAt[0] = 1.0; for (int k=0;k<PK;k++) pK[k] = 1.0; for (int k=0;k<NX;k++) xAt[k] = 0; visitedParent[parent[s0]] = true; if (FROMSTART) fsSearch(); else explore(s0, d0, 1); visitedParent[parent[s0]] = false; }
+    // -Dfromstart: the search from path[0] (pushed, its fault marked). fsM: each subsection's least jumping from the start
+    // so far (metres; MAX_VALUE: not reached), fsTouched the subsections set, to reset. fsArr, fsDrop: the arrivals taken
+    // from the queue, and those dropped there (the log's counts)
+    // (2026-12-27) the least key per subsection: fsM (trace jump), fsM3 (3D jump), fsML (on-fault distance); fsK3, fsKL:
+    // the key's 3D jump and on-fault distance at the route's last landing (the trace jump: cumM)
+    long[] fsM, fsM3, fsML; int[] fsTouched; int nTouched; long fsArr, fsDrop, fsSeq, fsStampV, fsK3, fsKL; long[] fsStamp; boolean[] fsRes;
+    void fsSearch() {
+      if (fsM == null) { fsM = new long[n]; fsM3 = new long[n]; fsML = new long[n]; Arrays.fill(fsM, Long.MAX_VALUE); Arrays.fill(fsM3, Long.MAX_VALUE); Arrays.fill(fsML, Long.MAX_VALUE);
+        fsTouched = new int[n]; fsStamp = new long[2*n]; fsRes = new boolean[2*n]; }
+      PriorityQueue<Arr> pq = new PriorityQueue<>((a, b) -> a.cum != b.cum ? Long.compare(a.cum, b.cum) : a.k3 != b.k3 ? Long.compare(a.k3, b.k3)
+          : a.kl != b.kl ? Long.compare(a.kl, b.kl) : Long.compare(a.seq, b.seq));
+      fsK3 = 0; fsKL = FSLEN ? LENM[path[0]] : 0;
+      fsWalk(pq, false);                                     // the start's fault section
+      while (!pq.isEmpty()) { Arr a = pq.poll(); fsArr++; int L = a.path[a.path.length-1];
+        if (fsLess(fsM[L], fsM3[L], fsML[L], a.cum, a.k3, a.kl)) { fsDrop++; continue; }   // a kept rupture from the start reached the landing with a smaller key
+        len = 0; for (int q=0;q<a.path.length;q++) { cumM = a.cumAt[q]; pdir[len] = a.dirs[q]; push(a.path[q]); visitedParent[parent[a.path[q]]] = true; }
+        System.arraycopy(a.x, 0, xAt, (len-1)*NX, NX); pAt[len-1] = pOfX(xAt, (len-1)*NX);   // (the same exposures, so the same P, as when it was queued)
+        fsK3 = a.k3; fsKL = a.kl;
+        fsWalk(pq, true);
+        for (int q=1;q<a.path.length;q++) visitedParent[parent[a.path[q]]] = false;
+        visitedParent[parent[a.path[0]]] = true; }
+      for (int k=0;k<nTouched;k++) { int x = fsTouched[k]; fsM[x] = fsM3[x] = fsML[x] = Long.MAX_VALUE; }
+      nTouched = 0; len = 1; cumM = 0; }
+    // the walk along the last fault section of path[0..len) from its last subsection (a landing, or the start): at each
+    // subsection, the floor, the least jumping (landed), the rupture written, and every crossing that passes queued
+    void fsWalk(PriorityQueue<Arr> pq, boolean landed) {
+      int len1 = len, s = path[len-1], d = pdir[len-1], clen = 1; long kl = fsKL;   // (kl: the on-fault distance to s, the key's third part)
+      while (true) {
+        if (nEmit.get() > maxEmit || ((nEmit.get() & 0xFFFF) == 0 && System.currentTimeMillis() > deadline)) break;
+        if (landed && fsLess(cumM, fsK3, kl, fsM[s], fsM3[s], fsML[s])) { if (fsM[s] == Long.MAX_VALUE) fsTouched[nTouched++] = s; fsM3[s] = fsK3; fsM[s] = cumM; fsML[s] = kl; }
+        if (clen >= Math.min(MINPER, parentSize[s])) { if (len >= 2) { if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else emit(); } fsCross(pq, s, d, kl); }   // (-Dpfloor: not written, still followed)
+        int nx = d==0 ? nextS[s] : prevS[s]; if (nx < 0 || !inSubset[nx]) break;
+        pdir[len] = d; push(nx); expStep(s, 0, bendA(turn(s, d, nx, d), s, nx), 0); s = nx; clen++; if (FSLEN) kl += LENM[nx]; }
+      len = len1; }
+    // every crossing from s (direction d; the rupture path[0..len)) that passes the build's checks, queued with its
+    // jumping, path and exposures (the stress test once per departure and receivers: both directions share it where their
+    // receivers are the same)
+    void fsCross(PriorityQueue<Arr> pq, int s, int d, long kl) {
+      fsStampV++; int[] cl = cand[s][d];
+      for (int q=0; q<cl.length; q+=3) { int j = cl[q], e = cl[q+1]; long dm = candM[s][d][q/3];
+        if (visitedParent[parent[j]] || !RUNOK[j][e] || !ljRoom(j, e)) continue;
+        if (over(s, dm) || !reachOK(s, d, q) || !globalOK(j, e, len)) continue;
+        boolean ok;
+        if (fsStamp[2*j+e] == fsStampV) ok = fsRes[2*j+e];
+        else if (fsStamp[2*j+1-e] == fsStampV && RUN[j][e] == RUN[j][1-e]) ok = fsRes[2*j+1-e];
+        else { nTests.incrementAndGet(); ok = passes(RUN[j][e], len); }
+        fsStamp[2*j+e] = fsStampV; fsRes[2*j+e] = ok;
+        if (!ok) continue;
+        nPass.incrementAndGet();
+        cumM += dm; pdir[len] = e; push(j); expStep(s, dm, bendA(turn(s, d, j, e), s, j), candG[s][d][q/3]);
+        byte[] ds = new byte[len]; for (int k=0;k<len;k++) ds[k] = (byte)pdir[k];
+        pq.add(new Arr(cumM, FS3D ? fsK3 + candX[s][d][q/3] : 0, FSLEN ? kl + LENM[j] : 0, fsSeq++, Arrays.copyOf(path, len), ds, Arrays.copyOf(cumAt, len), Arrays.copyOfRange(xAt, (len-1)*NX, len*NX)));
+        len--; cumM -= dm; } }
     void emit() {
       nEmit.incrementAndGet();
       int[] srt = Arrays.copyOf(path, len); Arrays.sort(srt);
@@ -1242,7 +1363,7 @@ public class Build {
     // some fault section so far)
     int globalFails(int j, int e, int plen) {
       int m = 0;
-      if (NOINDIRECT && !LEASTJUMP) { int cur = parent[path[plen-1]];   // no indirect paths: j's fault may touch no earlier fault but the current (the touching rule: deprecated under least jumping, 2026-12-22)
+      if (NOINDIRECT && !LEASTJUMP && !FROMSTART) { int cur = parent[path[plen-1]];   // no indirect paths: j's fault may touch no earlier fault but the current (the touching rule: deprecated under least jumping, 2026-12-22)
         boolean[] tj = TOUCH[tpar[j]];
         for (int q=0;q<plen;q++) { int pq = parent[path[q]]; if (pq != cur && tj[tpar[path[q]]]) { m |= 1; break; } } }
       if (!GLOBAL) return m;
@@ -1312,7 +1433,7 @@ public class Build {
       for (List<double[]> js : pl.values()) for (double[] je : js) if (je[3] == 1) m.merge(parent[(int)je[0]], (long)je[2], Math::min);   // the directions it could take
       return m; }
     boolean detourOK(int j, long dm, int plen) {
-      if (!NOINDIRECT || !CONNECTION.equals("bestpair")) return true;
+      if (!NOINDIRECT || !CONNECTION.equals("bestpair") || FROMSTART) return true;
       int pj = parent[j], f = 0;
       for (int q=0;q<plen-1;q++) { if (parent[path[q]] == parent[path[q+1]]) continue;
         if (LEASTJUMP) { if (ljD(ljDm.get(f), j) < cumM - cumAt[q] + dm) return false; f++; continue; }   // per subsection: the fault's plan's coverage

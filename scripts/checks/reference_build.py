@@ -19,6 +19,7 @@ Writes OUT.json: the ruptures (each as its subsections in order of travel), and 
 """
 import argparse
 import csv
+import heapq
 import json
 import math
 import os
@@ -54,7 +55,7 @@ class Reference:
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
                  gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
                  bend_tol=None, ds_cap=None, ds_exact=None, w_share='component', leastjump=False,
-                 land_room=False, ljdirect=False, plus_closest=False):
+                 land_room=False, ljdirect=False, plus_closest=False, from_start=False):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -171,6 +172,20 @@ class Reference:
         if plus_closest and (connection != 'bestpair' or prob != 'empirical'):
             raise ValueError('plus_closest: under bestpair, with the empirical probability')
         self.plus_closest = bool(plus_closest)
+        # least jumping from each start (2026-12-27, the user's choice for the benchmark: option D of
+        # docs/PLANNING_ALTERNATIVES.md; Build's -Dfromstart with -Dfsorder=trace): no plans. From each start subsection and
+        # direction, every crossing that passes the build's checks (the jump tests, turn and Kagan against the whole rupture,
+        # the stress test, room on the landing, the budget, the dip-slip cap) is a candidate, and a landing is kept only
+        # where no kept rupture from the same start reaches its subsection with less jumping (on the traces): by landing on
+        # it, or by landing earlier on its fault section and walking on. Landings only; exact ties kept; the touching rule
+        # and the detour rule off. A best-first search by the jumping so far (fs_search; exact, as the jumping never falls
+        # along a route). The P floor: a path at or below it is not written but still followed. (Build's parked orders
+        # 'trace_3d' and 'trace_3d_length' are not implemented here: checked against a prototype, dev/trace_sys/proto_d.)
+        if from_start and (not noindirect or connection != 'bestpair' or prob != 'empirical'):
+            raise ValueError('from_start: with noindirect, under bestpair, with the empirical probability')
+        if from_start and (leastjump or ljdirect or plus_closest):
+            raise ValueError('from_start replaces leastjump, ljdirect and plus_closest')
+        self.from_start = bool(from_start)
         junction = self.junction = W.junctions(tol)
         kag = W.kagan_pairs() if kagan < 180 else {}
         self.counts = dict(emitted=0, tests=0, passed=0)
@@ -180,6 +195,8 @@ class Reference:
             self.counts['lj_direct'] = 0
         if self.plus_closest:
             self.counts['closest_added'] = 0
+        if self.from_start:
+            self.counts.update(fs_arrivals=0, fs_dropped=0)
         # each subsection's unit direction (forward), for the checks against the whole rupture
         self.U = [(W.E[i] - W.S[i]) / math.sqrt(float((W.E[i] - W.S[i]) @ (W.E[i] - W.S[i]))) for i in range(W.n)]
         # Kagan angles between fault sections (each its first subsection's mechanism), stored as float32 as Build does
@@ -604,7 +621,7 @@ class Reference:
         """whole_ok's checks of a landing on j (direction e) against one subsection p of the path (its direction dp), the
         path's last fault cur: no indirect paths, direction and Kagan."""
         par = self.W.parent
-        if self.noindirect and not self.leastjump and par[p] != cur and (par[p], par[j]) in self.touch:
+        if self.noindirect and not self.leastjump and not self.from_start and par[p] != cur and (par[p], par[j]) in self.touch:
             return False
         if not self.glob:
             return True
@@ -615,7 +632,7 @@ class Reference:
     def whole_ok(self, path, dirs, j, e):
         """No indirect paths; direction and Kagan against every subsection so far."""
         par = self.W.parent
-        if self.noindirect and not self.leastjump:   # the touching rule (deprecated under least jumping, 2026-12-22)
+        if self.noindirect and not self.leastjump and not self.from_start:   # the touching rule (deprecated under least jumping, 2026-12-22; off from each start)
             cur = par[path[-1]]
             for p in path:
                 if par[p] != cur and (par[p], par[j]) in self.touch:
@@ -651,7 +668,7 @@ class Reference:
         subsection, total jump before leaving, metres, the fault's plan as plan_dm gives it); cum, the total so far; dm,
         this jump (on the traces since 2026-12-18, 0 within the tolerance; before, 3D and 0 at a junction). False if a fault left had in its plan a crossing to j's fault shorter than the jumps
         taken from its departure to j, this one included."""
-        if not self.noindirect or self.connection != 'bestpair':
+        if not self.noindirect or self.connection != 'bestpair' or self.from_start:
             return True
         pj = self.W.parent[j]
         for a, c0, pm in hist:
@@ -902,7 +919,10 @@ class Reference:
             if not W.ins[s0]:
                 continue
             for d0 in (0, 1):
-                self.explore([s0], [d0], {W.parent[s0]}, s0, d0, 1, None, 0, (), self.p_one())
+                if self.from_start:
+                    self.fs_search(s0, d0)
+                else:
+                    self.explore([s0], [d0], {W.parent[s0]}, s0, d0, 1, None, 0, (), self.p_one())
         if self.width_m is not None and not self.width_single:   # the width rule 'total', on each complete rupture
             keep = [p for p in self.out if self.best[tuple(sorted(p))][0] <= self.meanwidth_m(p)]
             self.counts['width_removed'] = len(self.out) - len(keep)
@@ -918,6 +938,8 @@ class Reference:
         starts at an end of a run, heading into it, lands on a fault only at an end of its run, heading into it
         (entry_ok), and jumps off a fault only once it has covered the run."""
         key = tuple(sorted(int(x) for x in subs))
+        if self.from_start:
+            return self.fs_pmax_of(key)
         saved = (self.seen, self.out, self.best, self.pmax, self.pbest, dict(self.counts))
         self.seen, self.out, self.best, self.pmax, self.pbest, self.only = set(), [], {}, {}, {}, set(key)
         self.only_run = {}
@@ -934,6 +956,105 @@ class Reference:
         finally:
             self.seen, self.out, self.best, self.pmax, self.pbest, self.counts = saved
             self.only = self.only_run = None
+
+    # ---- least jumping from each start (2026-12-27; Build's -Dfromstart, -Dfsorder=trace) ----
+    def fs_crossings(self, path, dirs, vis, x, d, cum, pc):
+        """Every crossing the rupture path (its last subsection x, direction d, where a switch is allowed) may take, as
+        Build's fsCross: [(j, e, jump m on the traces, the exposures after it)]. The stress test once per receivers at this
+        departure (both directions share it where their receivers are the same), counted as Build counts it."""
+        W, out, tested = self.W, [], {}
+        for (j, e), dm, d3 in zip(self.cand[(x, d)], self.candm[(x, d)], self.cand3[(x, d)]):
+            if W.parent[j] in vis or not self.run_ok(j, e) or not self.lj_room(j, e):
+                continue
+            if not self.fits(cum, dm, x) or not self.reach_ok(path, d3) or not self.whole_ok(path, dirs, j, e):
+                continue
+            r = self.run_of(j, e)
+            ok = tested.get(r)
+            if ok is None:
+                self.counts['tests'] += 1
+                ok = tested[r] = self.stress_passes(r, path)
+            if not ok:
+                continue
+            self.counts['passed'] += 1
+            pj = self.exp_step(pc, x, dm, self.bend_a(angle(W.travel(x, d), W.travel(j, e)), x, j),
+                               self.gap_share(x, d, j, e) if dm > 0 else 0.0)
+            out.append((j, e, dm, pj))
+        return out
+
+    def fs_walk(self, path, dirs, pc):
+        """The walk along path's last fault section from its last subsection: (path so far, directions, exposures, its
+        subsections on this fault so far) at each subsection."""
+        W = self.W
+        p, ds, x, d, clen = list(path), list(dirs), path[-1], dirs[-1], 1
+        while True:
+            yield p, ds, pc, clen
+            nx = W.next[x] if d == 0 else W.prev[x]
+            if nx < 0 or not W.ins[nx]:
+                return
+            pc = self.exp_step(pc, x, 0, self.bend_a(angle(W.travel(x, d), W.travel(nx, d)), x, nx))
+            p, ds, x, clen = p + [nx], ds + [d], nx, clen + 1
+
+    def fs_search(self, s0, d0, routes=None):
+        """The best-first search from (s0, d0): each kept rupture emitted, or (routes, a dict) recorded there as
+        {path: (P, total jump m, exposures)}. An arrival at a landing L is dropped when a kept rupture from the start
+        reached L with less jumping (m: landing on it, or walking on to it after landing earlier on its fault section)."""
+        W = self.W
+        m = {}
+        heap, seq = [(0, 0, [s0], [d0], frozenset({W.parent[s0]}), self.p_one())], 1
+        while heap:
+            c, _, path, dirs, vis, pc = heapq.heappop(heap)
+            if len(path) > 1:
+                self.counts['fs_arrivals'] += 1
+                if m.get(path[-1], math.inf) < c:
+                    self.counts['fs_dropped'] += 1
+                    continue
+            for p, ds, q, clen in self.fs_walk(path, dirs, pc):
+                x = p[-1]
+                if len(path) > 1 and m.get(x, math.inf) > c:
+                    m[x] = c
+                if clen >= min(self.minper, W.psize[x]):
+                    if len(p) >= 2:
+                        if self.pfloor and self.p_mean(q) <= self.pfloor:   # the floor: not written, still followed
+                            self.counts['pruned'] += 1
+                        elif routes is not None:
+                            routes[tuple(int(v) for v in p)] = (self.p_mean(q), c, tuple(q))
+                        else:
+                            self.emit(p, c, q)
+                    for j, e, dm, pj in self.fs_crossings(p, ds, vis, x, ds[-1], c, q):
+                        heapq.heappush(heap, (c + dm, seq, p + [j], ds + [e], vis | {W.parent[j]}, pj))
+                        seq += 1
+
+    def fs_routes(self, s0, d0):
+        """The ruptures written from (s0, d0) under least jumping from each start: {path: (P, total jump m, exposures)}
+        (the counters left as they were)."""
+        saved, routes = dict(self.counts), {}
+        try:
+            self.fs_search(s0, d0, routes)
+        finally:
+            self.counts = saved
+        return routes
+
+    def fs_pmax_of(self, key):
+        """pmax_of under least jumping from each start: the highest P over the ruptures written that are made of exactly
+        the subsections key (a path starts at an end of its first fault's run in them, heading into it), each search
+        made against the whole fault model; None if none is."""
+        self.only_run = {}
+        for x in key:
+            self.only_run.setdefault(self.W.parent[x], set()).add(x)
+        best = None
+        try:
+            for s0 in key:
+                for d0 in (0, 1):
+                    if not self.entry_ok(s0, d0):
+                        continue
+                    for p, (pm, c, q) in self.fs_routes(s0, d0).items():
+                        if tuple(sorted(p)) == key and (best is None or pm > best[0] or (pm == best[0] and q < best[1])):
+                            best = (pm, q)
+        finally:
+            self.only_run = None
+        self.last_pexp = best[1] if best else None
+        self.last_pnodes = None
+        return best[0] if best else None
 
     def entry_ok(self, j, e):
         """pmax_of: may a path build its subsections entering j's fault at j in direction e? Only at an end of the
@@ -1227,6 +1348,7 @@ def main():
     ap.add_argument('--ds-cap', type=float, default=None, help="empirical: the dip-slip cap, km (Build's -Ddscap; this rule 2026-12-22): a jump's dip-slip part, (1 - w) times its closest 3D approach, at most this; candidates over it left out")
     ap.add_argument('--w-share', default='component', choices=('component', 'cos2'), help="empirical: the strike-slip share w of the rake (Build's -Dwshare; 2026-12-22): component, |cos| / (|cos| + |sin|); cos2 (before)")
     ap.add_argument('--ds-exact', default=None, help="--ds-cap: exact_dist3.py's csv of exact 3D distances where near.csv's could not decide (Build's -Ddscapexact)")
+    ap.add_argument('--from-start', action='store_true', help="least jumping from each start (Build's -Dfromstart, -Dfsorder=trace; 2026-12-27); with --prob empirical, --land-room implied")
     a = ap.parse_args()
     t0 = time.time()
     R = Reference(a.work, a.subset, a.dist, a.thr, a.turn, a.connection, a.minper, a.kagan, bool(a.glob),
@@ -1237,7 +1359,8 @@ def main():
                   jumps_on_traces=not a.jumps_3d, ds_bend_charged=a.ds_bend_charged,
                   gaps_any_mechanism=not a.gaps_strike_slip_only, runlen={None: 0, 'jump': 1, 'total': 2}[a.runlen],
                   jump_points=a.jump_points, maxpath=a.maxpath, slip=a.slip, bend_tol=a.bend_tol,
-                  ds_cap=a.ds_cap, ds_exact=a.ds_exact, w_share=a.w_share).run()
+                  ds_cap=a.ds_cap, ds_exact=a.ds_exact, w_share=a.w_share, from_start=a.from_start,
+                  land_room=a.from_start).run()
     json.dump(dict(ruptures=R.out, counts=R.counts, unique=len(R.out), seconds=time.time() - t0), open(a.out, 'w'))
     print(f'reference: emitted {R.counts["emitted"]}, unique {len(R.out)}, jump tests {R.counts["tests"]}, '
           f'passed {R.counts["passed"]}; {time.time() - t0:.0f} s')

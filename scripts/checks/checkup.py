@@ -23,7 +23,10 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
 3. The rules at every switch, on SAMPLE multi-fault ruptures (all if fewer): the landing a candidate (within DIST_KM,
    Kagan, jump path, pivot and turn tests or a junction; the closest pair under 'closest'); the checks against the whole
    rupture so far (direction, Kagan, no indirect paths, no detour); the Coulomb test (both models above DCFF_MIN_MPA); under
-   'bestpair', the switch the best-scoring pair for its next fault, planned on entering the departing fault.
+   'bestpair', the switch the best-scoring pair for its next fault, planned on entering the departing fault. Under least
+   jumping from each start (FROM_START, Build's -Dfromstart; 2026-12-27): no plan and no detour rule, but room on each
+   landing; then the whole rupture, as written, among the ruptures the reference's own search from its start keeps
+   (ReferenceBuild.fs_routes), and every rupture that search keeps with P above the floor in the set.
    And prefix closure: Build records a rupture at every step once its last fault has MIN_PER_FAULT subsections, so
    every such prefix of a rupture must be in the set too. After the P floor, a prefix need not be: the path written is
    the one with the least total jump, but P is the highest over a set's paths, so a prefix of the path written can be
@@ -100,13 +103,14 @@ BIG_FAULTS = 20               # flag: ruptures with more faults than this
 
 
 _G = {}      # what the worker processes read (forked: the reference, the build), set before the pool starts
+_FS = {}     # least jumping from each start: per worker, (start, direction) -> the reference's search's ruptures
 
 
 def _switch_job(q):
     """Part 3 for one sampled rupture: check_switches, and the total jump after each switch checked."""
     info = {}
     v, k, sc = check_switches(_G['ref'], rupture(_G['buf'], _G['off'], q), _G['ref'].thr, _G.setdefault('plans', {}), info)
-    return v, k, sc, info.get('cum', [])
+    return v, k, sc, info.get('cum', []), info.get('fs', {})
 
 
 def _pmax_job(x):
@@ -399,6 +403,7 @@ def check_switches(ref, r, thr, plans=None, info=None):
     Returns (violation or None, switch index, [Coulomb scores at the switches checked]). info (a dict): 'cum', the total
     jump after each switch checked (metres)."""
     W, par = ref.W, ref.W.parent
+    fs = getattr(ref, 'from_start', False)
     rs = runs_of(r, par)
     # a one-subsection run's direction is the one its switch was validated under (tried both ways)
     rdir = [run_direction(x, W) for x in rs]
@@ -421,6 +426,10 @@ def check_switches(ref, r, thr, plans=None, info=None):
         okc = [(d, e) for d in ds for e in es if (j, e) in ref.cand.get((s, d), [])]
         if not okc:
             return 'landing not a candidate (distance, Kagan, jump path, pivot, turn, connection rule)', k, scores
+        if fs:   # least jumping from each start (2026-12-27): every crossing needs room on its landing
+            okc = [(d, e) for d, e in okc if ref.lj_room(j, e)]
+            if not okc:
+                return 'least jumping from each start: no room on the landing', k, scores
         if getattr(ref, 'runlen', False) and not ref.reach_ok(prefix, ref.jumpm[(s, j)]):   # (2026-12-19; the 3D distance)
             return ('running length: a jump farther in 3D than the rupture\'s along-strike length '
                     + ('since its last jump' if ref.runlen == 1 else 'so far')), k, scores
@@ -441,7 +450,7 @@ def check_switches(ref, r, thr, plans=None, info=None):
         okw = [(d, e) for d, e in okw if sce[e] is not None and sce[e] >= thr]
         if not okw:
             return 'Coulomb score not above the threshold', k, scores
-        if ref.connection == 'bestpair':
+        if ref.connection == 'bestpair' and not fs:
             entry = pos - len(dep_run)
             pref0 = list(r[:entry + 1])
             vis = {par[x] for x in pref0}
@@ -464,7 +473,7 @@ def check_switches(ref, r, thr, plans=None, info=None):
         if rdir[k] is None:
             rdir[k] = next(e for d, e in okw if d == rdir[k - 1])
         dmj = ref.jump_m(s, rdir[k - 1], j, rdir[k])   # toward the total: on the traces (2026-12-18), or 3D, 0 at a junction
-        hist.append((s, cum, ref.plan_dm(pls[rdir[k - 1]]) if ref.connection == 'bestpair' else {}))
+        hist.append((s, cum, ref.plan_dm(pls[rdir[k - 1]]) if ref.connection == 'bestpair' and not fs else {}))
         cum += dmj
         if info is not None:
             info.setdefault('cum', []).append(cum)
@@ -474,6 +483,18 @@ def check_switches(ref, r, thr, plans=None, info=None):
             return 'width rule (single): a jump longer than the departure subsection\'s down-dip width', k, scores
     if ref.width_m is not None and not ref.width_single and cum > ref.meanwidth_m(r):   # 'total': the complete rupture
         return 'width rule (total): total jump past the rupture\'s mean down-dip width', len(rs) - 1, scores
+    if fs:   # (2026-12-27) the rupture as written among those the reference's search from its start keeps
+        starts = [(int(r[0]), d0) for d0 in ([rdir[0]] if rdir[0] is not None else [0, 1])]
+        found = False
+        for st0 in starts:
+            got = _FS.get(st0)
+            if got is None:
+                got = _FS[st0] = ref.fs_routes(*st0)
+                if info is not None:   # the main process checks each start's ruptures are in the set (once per worker)
+                    info.setdefault('fs', {})[st0] = [(tuple(sorted(p)), v[0]) for p, v in got.items()]
+            found |= tuple(int(x) for x in r) in got
+        if not found:
+            return 'least jumping from each start: not among the ruptures the search from its start keeps', len(rs) - 1, scores
     return None, None, scores
 
 
@@ -1236,7 +1257,7 @@ def main():
               f'friction sweep 0..{st["mumax"]}']
     if st['cumjump']:
         expect.append(f'total jump distance <= {float(st["cumjump"])} km')
-    if st['noindirect'] and st['connection'] == 'bestpair' and not st.get('leastjump'):
+    if st['noindirect'] and st['connection'] == 'bestpair' and not st.get('leastjump') and not st.get('from_start'):
         expect.append('no detour: no landing on a fault that an earlier fault\'s plan crossed to directly in less jump distance')
     # least jumping (2026-12-22, LEAST_JUMPING, Build's -Dleastjump): the build log states it
     if st.get('leastjump'):
@@ -1244,11 +1265,20 @@ def main():
         expect.append('no indirect paths (least jumping; the touching rule off, deprecated)')   # (2026-12-22 late)
     elif 'least jumping (-Dleastjump=true' in log:
         flags.append('the build used least jumping (-Dleastjump=true), which settings.json does not record (LEAST_JUMPING)')
+    # least jumping from each start (2026-12-27, FROM_START, Build's -Dfromstart with -Dfsorder): the build log states it
+    if st.get('from_start'):
+        expect += ['least jumping from each start (-Dfromstart=true)', f'(-Dfsorder={st["from_start"]})',
+                   'no indirect paths (least jumping from each start; the touching rule and the detour rule off)',
+                   'landing room: every crossing needs room on its landing']
+        if st['from_start'] != 'trace':
+            flags.append(f'FROM_START {st["from_start"]!r}: the reference has only \'trace\' (the parked orders: dev/trace_sys/proto_d)')
+    elif 'least jumping from each start (-Dfromstart=true)' in log:
+        flags.append('the build used least jumping from each start (-Dfromstart=true), which settings.json does not record (FROM_START)')
     # landing room and direct crossings (2026-12-22 late, LANDING_ROOM, DIRECT_CROSSINGS; Build's -Dlandroom, -Dljdirect)
     for key, flag, line in (('land_room', 'LANDING_ROOM', 'landing room (-Dlandroom=true)'),
                             ('ljdirect', 'DIRECT_CROSSINGS', 'direct crossings (-Dljdirect=true)'),
                             ('plus_closest', 'PLUS_CLOSEST', 'plus closest (-Dplusclosest=true)')):
-        if st.get(key):
+        if st.get(key) and not (st.get('from_start') and key == 'land_room'):   # (from each start: room on every crossing, its own line)
             expect.append(line)
         elif line in log:
             flags.append(f'the build used {line}, which settings.json does not record ({flag})')
@@ -1362,13 +1392,13 @@ def main():
     if 'length rule:' in log:
         flags.append('the build used the length rule (retired 2026-12-11), which settings.json does not record')
     # (2026-12-21) Build's pruning at a P floor (-Dpfloor, the notebook's BUILD_PRUNE_P): stated in the log at that value
-    m = re.search(r'pruning: a path is neither written nor extended once its P is at or below (\S+) ', log)
+    m = re.search(r'pruning: a path is (?:neither written nor extended|not written) once its P is at or below (\S+) ', log)   # (not written, still followed: from each start)
     if st.get('pfloor'):
         if m is None or float(m.group(1)) != float(st['pfloor']):
             flags.append(f'BUILD_PRUNE_P {st["pfloor"]!r}: the build log does not state pruning at it')
         mc = re.search(r'pruned at P <= \S+: (\d+) paths cut', log)
         if mc:
-            say(f'  pruned at P <= {st["pfloor"]:g}: {int(mc.group(1)):,} paths cut, neither written nor extended')
+            say(f'  pruned at P <= {st["pfloor"]:g}: {int(mc.group(1)):,} paths cut, ' + ('not written (still followed: least jumping from each start)' if st.get('from_start') else 'neither written nor extended'))
     elif m is not None:
         flags.append('the build pruned at a P floor, which settings.json does not record')
     miss = [e for e in expect if e not in log]
@@ -1416,7 +1446,7 @@ def main():
                     runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'),
                     ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'],
                     leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')),
-                    plus_closest=bool(st.get('plus_closest')))
+                    plus_closest=bool(st.get('plus_closest')), from_start=bool(st.get('from_start')))
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',
@@ -1487,8 +1517,17 @@ def main():
     missing_prefix = width_prefix = 0
     floor_prefix = {}                          # (2026-12-20) after the P floor: a prefix not in the floored set, by its key
     _G.update(ref=ref, buf=buf, off=off)
-    for q, (v, k, sc, cj) in zip(pick, pmap(_switch_job, pick, a.threads)):
+    fs_seen, fs_missing, fs_floor = set(), 0, (floor['p_floor'] if floor else (st.get('pfloor') or 0.0))
+    for q, (v, k, sc, cj, fsr) in zip(pick, pmap(_switch_job, pick, a.threads)):
         r = rupture(buf, off, q)
+        for st0, keys in fsr.items():   # (2026-12-27) least jumping from each start: what the search keeps is in the set
+            if st0 in fs_seen:
+                continue
+            fs_seen.add(st0)
+            for key, pv in keys:
+                if pv > fs_floor * (1 + 1e-6) and not in_set(np.array(key)):   # (the posterior's P agree to ~1e-7 relative)
+                    fs_missing += 1
+                    examples.setdefault('least jumping from each start: a rupture the search from its start keeps is not in the set', (st0, key, pv))
         if v is None:
             cums[q] = cj[-1] if cj else 0
         nj += len(runs_of(r, par)) - 1
@@ -1549,6 +1588,8 @@ def main():
                          f'below the P floor {floor["p_floor"]:g}, or missing')
     if missing_prefix:
         viol['a prefix that Build should have recorded is not in the set'] = missing_prefix
+    if fs_missing:
+        viol['least jumping from each start: a rupture the search from its start keeps is not in the set'] = fs_missing
     say(f'3. THE RULES AT EVERY SWITCH, AND PREFIX CLOSURE ({len(pick):,} of {len(multi):,} multi-fault ruptures of '
         f'{os.path.basename(built_bin)}, {nj:,} switches)')
     if width_prefix:
@@ -1556,6 +1597,9 @@ def main():
     if floor_say:
         say(floor_say)
     say(f'  sample: {why}')
+    if st.get('from_start'):
+        say(f'  least jumping from each start: the reference\'s search from {len(fs_seen):,} starts (start x direction) of the sample; '
+            f'each sampled rupture among those its start\'s search keeps, and every one it keeps with P above {fs_floor:g} in the set')
     say(f'  violations: {dict(viol) if viol else "none"}')
     if viol:
         flags.append('rules: ' + '; '.join(f'{v:,} x {k}' for k, v in viol.items()))
