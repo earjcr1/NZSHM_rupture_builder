@@ -183,7 +183,7 @@ Requirements:
   - `scalars_all.npz`: per built rupture, the total jump `R_m` (on the traces), `M`, on-fault length and faults;
   - `thinning.log`;
 - `max_drop_cost_1e-07/` and `max_drop_cost_1e-05/`: the thinning by cost at `COMPARE_DROP_COSTS`, each with its own `ruptures.bin`, `thinning.npz` and `thinning.log`, beside links to the build's files;
-- `counts.png`, `mfd_max_drop_costs.png`, `jump_hist_max_drop_costs.png`, `jump_hist_single_max_drop_costs.png` and `examples.png`;
+- `counts.png`, `mfd_max_drop_costs.png`, `mfd_final.png` (the final set alone against the 387k set: the figure above), `jump_hist_max_drop_costs.png`, `jump_hist_single_max_drop_costs.png` and `examples.png`;
 - `p_hist_max_drop_costs.png`, the whole build by P and what each thinning leaves out, with `p_hist.npz` (the whole build's histogram of log10 P and its sums of P, all and below the floor);
 - `cost_hist_max_drop_costs.png`, the whole build by the cost of leaving each rupture out in each thinning, with `cost_hist.npz` (its histograms and sums, and each thinning's kept ruptures in its order with their largest J to one kept before);
 - `lowest_p.png`, `largest_jumps.png` and `largest_total_jumps.png`, maps of the final set's extreme ruptures;
