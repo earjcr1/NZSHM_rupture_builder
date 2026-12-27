@@ -138,9 +138,9 @@ The [appendix](#appendix-the-empirical-probability-in-figures) draws each situat
   - At 1e-7, 164,247 are kept: 23,434 of them M8 or more (largest 8.42), median total jump 16.8 km, the largest 96.3 km, the longest 758 km. The cost is 0.0067 (0.0001%).
   - At 1e-5, 83,748 are kept: 5,557 of them M8 or more (largest 8.36), median total jump 9.7 km, the largest 47.2 km, the longest 652 km. The cost is 0.56 (0.010%).
 
-The figure shows the benchmark (x = 1e-6) beside the thinnings at 1e-7 and 1e-5, against the 271,330 ruptures above the floor.
+The figure shows the benchmark's kept set (x = 1e-6) against the 271,330 ruptures above the floor and the NZSHM22 387k set. The run folder's `mfd_max_drop_costs.png` adds the thinnings at 1e-7 and 1e-5.
 
-![Ruptures per magnitude bin: the 100 km build's ruptures above the P floor, after the thinning by cost at MAX_DROP_COST 1e-7, 1e-6 and 1e-5, and the NZSHM22 387k set](figures/mfd_max_drop_costs.png)
+![Ruptures per magnitude bin: the 100 km build's ruptures above the P floor, after the thinning by cost at MAX_DROP_COST 1e-6, and the NZSHM22 387k set](figures/mfd_final.png)
 
 ## Running it
 
