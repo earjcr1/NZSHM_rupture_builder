@@ -101,8 +101,8 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    its subsections and the seed on up to 20,000 of them (exactly), the kept set exactly those with draw below chance, the
    weights 1 / chance, the expected count; the kept count within 5 sd of its expected value and the draws uniform
    (Kolmogorov-Smirnov at 0.1%). A run thinned by the count cut (`THINNING` 'count', 2026-12-14 to 12-16, retired) is
-   flagged: check it with the code of commit f42d480. `ruptures.bin` the final set's rows of `ruptures_all.bin`. (The
-   P cutoffs of `plot_thresholds.py`, a diagnostic (the notebook's step 4 until 2026-12-18), are not checked.) The P of 50 sampled ruptures (20 with the small sample) recomputed (to the bit for the relative P,
+   flagged: check it with the code of commit f42d480. `ruptures.bin` the final set's rows of `ruptures_all.bin`. The
+   P of 50 sampled ruptures (20 with the small sample) recomputed (to the bit for the relative P,
    within 1e-9 for the conserved P; with parameter nodes, each node's log10 P within 1e-6) by the
    reference builder's own walk kept within each rupture's subsections (`Reference.pmax_of`: the highest P over every
    path that builds it; only paths that can build it are walked: from an end of a fault's run, landing only at a run's
@@ -289,7 +289,7 @@ more), and never closer than the exact 3D contact.
 
 **`determinism.py RUN_DIR`: retired 2026-12-10** (the user's choice; no longer in `the_works.py`). It rebuilt a run at 1, 2
 and 7 threads and required the same set and counters; at 50 km that is several hours of single-threaded building. It
-passed on every run it was used on (2026-12-07 to 12-08). The file is kept.
+passed on every run it was used on (2026-12-07 to 12-08). The file was removed 2026-12-28 (it is in the git history).
 
 **`audit.py RUN_DIR`: are the approximations and the rules what we think?** Where the checkup asks whether Build followed
 the rules, the audit asks whether the rules hold up.
