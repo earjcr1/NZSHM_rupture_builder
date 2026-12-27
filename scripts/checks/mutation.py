@@ -2,9 +2,10 @@
 each be caught by the differential tests (differential.py). A mutant that survives means the tests cannot see that
 kind of bug: add a case that would.
 
-    python mutation.py GEOMETRY_CACHE [--stiff STIFFNESS_CACHE] [--jar JAR] [--only TEXT]
+    python mutation.py GEOMETRY_CACHE [--stiff STIFFNESS_CACHE] [--jar JAR] [--only TEXT] [--cases TEXT]
 
---only: the mutants whose names contain TEXT (e.g. 'Empirical P').
+--only: the mutants whose names contain TEXT (e.g. 'Empirical P'). --cases: only the cases whose names contain TEXT
+(e.g. 'from each start'), the references computed for those only.
 """
 import argparse
 import os
@@ -21,6 +22,40 @@ SRC = os.path.join(HERE, '..', 'java', 'Build.java')
 # (name, text in Build.java, replacement): each text must occur exactly once. (2026-12-19) Or (name, [texts], [replacements]):
 # several edits, applied in order, for a bug that moves a rule from one place to another
 MUTANTS = [
+    # least jumping from each start (2026-12-27, -Dfromstart=true -Dfsorder=trace; the benchmark's): the drop rule, the
+    # walk on, the queue's order, the floor, where crossings start, the crossings' checks, the stress results' cache, the
+    # exposures, the faults marked and the least jumping reset per start
+    ('From each start: no arrival dropped',
+     'if (fsLess(fsM[L], fsM3[L], fsML[L], a.cum, a.k3, a.kl)) { fsDrop++; continue; }', 'if (false) { fsDrop++; continue; }'),
+    ('From each start: ties dropped',
+     'if (fsLess(fsM[L], fsM3[L], fsML[L], a.cum, a.k3, a.kl)) { fsDrop++; continue; }', 'if (fsM[L] <= a.cum) { fsDrop++; continue; }'),
+    ('From each start: the walk on not counted (least jumping set at the landing only)',
+     'if (landed && fsLess(cumM, fsK3, kl, fsM[s], fsM3[s], fsML[s]))', 'if (landed && clen == 1 && fsLess(cumM, fsK3, kl, fsM[s], fsM3[s], fsML[s]))'),
+    ('From each start: the queue in order of arrival (not best-first)',
+     'PriorityQueue<Arr> pq = new PriorityQueue<>((a, b) -> a.cum != b.cum ? Long.compare(a.cum, b.cum)', 'PriorityQueue<Arr> pq = new PriorityQueue<>((a, b) -> false ? Long.compare(a.cum, b.cum)'),
+    ('From each start: a floored path ends its walk (it sets no least jumping farther on)',
+     'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else emit(); }', 'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; } else emit(); }'),
+    ('From each start: floored paths written',
+     'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else emit(); }', 'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; emit(); }'),
+    ('From each start: crossings only where the walk first has room (not from every subsection after)',
+     'else emit(); } fsCross(pq, s, d, kl); }', 'else emit(); } if (clen == Math.min(MINPER, parentSize[s])) fsCross(pq, s, d, kl); }'),
+    ('From each start: no room needed on a landing',
+     'if (visitedParent[parent[j]] || !RUNOK[j][e] || !ljRoom(j, e)) continue;', 'if (visitedParent[parent[j]] || !RUNOK[j][e]) continue;'),
+    ('From each start: without the budget',
+     'if (over(s, dm) || !reachOK(s, d, q) || !globalOK(j, e, len)) continue;', 'if (!reachOK(s, d, q) || !globalOK(j, e, len)) continue;'),
+    ('From each start: without the whole-rupture checks (turn, Kagan)',
+     'if (over(s, dm) || !reachOK(s, d, q) || !globalOK(j, e, len)) continue;', 'if (over(s, dm) || !reachOK(s, d, q)) continue;'),
+    ('From each start: stress results shared along a walk (once per landing, not per departure)',
+     ['fsStampV++; int[] cl = cand[s][d];', 'int len1 = len, s = path[len-1], d = pdir[len-1], clen = 1;'],
+     ['int[] cl = cand[s][d];', 'fsStampV++; int len1 = len, s = path[len-1], d = pdir[len-1], clen = 1;']),
+    ('From each start: the landing\'s exposures from before the jump',
+     'Arrays.copyOfRange(xAt, (len-1)*NX, len*NX)));', 'Arrays.copyOfRange(xAt, (len-2)*NX, (len-1)*NX)));'),
+    ('From each start: the first landing\'s fault left marked after its arrival',
+     'for (int q=1;q<a.path.length;q++) visitedParent[parent[a.path[q]]] = false;', 'for (int q=2;q<a.path.length;q++) visitedParent[parent[a.path[q]]] = false;'),
+    ('From each start: the touching rule applied',
+     'if (NOINDIRECT && !LEASTJUMP && !FROMSTART) { int cur', 'if (NOINDIRECT && !LEASTJUMP) { int cur'),
+    ('From each start: least jumping not reset between starts',
+     'for (int k=0;k<nTouched;k++) { int x = fsTouched[k]; fsM[x] = fsM3[x] = fsML[x] = Long.MAX_VALUE; }', ''),
     # landing room and direct crossings (2026-12-22 late, -Dlandroom=true, -Dljdirect=true)
     ('Landing room: a plan\'s scores without room (its candidates still need it)',
      '(!LANDROOM || ljRoom(j, e)) && globalOK(j, e, plen)', 'globalOK(j, e, plen)'),
@@ -762,7 +797,7 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'empirical, dip-slip bends 0.3 charged',
                                          'lower NI empirical, posterior, dip-slip bends 50/50 (dist 21, cumjump 21, kagan 90, thr 0)',
                                          'kaikoura empirical, posterior, dip-slip bends 50/50, selectall (dist 100, cumjump 50, kagan 90, thr 0)')
-         or c[2].get('runlen') or c[2].get('slip') == 'area']   # (2026-12-19) every running-length case; (2026-12-21) every slip case
+         or c[2].get('runlen') or c[2].get('slip') == 'area' or c[2].get('fromstart')]   # (2026-12-19) every running-length case; (2026-12-21) every slip case; (2026-12-27) every case of least jumping from each start
 
 
 def compile_mutant(src_text, jar, outdir):
@@ -833,7 +868,10 @@ def main():
     ap.add_argument('--jar', default=D.JAR)
     ap.add_argument('--workers', type=int, default=4, help='mutants at a time')
     ap.add_argument('--only', default=None, help='the mutants whose names contain this text')
+    ap.add_argument('--cases', default=None, help='only the cases whose names contain this text')
     a = ap.parse_args()
+    if a.cases:   # (2026-12-27) only the cases whose names contain this text (e.g. 'from each start' for that rule's mutants)
+        CASES[:] = [c for c in CASES if a.cases in c[0]]
     ms = [m for m in MUTANTS if a.only is None or a.only in m[0]]
     print(f'mutation tests: {len(ms)} mutants x {len(CASES)} cases')
     res = run(a.work, a.jar, log=lambda *x: print(*x, flush=True), stiff_dir=a.stiff, workers=a.workers, mutants=ms)
