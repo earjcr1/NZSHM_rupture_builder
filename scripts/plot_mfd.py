@@ -102,7 +102,7 @@ def set_label(t, n):
     return f'Thinned: {n:,}'
 
 
-def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6, others=None):
+def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=1, others=None):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -132,8 +132,9 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=6, others=None):
            label=f'NZSHM22 387k rupture set: {len(Mref):,}')
     ax.set_yscale('log')
     ax.set_xlim(xb[0], xb[-1])
-    a, b = np.log10(ymin), np.log10(n_all.max())       # y from ymin up to the unthinned peak, 5% padding
-    ax.set_ylim(10 ** (a - 0.05 * (b - a)), 10 ** (b + 0.05 * (b - a)))
+    # (2026-12-27, the user's request) y from 10^0 to the decade above the highest bar of the build and the 387k set, so
+    # the 387k set's tops show (10^5 at 100 km); before, from ymin up to the unthinned peak, which cut them off
+    ax.set_ylim(ymin, 10 ** np.ceil(np.log10(max(n_all.max(), n_ref.max()))))
     ax.set_xlabel('Magnitude (0.1 bins)', fontsize=12)
     ax.set_ylabel('Ruptures per bin', fontsize=12)
     ax.grid(color='0.9', linewidth=0.8)
