@@ -115,6 +115,11 @@ INVENTORY = [
      'the length scales (km, deg) and weights (Build: its argument 29)'),
     ('section_areas.csv', 'run', 'section_areas.py (the notebook)', ['common.py'],
      'km2 (Build: -Dareas, STRESS_SLIP area; the conserved P)'),
+    # (2026-12-28: missing since the dip-slip cap, 2026-12-22; principles 1a flagged it on the D benchmark)
+    ('ds_cap_exact_dist3.csv', 'run', 'exact_dist3.py (the notebook)', ['common.py'],
+     "km, exact 3D closest approach of the two surfaces (exact_geometry.py's, in the first subsection's azimuthal frame), "
+     "with near.csv's grid_km beside it, for near.csv's pairs (its order) whose (1 - w) times near.csv's distance lies just "
+     'over DS_MAX_3D_KM; Build (-Ddscapexact) and the reference take it there, near.csv elsewhere (the dip-slip cap)'),
 ]
 
 

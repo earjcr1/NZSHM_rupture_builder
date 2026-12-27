@@ -50,8 +50,13 @@ MUTANTS = [
      ['int[] cl = cand[s][d];', 'fsStampV++; int len1 = len, s = path[len-1], d = pdir[len-1], clen = 1;']),
     ('From each start: the landing\'s exposures from before the jump',
      'Arrays.copyOfRange(xAt, (len-1)*NX, len*NX)));', 'Arrays.copyOfRange(xAt, (len-2)*NX, (len-1)*NX)));'),
-    ('From each start: the first landing\'s fault left marked after its arrival',
-     'for (int q=1;q<a.path.length;q++) visitedParent[parent[a.path[q]]] = false;', 'for (int q=2;q<a.path.length;q++) visitedParent[parent[a.path[q]]] = false;'),
+    # (2026-12-28) the landing's fault, not path[1]'s: q=2 (path[1]'s fault left marked) survived D's 9 cases and is
+    # equivalent: path[1] is always on the start's fault, which stays marked through the start's search (no crossing
+    # from a lone first subsection passes the stress test: passes() fails it, there being no second model; 0 of the
+    # benchmark's 342,445 ruptures jump straight after their first); built on the whole model, its set, P and counts
+    # equal the benchmark's
+    ('From each start: the landing\'s fault left marked after its arrival',
+     'for (int q=1;q<a.path.length;q++) visitedParent[parent[a.path[q]]] = false;', 'for (int q=1;q<a.path.length-1;q++) visitedParent[parent[a.path[q]]] = false;'),
     ('From each start: the touching rule applied',
      'if (NOINDIRECT && !LEASTJUMP && !FROMSTART) { int cur', 'if (NOINDIRECT && !LEASTJUMP) { int cur'),
     ('From each start: least jumping not reset between starts',

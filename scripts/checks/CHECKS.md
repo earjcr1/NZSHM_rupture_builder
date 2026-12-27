@@ -253,8 +253,14 @@ direction. The last two need geometry the cases lack.
 Plus closest (2026-12-23): its 8 mutants on its 6 cases, 6 caught (504 s). Survivors: ties in jump distance going to
 the last crossing, and directions failing the jump tests kept in the closest crossing's entry; on the whole model (the
 benchmark's settings) each built the same 2,987,220 rupture sets as Build, so neither makes a difference there.
-Least jumping from each start (2026-12-27): no mutants yet. Its differential cases and the prototype comparisons above
-are its checks so far.
+Least jumping from each start (2026-12-27): its 15 mutants on its 9 cases, 14 caught (1212 s). The survivor, path[1]'s
+fault left marked after each arrival (`q=1` to `q=2` in `fsSearch`'s reset), is equivalent: path[1] is always on the
+start's fault, which stays marked through the start's search, since no crossing from a lone first subsection passes the
+stress test (`passes()` fails it, there being no second model; 0 of the benchmark's 342,445 ruptures jump straight
+after their first). On the whole model with the benchmark's settings it built the same 342,445 ruptures as Build, with
+the same P and exposures and the same counts (2026-12-28, `dev/mut_fs/whole_model.sh`). It was replaced by the bug it
+aimed at, the landing's fault left marked after its arrival (the reset stopping one short): caught, by the first
+case (224 s).
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under
@@ -318,6 +324,20 @@ action needed), then the detail. Each script exits with status 1 if it flags any
 FAILED.
 
 ## Last results
+
+**2026-12-27/28, the D benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_dc1e-06_1798367058`** (least jumping from
+each start, x = 1e-6: 342,445 built, 121,612 kept; commit 49cc443): D's mutants on D's 9 cases, then `the_works.py`
+without the full mutation run and the checkup (the notebook's checkup had flagged nothing): 98 min in all.
+- Geometry 6/6; differential 212 of 212 cases agree (67 min); D's mutants 14 of 15 caught, the survivor equivalent
+  (see the mutation runs above); its replacement caught (2026-12-28).
+- Audit A, far sources: FLAG, 8 of 812 sampled far-reaching switches flipped, all at one landing, White Creek
+  subsection 4 (2302), whose score from the sources within 150 km is 3.05e-04 MPa; long ruptures with 4 to 19 sources
+  beyond 150 km take it to between -9.6e-05 and -5.3e-04 MPa. Scores move by median 4.1e-04, at most 4.8e-03 MPa (mean
+  +7.7e-04), as on 2026-12-08; the audit's bound: at most ~794 of the run's 309,543 switch decisions (0.26%) would
+  change with every source included. Stiff reproduced all 49,501 cached pairs it recomputed. Audit D: 0.33% of switches
+  lie within the largest far-source shift of the threshold.
+- Principles: FLAG 1a, the dip-slip cap's `ds_cap_exact_dist3.csv` missing from the inventory since the cap
+  (2026-12-22). Added (2026-12-28) and rerun: nothing flagged.
 
 **2026-12-08, `the_works.py` on `j21_c0_t135_k90_m2_e150_bestpair_1796679880`** (the benchmark's knobs rebuilt with the
 patch-pair cap removed: a new stiffness cache, `stiffness_fs-9c746980_r150_code-f1ed5b2a`; 265,688 ruptures, the same set
