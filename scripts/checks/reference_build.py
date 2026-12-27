@@ -55,7 +55,7 @@ class Reference:
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
                  gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
                  bend_tol=None, ds_cap=None, ds_exact=None, w_share='component', leastjump=False,
-                 land_room=False, ljdirect=False, plus_closest=False, from_start=False):
+                 land_room=False, ljdirect=False, plus_closest=False, from_start=False, fs_exact=None):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -181,11 +181,22 @@ class Reference:
         # and the detour rule off. A best-first search by the jumping so far (fs_search; exact, as the jumping never falls
         # along a route). The P floor: a path at or below it is not written but still followed. (Build's parked orders
         # 'trace_3d' and 'trace_3d_length' are not implemented here: checked against a prototype, dev/trace_sys/proto_d.)
+        # from_start: True or 'trace' (that order), or (2026-12-28, the user's) 'trace_or_3d' (Build's -Dfsorder=trace_or_3d,
+        # with fs_exact, exact_all3.py's csv, -Dfsexact): a landing L kept where the route's total trace jump is at most the
+        # least trace jump to L, or its total exact 3D jump (0 within tol) at most the least 3D jump to L, each least from
+        # its own search ('trace', and the same by the 3D jump alone; a criterion counts only where its search reached L);
+        # a third search writes (fs_search)
         if from_start and (not noindirect or connection != 'bestpair' or prob != 'empirical'):
             raise ValueError('from_start: with noindirect, under bestpair, with the empirical probability')
         if from_start and (leastjump or ljdirect or plus_closest):
             raise ValueError('from_start replaces leastjump, ljdirect and plus_closest')
         self.from_start = bool(from_start)
+        self.fs_order = None if not from_start else ('trace' if from_start is True else str(from_start))
+        if self.fs_order not in (None, 'trace', 'trace_or_3d'):
+            raise ValueError(f'from_start {from_start!r}: True, trace or trace_or_3d')
+        if self.fs_order == 'trace_or_3d' and not fs_exact:
+            raise ValueError('from_start trace_or_3d needs fs_exact: the exact 3D distances of every near.csv pair (exact_all3.py)')
+        self.fs_exact = fs_exact if self.fs_order == 'trace_or_3d' else None
         junction = self.junction = W.junctions(tol)
         kag = W.kagan_pairs() if kagan < 180 else {}
         self.counts = dict(emitted=0, tests=0, passed=0)
@@ -195,8 +206,11 @@ class Reference:
             self.counts['lj_direct'] = 0
         if self.plus_closest:
             self.counts['closest_added'] = 0
-        if self.from_start:
+        if self.fs_order == 'trace':
             self.counts.update(fs_arrivals=0, fs_dropped=0)
+        elif self.fs_order == 'trace_or_3d':   # each search's arrivals and drops; the writing search's kept by the trace, by 3D alone, dropped unreached
+            self.counts.update(fs_arr_t=0, fs_drop_t=0, fs_arr_3=0, fs_drop_3=0, fs_arr_w=0, fs_drop_w=0, fs_drop_u=0,
+                               fs_kept_t=0, fs_kept_3=0)
         # each subsection's unit direction (forward), for the checks against the whole rupture
         self.U = [(W.E[i] - W.S[i]) / math.sqrt(float((W.E[i] - W.S[i]) @ (W.E[i] - W.S[i]))) for i in range(W.n)]
         # Kagan angles between fault sections (each its first subsection's mechanism), stored as float32 as Build does
@@ -263,6 +277,16 @@ class Reference:
         self.candm = {k: [x[3] for x in v] for k, v in cand.items()}   # each entry's jump distance toward the total, metres (jump_m)
         self.candj = {k: [x[4] for x in v] for k, v in cand.items()}   # each entry at a junction?
         self.cand3 = {k: [x[2] for x in v] for k, v in cand.items()}   # each entry's 3D distance, metres (near.csv; the running-length rule)
+        if self.fs_exact:   # (2026-12-28) trace_or_3d: each entry's exact 3D distance, metres as Build rounds it (Math.round), 0 within tol
+            with open(self.fs_exact) as fh:   # (csv and float(): each number parsed as Java's parseDouble does)
+                rd = csv.reader(fh)
+                if next(rd) != ['i', 'j', 'grid_km', 'exact_km']:
+                    raise ValueError(f'{self.fs_exact}: the columns must be i, j, grid_km, exact_km')
+                exm = {(min(int(r[0]), int(r[1])), max(int(r[0]), int(r[1]))): math.floor(float(r[3]) * 1000 + 0.5)
+                       for r in rd if r}
+            tolm = math.floor(tol * 1000 + 0.5)
+            self.candx = {(s, d): [(lambda m: 0 if m <= tolm else m)(exm[(min(s, j), max(s, j))]) for j, _ in v]
+                          for (s, d), v in self.cand.items()}
         self.jumpm = {(s, j): dm for s in range(W.n) for j, dm in nb[s]}      # every pair's jump distance, metres
         self.seen = set()
         self.out = []
@@ -453,7 +477,7 @@ class Reference:
                             self.counts['dscap_left90'] += 1
                         continue
                     keep.append(q)
-                for att in ('cand', 'candm', 'candj', 'cand3'):
+                for att in ('cand', 'candm', 'candj', 'cand3') + (('candx',) if self.fs_exact else ()):   # (candx: 2026-12-28)
                     lst = getattr(self, att)[key]
                     getattr(self, att)[key] = [lst[q] for q in keep]
         self.pbest = {}   # conserved, more than one node: set of subsections -> (its highest mean P, that path's float32 log10 P per node); empirical: (its P, that path's exposures)
@@ -960,10 +984,12 @@ class Reference:
     # ---- least jumping from each start (2026-12-27; Build's -Dfromstart, -Dfsorder=trace) ----
     def fs_crossings(self, path, dirs, vis, x, d, cum, pc):
         """Every crossing the rupture path (its last subsection x, direction d, where a switch is allowed) may take, as
-        Build's fsCross: [(j, e, jump m on the traces, the exposures after it)]. The stress test once per receivers at this
+        Build's fsCross: [(j, e, jump m on the traces, the exposures after it, the exact 3D jump m (trace_or_3d; else 0))].
+        The stress test once per receivers at this
         departure (both directions share it where their receivers are the same), counted as Build counts it."""
         W, out, tested = self.W, [], {}
-        for (j, e), dm, d3 in zip(self.cand[(x, d)], self.candm[(x, d)], self.cand3[(x, d)]):
+        cx = self.candx[(x, d)] if self.fs_exact else [0] * len(self.cand[(x, d)])
+        for (j, e), dm, d3, x3 in zip(self.cand[(x, d)], self.candm[(x, d)], self.cand3[(x, d)], cx):
             if W.parent[j] in vis or not self.run_ok(j, e) or not self.lj_room(j, e):
                 continue
             if not self.fits(cum, dm, x) or not self.reach_ok(path, d3) or not self.whole_ok(path, dirs, j, e):
@@ -978,7 +1004,7 @@ class Reference:
             self.counts['passed'] += 1
             pj = self.exp_step(pc, x, dm, self.bend_a(angle(W.travel(x, d), W.travel(j, e)), x, j),
                                self.gap_share(x, d, j, e) if dm > 0 else 0.0)
-            out.append((j, e, dm, pj))
+            out.append((j, e, dm, pj, x3))
         return out
 
     def fs_walk(self, path, dirs, pc):
@@ -995,34 +1021,70 @@ class Reference:
             p, ds, x, clen = p + [nx], ds + [d], nx, clen + 1
 
     def fs_search(self, s0, d0, routes=None):
-        """The best-first search from (s0, d0): each kept rupture emitted, or (routes, a dict) recorded there as
-        {path: (P, total jump m, exposures)}. An arrival at a landing L is dropped when a kept rupture from the start
-        reached L with less jumping (m: landing on it, or walking on to it after landing earlier on its fault section)."""
-        W = self.W
-        m = {}
-        heap, seq = [(0, 0, [s0], [d0], frozenset({W.parent[s0]}), self.p_one())], 1
+        """The search from (s0, d0): each kept rupture emitted, or (routes, a dict) recorded there as
+        {path: (P, total jump m, exposures)}. 'trace': best-first by the trace jump; an arrival at a landing L is dropped
+        when a kept rupture from the start reached L with less (landing on it, or walking on to it after landing earlier
+        on its fault section). 'trace_or_3d': that search, the same by the exact 3D jump alone, then the writing search,
+        keeping an arrival at L whose trace jump is at most the first's least at L or whose 3D jump is at most the
+        second's (each only where its search reached L)."""
+        if self.fs_order == 'trace':
+            self._fs_pass(s0, d0, 'trace', routes)
+            return
+        mt = self._fs_pass(s0, d0, 'least_t', None)
+        mx = self._fs_pass(s0, d0, 'least_3', None)
+        self._fs_pass(s0, d0, 'write', routes, mt, mx)
+
+    def _fs_pass(self, s0, d0, mode, routes, mt=None, mx=None):
+        """One search from (s0, d0) (fs_search): mode 'trace' (writes; counts fs_arrivals, fs_dropped), 'least_t' or
+        'least_3' (writes nothing; returns each subsection's least trace or 3D jump over the kept ruptures reaching it)
+        or 'write' (against mt and mx). Its heap is ordered by the mode's key; ties and the order within them change
+        nothing (a drop needs a strictly smaller key, or a fixed bound)."""
+        W, C = self.W, self.counts
+        least = {}
+        by3 = mode == 'least_3'
+        # heap entries: (the key, order, the trace jump so far, the 3D jump so far, path, directions, faults, exposures)
+        heap, seq = [(0, 0, 0, 0, [s0], [d0], frozenset({W.parent[s0]}), self.p_one())], 1
         while heap:
-            c, _, path, dirs, vis, pc = heapq.heappop(heap)
+            _, _, c, c3, path, dirs, vis, pc = heapq.heappop(heap)
             if len(path) > 1:
-                self.counts['fs_arrivals'] += 1
-                if m.get(path[-1], math.inf) < c:
-                    self.counts['fs_dropped'] += 1
-                    continue
+                L = path[-1]
+                if mode == 'trace':
+                    C['fs_arrivals'] += 1
+                    if least.get(L, math.inf) < c:
+                        C['fs_dropped'] += 1
+                        continue
+                elif mode in ('least_t', 'least_3'):
+                    C['fs_arr_t' if mode == 'least_t' else 'fs_arr_3'] += 1
+                    if least.get(L, math.inf) < (c3 if by3 else c):
+                        C['fs_drop_t' if mode == 'least_t' else 'fs_drop_3'] += 1
+                        continue
+                else:
+                    C['fs_arr_w'] += 1
+                    by_t, by_3 = L in mt and c <= mt[L], L in mx and c3 <= mx[L]
+                    if not by_t and not by_3:
+                        C['fs_drop_w'] += 1
+                        if L not in mt and L not in mx:
+                            C['fs_drop_u'] += 1
+                        continue
+                    C['fs_kept_t' if by_t else 'fs_kept_3'] += 1
+            kv = c3 if by3 else c
             for p, ds, q, clen in self.fs_walk(path, dirs, pc):
                 x = p[-1]
-                if len(path) > 1 and m.get(x, math.inf) > c:
-                    m[x] = c
+                if len(path) > 1 and mode != 'write' and least.get(x, math.inf) > kv:
+                    least[x] = kv
                 if clen >= min(self.minper, W.psize[x]):
-                    if len(p) >= 2:
+                    if len(p) >= 2 and mode in ('trace', 'write'):
                         if self.pfloor and self.p_mean(q) <= self.pfloor:   # the floor: not written, still followed
                             self.counts['pruned'] += 1
                         elif routes is not None:
                             routes[tuple(int(v) for v in p)] = (self.p_mean(q), c, tuple(q))
                         else:
                             self.emit(p, c, q)
-                    for j, e, dm, pj in self.fs_crossings(p, ds, vis, x, ds[-1], c, q):
-                        heapq.heappush(heap, (c + dm, seq, p + [j], ds + [e], vis | {W.parent[j]}, pj))
+                    for j, e, dm, pj, x3 in self.fs_crossings(p, ds, vis, x, ds[-1], c, q):
+                        heapq.heappush(heap, (c3 + x3 if by3 else c + dm, seq, c + dm, c3 + x3, p + [j], ds + [e],
+                                              vis | {W.parent[j]}, pj))
                         seq += 1
+        return least
 
     def fs_routes(self, s0, d0):
         """The ruptures written from (s0, d0) under least jumping from each start: {path: (P, total jump m, exposures)}

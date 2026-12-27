@@ -30,9 +30,9 @@ MUTANTS = [
     ('From each start: ties dropped',
      'if (fsLess(fsM[L], fsM3[L], fsML[L], a.cum, a.k3, a.kl)) { fsDrop++; continue; }', 'if (fsM[L] <= a.cum) { fsDrop++; continue; }'),
     ('From each start: the walk on not counted (least jumping set at the landing only)',
-     'if (landed && fsLess(cumM, fsK3, kl, fsM[s], fsM3[s], fsML[s]))', 'if (landed && clen == 1 && fsLess(cumM, fsK3, kl, fsM[s], fsM3[s], fsML[s]))'),
+     'if (landed && fsPass < 0 && fsLess(cumM, fsK3, kl, fsM[s], fsM3[s], fsML[s]))', 'if (landed && fsPass < 0 && clen == 1 && fsLess(cumM, fsK3, kl, fsM[s], fsM3[s], fsML[s]))'),
     ('From each start: the queue in order of arrival (not best-first)',
-     'PriorityQueue<Arr> pq = new PriorityQueue<>((a, b) -> a.cum != b.cum ? Long.compare(a.cum, b.cum)', 'PriorityQueue<Arr> pq = new PriorityQueue<>((a, b) -> false ? Long.compare(a.cum, b.cum)'),
+     'static final Comparator<Arr> FS_BYKEY = (a, b) -> a.cum != b.cum ? Long.compare(a.cum, b.cum)', 'static final Comparator<Arr> FS_BYKEY = (a, b) -> false ? Long.compare(a.cum, b.cum)'),
     ('From each start: a floored path ends its walk (it sets no least jumping farther on)',
      'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else emit(); }', 'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; } else emit(); }'),
     ('From each start: floored paths written',
@@ -60,7 +60,39 @@ MUTANTS = [
     ('From each start: the touching rule applied',
      'if (NOINDIRECT && !LEASTJUMP && !FROMSTART) { int cur', 'if (NOINDIRECT && !LEASTJUMP) { int cur'),
     ('From each start: least jumping not reset between starts',
-     'for (int k=0;k<nTouched;k++) { int x = fsTouched[k]; fsM[x] = fsM3[x] = fsML[x] = Long.MAX_VALUE; }', ''),
+     '        fsM[x] = fsM3[x] = fsML[x] = Long.MAX_VALUE; }', '        }'),
+    # (2026-12-28) least jumping from each start, trace or 3D (-Dfsorder=trace_or_3d, the user's): each criterion, its ties
+    # and where its search did not reach; the 3D search's order, key and walk on; what the least searches write; the
+    # minima's reset; the 3D jump's sum and the tolerance
+    ('Trace or 3D: the 3D criterion never met',
+     'by3 = fsMX[L] != Long.MAX_VALUE && a.k3 <= fsMX[L];', 'by3 = false;'),
+    ('Trace or 3D: the trace criterion never met',
+     'boolean byT = fsMT[L] != Long.MAX_VALUE && a.cum <= fsMT[L], by3', 'boolean byT = false, by3'),
+    ('Trace or 3D: a criterion met where its search did not reach the landing',
+     'boolean byT = fsMT[L] != Long.MAX_VALUE && a.cum <= fsMT[L], by3 = fsMX[L] != Long.MAX_VALUE && a.k3 <= fsMX[L];',
+     'boolean byT = a.cum <= fsMT[L], by3 = a.k3 <= fsMX[L];'),
+    ('Trace or 3D: ties dropped by the trace criterion',
+     'a.cum <= fsMT[L], by3', 'a.cum < fsMT[L], by3'),
+    ('Trace or 3D: ties dropped by the 3D criterion',
+     'a.k3 <= fsMX[L];', 'a.k3 < fsMX[L];'),
+    ('Trace or 3D: the 3D search in the trace order',
+     'new PriorityQueue<>(fsPass == 1 ? FS_BY3D : FS_BYKEY)', 'new PriorityQueue<>(FS_BYKEY)'),
+    ('Trace or 3D: the 3D search drops by the trace jump',
+     'if (fsM[L] < (fsPass == 0 ? a.cum : a.k3))', 'if (fsM[L] < a.cum)'),
+    ('Trace or 3D: the 3D search\'s least set by the trace jump',
+     'long kv = fsPass == 0 ? cumM : fsK3;', 'long kv = cumM;'),
+    ('Trace or 3D: the walk on not counted in the least searches',
+     'if (kv < fsM[s]) {', 'if (kv < fsM[s] && clen == 1) {'),
+    ('Trace or 3D: the least searches write ruptures',
+     'if (len >= 2 && fsPass != 0 && fsPass != 1) {', 'if (len >= 2) {'),
+    ('Trace or 3D: the minima not reset between starts',
+     'for (int k=0;k<nTE;k++) { int x = fsTE[k]; fsMT[x] = fsMX[x] = Long.MAX_VALUE; }', ''),
+    ('Trace or 3D: subsections only the 3D search reached not reset',
+     'if (fsMT[x] == Long.MAX_VALUE) fsTE[nTE++] = x; fsMX[x] = fsM[x];', 'fsMX[x] = fsM[x];'),
+    ('Trace or 3D: the 3D jump not summed (the last jump only)',
+     'FS3D ? fsK3 + candX[s][d][q/3] : 0', 'FS3D ? candX[s][d][q/3] : 0'),
+    ('Exact 3D distances: not 0 within the tolerance',
+     'int v = m <= tolm ? 0 : m;', 'int v = m;'),
     # landing room and direct crossings (2026-12-22 late, -Dlandroom=true, -Dljdirect=true)
     ('Landing room: a plan\'s scores without room (its candidates still need it)',
      '(!LANDROOM || ljRoom(j, e)) && globalOK(j, e, plen)', 'globalOK(j, e, plen)'),
@@ -802,7 +834,7 @@ CASES = [c for c in D.CASES if c[0] in ('default', 'thr 0.01', 'kagan 60, thr 0.
                                          'empirical, dip-slip bends 0.3 charged',
                                          'lower NI empirical, posterior, dip-slip bends 50/50 (dist 21, cumjump 21, kagan 90, thr 0)',
                                          'kaikoura empirical, posterior, dip-slip bends 50/50, selectall (dist 100, cumjump 50, kagan 90, thr 0)')
-         or c[2].get('runlen') or c[2].get('slip') == 'area' or c[2].get('fromstart')]   # (2026-12-19) every running-length case; (2026-12-21) every slip case; (2026-12-27) every case of least jumping from each start
+         or c[2].get('runlen') or c[2].get('slip') == 'area' or c[2].get('fromstart')]   # (2026-12-19) every running-length case; (2026-12-21) every slip case; (2026-12-27) every case of least jumping from each start (2026-12-28: trace or 3D too)
 
 
 def compile_mutant(src_text, jar, outdir):

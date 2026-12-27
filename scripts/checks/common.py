@@ -391,7 +391,9 @@ def run_settings(run_dir):
                 # (2026-12-22 late) Build's -Dlandroom and -Dljdirect: landing room, direct crossings (fixed rules)
                 land_room=bool(f.get('LANDING_ROOM', False)), ljdirect=bool(f.get('DIRECT_CROSSINGS', False)),
                 plus_closest=bool(f.get('PLUS_CLOSEST', False)),   # (2026-12-23) Build's -Dplusclosest
-                from_start=f.get('FROM_START') or None,   # (2026-12-27) Build's -Dfromstart: least jumping from each start, by its route order ('trace')
+                from_start=f.get('FROM_START') or None,   # (2026-12-27) Build's -Dfromstart: least jumping from each start, by its route order ('trace'; 'trace_or_3d', 2026-12-28)
+                # (2026-12-28) Build's -Dfsexact under 'trace_or_3d': the exact 3D distances' cache (settings.json's caches 'exact3')
+                fs_exact=os.path.join(r['WORK_DIR'], 'caches', c['exact3'], 'exact3_all.csv') if c and c.get('exact3') else None,
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],
                 # selectall (2026-12-10) and the width rule (2026-12-11): fixed rules of the notebook, recorded in
                 # settings.json; the length rule (2026-12-08 to 2026-12-11, retired): recorded only to refuse its runs

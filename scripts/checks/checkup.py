@@ -1267,11 +1267,17 @@ def main():
         flags.append('the build used least jumping (-Dleastjump=true), which settings.json does not record (LEAST_JUMPING)')
     # least jumping from each start (2026-12-27, FROM_START, Build's -Dfromstart with -Dfsorder): the build log states it
     if st.get('from_start'):
-        expect += ['least jumping from each start (-Dfromstart=true)', f'(-Dfsorder={st["from_start"]})',
+        expect += ['least jumping from each start (-Dfromstart=true)',
+                   '(-Dfsorder=trace_or_3d:' if st['from_start'] == 'trace_or_3d' else f'(-Dfsorder={st["from_start"]})',
                    'no indirect paths (least jumping from each start; the touching rule and the detour rule off)',
                    'landing room: every crossing needs room on its landing']
-        if st['from_start'] != 'trace':
-            flags.append(f'FROM_START {st["from_start"]!r}: the reference has only \'trace\' (the parked orders: dev/trace_sys/proto_d)')
+        if st['from_start'] not in ('trace', 'trace_or_3d'):
+            flags.append(f'FROM_START {st["from_start"]!r}: the reference has only \'trace\' and \'trace_or_3d\' (the parked orders: dev/trace_sys/proto_d)')
+        if st['from_start'] == 'trace_or_3d':   # (2026-12-28) its exact 3D distances, from the run's caches
+            if not st.get('fs_exact') or not os.path.isfile(st['fs_exact']):
+                flags.append(f'FROM_START trace_or_3d: the exact 3D distances (settings.json\'s caches exact3) not found: {st.get("fs_exact")}')
+            else:
+                expect.append('exact 3D distances (-Dfsexact):')
     elif 'least jumping from each start (-Dfromstart=true)' in log:
         flags.append('the build used least jumping from each start (-Dfromstart=true), which settings.json does not record (FROM_START)')
     # landing room and direct crossings (2026-12-22 late, LANDING_ROOM, DIRECT_CROSSINGS; Build's -Dlandroom, -Dljdirect)
@@ -1446,7 +1452,8 @@ def main():
                     runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'),
                     ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'],
                     leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')),
-                    plus_closest=bool(st.get('plus_closest')), from_start=bool(st.get('from_start')))
+                    plus_closest=bool(st.get('plus_closest')), from_start=st.get('from_start') or False,
+                    fs_exact=st.get('fs_exact'))
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',

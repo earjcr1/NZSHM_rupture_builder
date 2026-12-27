@@ -224,6 +224,16 @@ repo) on the three subsets, under each of the three route orders: identical sets
 total jumps and tests. The prototype was run against a brute force on Wellington, which enumerates every path and then
 applies the least-jump rule: identical. `--quick`: Wellington only.
 
+**Least jumping from each start, trace or 3D** (2026-12-28, the user's; Build's `-Dfsorder=trace_or_3d`, the notebook's
+`LEAST_JUMPING_BY`): a landing is kept where the route's total trace jump is at most the least there, or its total exact
+3D jump (0 within the mapping tolerance) at most the least there, each least from its own search from the start (the
+'trace' search, and the same by the 3D jump alone; a criterion counts only where its search reached the landing); a third
+search writes. The reference (`fs_search`, `_fs_pass`) does the same three searches, reading the exact distances
+(`exact_all3.py`'s, from the cache beside the geometry cache, `caches.exact3_file`) itself. Every search's arrivals and
+drops, and the writing search's kept by each criterion and dropped where neither search reached, are compared. D's 9
+cases again under it (2026-12-28: 9 of 9 agree, after a fix to the reference: its exact 3D list was not filtered with
+its other candidate lists by the dip-slip cap; D's own 9 still agree).
+
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
 purpose in 229 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
 table and stored exposures, and its gap share's angle, power, sign, direction, path and weight; (2026-12-18) the jumps
@@ -261,6 +271,11 @@ after their first). On the whole model with the benchmark's settings it built th
 the same P and exposures and the same counts (2026-12-28, `dev/mut_fs/whole_model.sh`). It was replaced by the bug it
 aimed at, the landing's fault left marked after its arrival (the reset stopping one short): caught, by the first
 case (224 s).
+Trace or 3D (2026-12-28): 14 mutants (each criterion never met, met where its search did not reach, its ties; the 3D
+search's order, drop key, least key and walk on; the least searches writing; the minima's reset; the 3D jump summed; the
+tolerance), on its 9 cases: not yet run. The three D mutants on lines this rule changed were moved to their new text.
+Four older mutants no longer match Build.java (the touching rule, bend tolerance along a fault (now in two places, the
+walk and the search's walk), bestpair's worst pair, the detour plan's pop): to be moved before the next full run.
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under

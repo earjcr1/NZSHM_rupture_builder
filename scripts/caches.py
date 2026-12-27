@@ -14,6 +14,11 @@ shapes its contents, so that a change to any of them gives a new folder and noth
       its code covers them.) The stiffness of a
       receiver does not depend on the geometry cache, which only says which receivers a run needs.
 
+  exact3_<the geometry cache's label>_exactcode-<code>/    exact3_all.csv (2026-12-28; its log in cache.json)
+      every near.csv pair's exact 3D closest approach (exact_all3.py), for least jumping from each start's 'trace_or_3d'
+      (Build's -Dfsexact). Shaped by: the geometry cache (its label covers the fault sections, NEAR_KM and its code) and
+      the code: exact_all3.py, exact_geometry.py and exact_dist3.py. Made when first asked for (exact3_file).
+
 <fault sections> and <code> are the first 8 hex digits of SHA-256 hashes: of the file's bytes, and of the code with its
 comments, docstrings and blank lines removed (editing a comment does not make a new cache; editing code does). Each folder
 has cache.json with the full hashes, the parameters, the code files hashed and when it was made.
@@ -123,6 +128,39 @@ def stiffness_cache(work, scripts, fault_sections, jar, source_radius_km):
     return _folder(work, 'stiffness', label, dict(kind='stiffness', fault_sections=fault_sections, fault_sections_sha256=fs,
                                                   source_radius_km=float(source_radius_km), code_sha256=code, code=parts,
                                                   fixed_in_code='2 km patches, lambda = mu = 30 GPa, raw tau and sigma sums per receiver patch, no cap'))
+
+
+EXACT3_CODE = ['exact_all3.py', 'exact_geometry.py', 'exact_dist3.py']
+
+
+def exact3_file(geom_dir, scripts, nproc=7, say=print):
+    """(2026-12-28) The exact 3D distances of every near.csv pair of the geometry cache geom_dir (complete), from their
+    own cache folder beside it: made there with exact_all3.py if not yet (a few minutes), and its path returned."""
+    if not geometry_complete(geom_dir):
+        raise ValueError(f'{geom_dir}: the geometry cache is not complete')
+    g = os.path.basename(os.path.normpath(geom_dir))
+    if not g.startswith('geometry_'):
+        raise ValueError(f'{geom_dir}: not a geometry cache folder')
+    code, parts = _code_hash(scripts, EXACT3_CODE, 'none')
+    gi = json.load(open(os.path.join(geom_dir, 'cache.json')))
+    if file_sha(gi['fault_sections']) != gi['fault_sections_sha256']:
+        raise ValueError(f"{gi['fault_sections']}: not the fault sections the geometry cache {g} was made from")
+    d = os.path.join(os.path.dirname(os.path.normpath(geom_dir)), f'exact3_{g[len("geometry_"):]}_exactcode-{code[:8]}')
+    f = os.path.join(d, 'exact3_all.csv')
+    if os.path.exists(f):
+        return f
+    _folder(os.path.dirname(os.path.dirname(os.path.normpath(geom_dir))), 'exact3', f'{g[len("geometry_"):]}_exactcode-{code[:8]}',
+            dict(kind='exact3', geometry_cache=g, fault_sections=gi.get('fault_sections'), code_sha256=code, code=parts,
+                 files=['exact3_all.csv']))
+    import sys
+    sys.path.insert(0, scripts)
+    from exact_all3 import exact_all3
+    say(f'exact 3D distances of every near.csv pair: making {f} ...')
+    _, line = exact_all3(gi['fault_sections'], geom_dir, f, nproc)
+    info = json.load(open(os.path.join(d, 'cache.json'))); info['log'] = line
+    json.dump(info, open(os.path.join(d, 'cache.json'), 'w'), indent=1)
+    say(line)
+    return f
 
 
 def geometry_complete(d):

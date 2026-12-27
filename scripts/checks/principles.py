@@ -120,6 +120,10 @@ INVENTORY = [
      "km, exact 3D closest approach of the two surfaces (exact_geometry.py's, in the first subsection's azimuthal frame), "
      "with near.csv's grid_km beside it, for near.csv's pairs (its order) whose (1 - w) times near.csv's distance lies just "
      'over DS_MAX_3D_KM; Build (-Ddscapexact) and the reference take it there, near.csv elsewhere (the dip-slip cap)'),
+    ('exact3_all.csv', 'exact3', 'exact_all3.py (caches.exact3_file, the notebook)', ['common.py'],
+     "km, exact 3D closest approach of the two surfaces (exact_geometry.py's, in the first subsection's azimuthal frame) for "
+     "every near.csv pair (its order), near.csv's grid_km beside it; read under LEAST_JUMPING_BY 'trace_or_3d' (Build's "
+     '-Dfsexact, 2026-12-28), rounded to metres and 0 within MAPPING_TOL_KM: each jump\'s part of the 3D jump so far'),
 ]
 
 
