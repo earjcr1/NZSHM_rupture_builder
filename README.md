@@ -175,6 +175,10 @@ The figure shows the benchmark's kept set (x = 1e-6) against the 323,608 rupture
 
 ![Ruptures per magnitude bin: the 100 km build's ruptures above the P floor, after the thinning by cost at MAX_DROP_COST 1e-6, and the NZSHM22 411k set](figures/mfd_final.png)
 
+Example ruptures from the kept set (the run folder's `examples.png`, `scripts/plot_examples.py`): the one with the most faults (13, from Alpine: Caswell to Hope: Conway, 64 subsections), the one with the most subsections (71, on five Caswell High fault sections), ruptures at the 99th, 90th, 75th and 50th percentiles of faults per rupture (9, 6, 4 and 3), and a random three-fault and two-fault rupture (`EXAMPLE_SEED`). Numbers give the order of travel, red arrows the fault switches (between subsection centres), and the brackets below each map the subsections on each fault.
+
+![Eight example ruptures from the benchmark's kept set on the fault map: the most faults, the most subsections, the 99th, 90th, 75th and 50th percentiles of faults per rupture, and a random three-fault and two-fault rupture](figures/examples.png)
+
 ## Running it
 
 Open `rupture_builder.ipynb`, set the knobs in its first code cell, and run all cells. The steps:
