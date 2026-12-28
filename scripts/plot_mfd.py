@@ -1,10 +1,11 @@
-"""Ruptures per 0.1-magnitude bin (2026-12-10): the thinned set (blue bars, on top) against the NZSHM22 387k set (red
-bars), and the build's set before thinning (grey line); since 2026-12-16 (the user's request) also the set after the
-thinning's first step, the Jaccard thinning (dark blue line), when the sampling (its second step) followed it; since
-2026-12-18 the cost cut (scripts/cost_cut.py, thinning.npz method 'cost_cut'; since that afternoon the thinning by cost,
-'greedy_cost') is named in the legend, and other thinnings of the same build can be drawn beside it (others: their
-thinning.npz, each a line; the user's request, 2026-12-18, for MAX_DROP_COST 1e-5 and 1e-4). M = log10(area) + 4.2
-(scripts/thinning.py's scalars_all.npz); the 387k set's magnitudes from its properties.csv. Bins at x.x0, as NZSHM22's.
+"""Ruptures per 0.1-magnitude bin (2026-12-10): the thinned set (blue bars, on top) against the NZSHM22 reference set
+(REFERENCE_RUPSET: the 411k set since 2026-12-28, the 387k set before; red bars), and the build's set before thinning
+(grey line); since 2026-12-16 (the user's request) also the set after the thinning's first step, the Jaccard thinning
+(dark blue line), when the sampling (its second step) followed it; since 2026-12-18 the cost cut (scripts/cost_cut.py,
+thinning.npz method 'cost_cut'; since that afternoon the thinning by cost, 'greedy_cost') is named in the legend, and
+other thinnings of the same build can be drawn beside it (others: their thinning.npz, each a line; the user's request,
+2026-12-18, for MAX_DROP_COST 1e-5 and 1e-4). M = log10(area) + 4.2 (scripts/thinning.py's scalars_all.npz); the
+reference set's magnitudes from its properties.csv. Bins at x.x0, as NZSHM22's.
 
     python plot_mfd.py RUN_DIR REFERENCE_RUPSET.zip [OUT.png] [TITLE] [--others THINNING.npz ...]
 """
@@ -129,11 +130,11 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=1, others=None):
         yo = h(M[rows]).astype(float); yo[yo == 0] = np.nan
         ax.step(xb, np.r_[yo, yo[-1]], where='post', color=c, lw=1.8, zorder=5, label=lab)
     ax.bar(x[n_ref > 0], n_ref[n_ref > 0], width=w, color='#e40f0f', alpha=0.4, linewidth=0, zorder=2,
-           label=f'NZSHM22 387k rupture set: {len(Mref):,}')
+           label=f'NZSHM22 rupture set: {len(Mref):,}')
     ax.set_yscale('log')
     ax.set_xlim(xb[0], xb[-1])
-    # (2026-12-27, the user's request) y from 10^0 to the decade above the highest bar of the build and the 387k set, so
-    # the 387k set's tops show (10^5 at 100 km); before, from ymin up to the unthinned peak, which cut them off
+    # (2026-12-27, the user's request) y from 10^0 to the decade above the highest bar of the build and the reference set,
+    # so the reference set's tops show (10^5 at 100 km); before, from ymin up to the unthinned peak, which cut them off
     ax.set_ylim(ymin, 10 ** np.ceil(np.log10(max(n_all.max(), n_ref.max()))))
     ax.set_xlabel('Magnitude (0.1 bins)', fontsize=12)
     ax.set_ylabel('Ruptures per bin', fontsize=12)
