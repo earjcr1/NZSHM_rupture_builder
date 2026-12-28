@@ -349,7 +349,15 @@ FAILED.
 **2026-12-28, the trace-or-3D benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_or3d_dc1e-06_1798411168`** (least
 jumping from each start by the trace or the 3D jump, x = 1e-6: 455,165 built, 132,182 kept; commit 0d0fa8b): the
 notebook's checkup flagged nothing (973 s); the differential's 9 trace-or-3D cases and D's 9 agree; the mutation runs
-above (the trace-or-3D 14, D's 15 on 18 cases, the five moved from stale): all caught. `the_works.py` not rerun.
+above (the trace-or-3D 14, D's 15 on 18 cases, the five moved from stale): all caught. Then `the_works.py` without
+the full mutation run and the checkup (commit 1e952f9): 85 min in all.
+- Geometry 6/6; differential 221 of 221 cases agree (74 min).
+- Audit A, far sources: FLAG, 1 of 760 sampled far-reaching switches flipped, a switch at the threshold landing on
+  Needles (subsection 1295): 2.07e-04 MPa from the sources within 150 km, -8.36e-05 with the 2 beyond. Scores move by
+  median 4.1e-04, at most 4.8e-03 MPa (mean +7.1e-04), as on 2026-12-27; the audit's bound: at most ~326 of the run's
+  344,481 switch decisions (0.09%) would change with every source included. Stiff reproduced all 47,430 cached pairs it
+  recomputed. Audit D: 0.35% of switches lie within the largest far-source shift of the threshold.
+- Principles: nothing flagged (160 s); the inventory has the exact-3D cache's `exact3_all.csv`.
 
 **2026-12-27/28, the D benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_dc1e-06_1798367058`** (least jumping from
 each start, x = 1e-6: 342,445 built, 121,612 kept; commit 49cc443): D's mutants on D's 9 cases, then `the_works.py`

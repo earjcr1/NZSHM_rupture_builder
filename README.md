@@ -33,6 +33,23 @@ As of 2026-12-28, with the notebook's current settings. The 387k set's zip does 
 | Thinning | None (thinning factor 0): every rupture that passes the filters is kept. | By cost (`MAX_DROP_COST`, x = 1e-6), with P from observed steps, gaps and bends rather than stresses, times a jump-to-length penalty h(x) fitted to observed ruptures (`JUMP_TO_LENGTH_PENALTY`). In order of P, a rupture is left out when a more probable kept rupture has P × (1 − J) ≤ x with it (J their area-weighted Jaccard similarity), or when P ≤ x. See Thinning. |
 | Size | 386,568 ruptures, 218,884 of them M8 or more (largest M 8.54). | 455,165 ruptures built (100 km budget, dip-slip cap 15 km, paths not written at P 1e-8), 323,608 of them with P above 1e-7. The thinning by cost keeps 132,182, 14,753 of them M8 or more (largest M 8.40). |
 
+### The kept set against the 387k set, in OpenSHA's report
+
+OpenSHA's rupture-set report (`MAKE_REPORT`, the run folder's `report/`) draws the benchmark's kept set (red; x = 1e-6, see [The thinning by cost](#the-thinning-by-cost)) against the 387k set (blue), each as a fraction of its own ruptures:
+- Length is on-fault, without the jumps.
+- The report finds each rupture's jumps itself (OpenSHA's `RuptureConnectionSearch`): between consecutive fault sections, the least 3D distance between their subsections, on OpenSHA's grid. Build counts a jump on the traces, from the departing subsection to the landing one. So the report's jumps are mostly shorter than Build's; its largest is 69.3 km, Build's 69.5 km.
+- The 387k set stops at 15 km a jump.
+- The rake and azimuth changes are summed along each rupture. UCERF3's filters allowed 180° and 560°. The kept set's medians are 45° and 155°, and its largest values 340° and 566°.
+- The Biasi and Wesnousky (2016, 2017) probability is OpenSHA's version: the passing probabilities of the jumps it finds, multiplied. It is not Build's P, which fits its own q to their data from steps, gaps and bends on the traces. The first bin holds everything at or below 1e-5, zeros included. The kept set's median is 0.022.
+- The slip-rate difference is between a rupture's fastest and slowest fault sections. The kept set's median is 2.3 mm/yr.
+
+| | |
+|---|---|
+| ![OpenSHA report: rupture length histogram, the benchmark's kept set against the 387k set](figures/report_hist_length.png) | ![OpenSHA report: rupture magnitude histogram, the benchmark's kept set against the 387k set](figures/report_hist_magnitude.png) |
+| ![OpenSHA report: maximum jump distance histogram, the benchmark's kept set against the 387k set](figures/report_hist_max_jump.png) | ![OpenSHA report: cumulative jump distance histogram, the benchmark's kept set against the 387k set](figures/report_hist_cum_jump.png) |
+| ![OpenSHA report: cumulative rake change histogram, the benchmark's kept set against the 387k set](figures/report_hist_cum_rake.png) | ![OpenSHA report: cumulative azimuth change histogram, the benchmark's kept set against the 387k set](figures/report_hist_cum_azimuth.png) |
+| ![OpenSHA report: Biasi and Wesnousky (2016, 2017) probability histogram, the benchmark's kept set against the 387k set](figures/report_hist_bw_prob.png) | ![OpenSHA report: maximum slip rate difference histogram, the benchmark's kept set against the 387k set](figures/report_hist_max_slip_rate_diff.png) |
+
 ## The rules
 
 The knob names are those of the notebook (`rupture_builder.ipynb`), with its current values.
@@ -157,21 +174,6 @@ The [appendix](#appendix-the-empirical-probability-in-figures) draws each situat
 The figure shows the benchmark's kept set (x = 1e-6) against the 323,608 ruptures above the floor and the NZSHM22 387k set. The run folder's `mfd_max_drop_costs.png` adds the thinnings at 1e-7 and 1e-5.
 
 ![Ruptures per magnitude bin: the 100 km build's ruptures above the P floor, after the thinning by cost at MAX_DROP_COST 1e-6, and the NZSHM22 387k set](figures/mfd_final.png)
-
-**From OpenSHA's rupture-set report** (`MAKE_REPORT`, the run folder's `report/`), the benchmark's kept set (red) against the 387k set (blue), each as a fraction of its own ruptures:
-- Length is on-fault, without the jumps.
-- The report finds each rupture's jumps itself (OpenSHA's `RuptureConnectionSearch`): between consecutive fault sections, the least 3D distance between their subsections, on OpenSHA's grid. Build counts a jump on the traces, from the departing subsection to the landing one. So the report's jumps are mostly shorter than Build's; its largest is 69.3 km, Build's 69.5 km.
-- The 387k set stops at 15 km a jump.
-- The rake and azimuth changes are summed along each rupture. UCERF3's filters allowed 180° and 560°. The kept set's medians are 45° and 155°, and its largest values 340° and 566°.
-- The Biasi and Wesnousky (2016, 2017) probability is OpenSHA's version: the passing probabilities of the jumps it finds, multiplied. It is not Build's P, which fits its own q to their data from steps, gaps and bends on the traces. The first bin holds everything at or below 1e-5, zeros included. The kept set's median is 0.022.
-- The slip-rate difference is between a rupture's fastest and slowest fault sections. The kept set's median is 2.3 mm/yr.
-
-| | |
-|---|---|
-| ![OpenSHA report: rupture length histogram, the benchmark's kept set against the 387k set](figures/report_hist_length.png) | ![OpenSHA report: rupture magnitude histogram, the benchmark's kept set against the 387k set](figures/report_hist_magnitude.png) |
-| ![OpenSHA report: maximum jump distance histogram, the benchmark's kept set against the 387k set](figures/report_hist_max_jump.png) | ![OpenSHA report: cumulative jump distance histogram, the benchmark's kept set against the 387k set](figures/report_hist_cum_jump.png) |
-| ![OpenSHA report: cumulative rake change histogram, the benchmark's kept set against the 387k set](figures/report_hist_cum_rake.png) | ![OpenSHA report: cumulative azimuth change histogram, the benchmark's kept set against the 387k set](figures/report_hist_cum_azimuth.png) |
-| ![OpenSHA report: Biasi and Wesnousky (2016, 2017) probability histogram, the benchmark's kept set against the 387k set](figures/report_hist_bw_prob.png) | ![OpenSHA report: maximum slip rate difference histogram, the benchmark's kept set against the 387k set](figures/report_hist_max_slip_rate_diff.png) |
 
 ## Running it
 
