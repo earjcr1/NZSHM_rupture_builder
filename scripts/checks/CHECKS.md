@@ -273,9 +273,15 @@ aimed at, the landing's fault left marked after its arrival (the reset stopping 
 case (224 s).
 Trace or 3D (2026-12-28): 14 mutants (each criterion never met, met where its search did not reach, its ties; the 3D
 search's order, drop key, least key and walk on; the least searches writing; the minima's reset; the 3D jump summed; the
-tolerance), on its 9 cases: not yet run. The three D mutants on lines this rule changed were moved to their new text.
-Four older mutants no longer match Build.java (the touching rule, bend tolerance along a fault (now in two places, the
-walk and the search's walk), bestpair's worst pair, the detour plan's pop): to be moved before the next full run.
+tolerance), on its 9 cases: all 14 caught (13 in 2359 s, the tolerance's in 584 s). The three D mutants on lines this
+rule changed were moved to their new text, and D's 15 mutants rerun on all 18 cases of least jumping from each start
+(D's 9 and these 9): all caught (1220 s).
+Four older mutants had stopped matching Build.java, their lines changed by later rules; moved to the current text
+(2026-12-28), the bend tolerance's along a fault split in two, its line now in both walks (the walk with plans and the
+walk from each start). The five, on 9 cases chosen for their rules (`dev/stale_mut/mut_stale.py`): all caught (344 s):
+the touching rule under least jumping by 'least jumping', the walk with plans' by 'empirical, bends within the mapping
+error free', the walk from each start's by its from-each-start case with free bends, bestpair's worst pair and the
+detour plan's pop by 'empirical, bends within the mapping error free'. Every mutant's text now occurs once (259).
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under
@@ -339,6 +345,11 @@ action needed), then the detail. Each script exits with status 1 if it flags any
 FAILED.
 
 ## Last results
+
+**2026-12-28, the trace-or-3D benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_or3d_dc1e-06_1798411168`** (least
+jumping from each start by the trace or the 3D jump, x = 1e-6: 455,165 built, 132,182 kept; commit 0d0fa8b): the
+notebook's checkup flagged nothing (973 s); the differential's 9 trace-or-3D cases and D's 9 agree; the mutation runs
+above (the trace-or-3D 14, D's 15 on 18 cases, the five moved from stale): all caught. `the_works.py` not rerun.
 
 **2026-12-27/28, the D benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_dc1e-06_1798367058`** (least jumping from
 each start, x = 1e-6: 342,445 built, 121,612 kept; commit 49cc443): D's mutants on D's 9 cases, then `the_works.py`

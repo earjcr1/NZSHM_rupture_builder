@@ -170,8 +170,8 @@ MUTANTS = [
      ' || !passes(RUN[b][eb], len)) { sw[12]++; continue; }', ') { sw[12]++; continue; }'),
     ('Least jumping: routes\' stress test with the rupture alone as its sources (not the route so far)',
      '!passes(RUN[b][eb], len)) { sw[12]++;', '!passes(RUN[b][eb], ljLen0)) { sw[12]++;'),
-    ('Least jumping: the touching rule still applied (deprecated under least jumping, 2026-12-22)',
-     'if (NOINDIRECT && !LEASTJUMP) { int cur', 'if (NOINDIRECT) { int cur'),
+    ('Least jumping: the touching rule still applied (deprecated under least jumping, 2026-12-22)',   # (2026-12-28: its line moved, !FROMSTART added)
+     'if (NOINDIRECT && !LEASTJUMP && !FROMSTART) { int cur', 'if (NOINDIRECT && !FROMSTART) { int cur'),
     ('Least jumping: routes without the whole-rupture checks (turn, Kagan)',
      ' || globalFails(b, eb, len) != 0 || !detourOK(b, 0, ljLen0)', ' || !detourOK(b, 0, ljLen0)'),
     ('Least jumping: routes without the detour rule',
@@ -202,8 +202,11 @@ MUTANTS = [
      'BHALF[i] = Math.toDegrees(Math.atan(TOL / norm(sub(Ex[i], Sx[i]))));', 'BHALF[i] = Math.toDegrees(Math.atan(2 * TOL / norm(sub(Ex[i], Sx[i]))));'),
     ('Bend tolerance: not at a switch',
      'expStep(s, dm, bendA(turn(s, d, j, e), s, j), je[5]);', 'expStep(s, dm, turn(s, d, j, e), je[5]);'),
-    ('Bend tolerance: not along a fault',
-     'expStep(s, 0, bendA(turn(s, d, nx, d), s, nx), 0);', 'expStep(s, 0, turn(s, d, nx, d), 0);'),
+    # (2026-12-28) along a fault in each walk: the walk with plans, and the walk from each start (its line since 2026-12-27)
+    ('Bend tolerance: not along a fault (the walk with plans)',
+     'if (PEMP) expStep(s, 0, bendA(turn(s, d, nx, d), s, nx), 0);', 'if (PEMP) expStep(s, 0, turn(s, d, nx, d), 0);'),
+    ('Bend tolerance: not along a fault (the walk from each start)',
+     'push(nx); expStep(s, 0, bendA(turn(s, d, nx, d), s, nx), 0);', 'push(nx); expStep(s, 0, turn(s, d, nx, d), 0);'),
     # the dip-slip cap (2026-12-21, -Ddscap; this rule 2026-12-22): the part tested, the rake read, the left-out candidates,
     # the exact distances where near.csv's cannot decide
     ('Dip-slip cap: the whole distance tested, not its dip-slip part (1 - w)',
@@ -343,9 +346,9 @@ MUTANTS = [
     ('MIN_PER_FAULT off by one in the plan',
      'if (cl >= Math.min(MINPER, parentSize[x]) && len > 1) {',
      'if (cl > Math.min(MINPER, parentSize[x]) && len > 1) {'),
-    ('bestpair keeps the worst pair',
-     'if (b == null || v > b[2]) best.put(parent[j], new double[]{x, j, v,',
-     'if (b == null || v < b[2]) best.put(parent[j], new double[]{x, j, v,'),
+    ('bestpair keeps the worst pair',   # (2026-12-28: its line moved, the key bk since least jumping)
+     'if (b == null || v > b[2]) best.put(bk, new double[]{x, j, v,',
+     'if (b == null || v < b[2]) best.put(bk, new double[]{x, j, v,'),
     ('Global direction check ignores the subsection\'s own direction',
      'if (sp*sj*(U[p][0]*U[j][0]+U[p][1]*U[j][1]+U[p][2]*U[j][2]) <= cl) m |= 2;',
      'if (sj*(U[p][0]*U[j][0]+U[p][1]*U[j][1]+U[p][2]*U[j][2]) <= cl) m |= 2;'),
@@ -473,9 +476,9 @@ MUTANTS = [
     ('Detour: a fault left matched with the plan of the fault after it',
      'Long D = planDm.get(f).get(pj);',
      'Long D = (f+1 < planDm.size() ? planDm.get(f+1) : planDm.get(f)).get(pj);'),
-    ('Detour: a fault\'s plan kept after the walk leaves it',
-     'plans.pop(); planDm.remove(planDm.size()-1); }',
-     'plans.pop(); }'),
+    ('Detour: a fault\'s plan kept after the walk leaves it',   # (2026-12-28: its line moved, least jumping's ljDm popped beside it)
+     'plans.pop(); planDm.remove(planDm.size()-1); ljDm.remove(ljDm.size()-1); }',
+     'plans.pop(); ljDm.remove(ljDm.size()-1); }'),
     # (three more survived and are equivalent, 2026-12-14: no difference in sets or counts over the differential's
     # cases, 18 region settings searched, and the whole model at the notebook's 50 km settings. The detour rule not
     # applied when scoring a landing in the plan (a landing the rule refuses there is refused again when it is taken, and
