@@ -162,13 +162,16 @@ The figure shows the benchmark's kept set (x = 1e-6) against the 323,608 rupture
 - Length is on-fault, without the jumps.
 - The report finds each rupture's jumps itself (OpenSHA's `RuptureConnectionSearch`): between consecutive fault sections, the least 3D distance between their subsections, on OpenSHA's grid. Build counts a jump on the traces, from the departing subsection to the landing one. So the report's jumps are mostly shorter than Build's; its largest is 69.3 km, Build's 69.5 km.
 - The 387k set stops at 15 km a jump.
-- The azimuth change is summed along each rupture (UCERF3's filter allowed 560°). The kept set's median is 155° and its largest 566°.
+- The rake and azimuth changes are summed along each rupture. UCERF3's filters allowed 180° and 560°. The kept set's medians are 45° and 155°, and its largest values 340° and 566°.
+- The Biasi and Wesnousky (2016, 2017) probability is OpenSHA's version: the passing probabilities of the jumps it finds, multiplied. It is not Build's P, which fits its own q to their data from steps, gaps and bends on the traces. The first bin holds everything at or below 1e-5, zeros included. The kept set's median is 0.022.
+- The slip-rate difference is between a rupture's fastest and slowest fault sections. The kept set's median is 2.3 mm/yr.
 
 | | |
 |---|---|
 | ![OpenSHA report: rupture length histogram, the benchmark's kept set against the 387k set](figures/report_hist_length.png) | ![OpenSHA report: rupture magnitude histogram, the benchmark's kept set against the 387k set](figures/report_hist_magnitude.png) |
 | ![OpenSHA report: maximum jump distance histogram, the benchmark's kept set against the 387k set](figures/report_hist_max_jump.png) | ![OpenSHA report: cumulative jump distance histogram, the benchmark's kept set against the 387k set](figures/report_hist_cum_jump.png) |
-| ![OpenSHA report: cumulative azimuth change histogram, the benchmark's kept set against the 387k set](figures/report_hist_cum_azimuth.png) | |
+| ![OpenSHA report: cumulative rake change histogram, the benchmark's kept set against the 387k set](figures/report_hist_cum_rake.png) | ![OpenSHA report: cumulative azimuth change histogram, the benchmark's kept set against the 387k set](figures/report_hist_cum_azimuth.png) |
+| ![OpenSHA report: Biasi and Wesnousky (2016, 2017) probability histogram, the benchmark's kept set against the 387k set](figures/report_hist_bw_prob.png) | ![OpenSHA report: maximum slip rate difference histogram, the benchmark's kept set against the 387k set](figures/report_hist_max_slip_rate_diff.png) |
 
 ## Running it
 
