@@ -95,9 +95,10 @@ def plot_examples(fault_sections, ruptures, out_png, title='', seed=0):
         ax.tick_params(labelsize=8)
     for ax in axs[len(picks):]:
         ax.axis('off')
-    fig.suptitle(title + ' Ruptures in order of travel (numbers; red arrows: fault switches, between subsection centres; '
+    # (2026-12-28, the user's request) the key on a second line: on one line with the title it ran off the figure
+    fig.suptitle(title + '\nRuptures in order of travel (numbers; red arrows: fault switches, between subsection centres; '
                  'brackets: subsections on each fault)', fontsize=12, x=0.01, ha='left')
-    fig.tight_layout(rect=(0, 0.02, 1, 0.96))
+    fig.tight_layout(rect=(0, 0.02, 1, 0.945))
     fig.subplots_adjust(hspace=0.75)
     fig.savefig(out_png, dpi=110)
     plt.close(fig)
