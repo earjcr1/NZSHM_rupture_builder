@@ -7,9 +7,10 @@ run folder. Run them from this folder (`scripts/checks/`) with the notebook's Py
 
 | When | Run | Time |
 |---|---|---|
-| After every build | `checkup.py RUN_DIR` (the notebook's last step) | ~1 min; ~5 on the whole model, all cores |
-| After changing `Build.java`, `Stiff.java`, the geometry code or a rule | `the_works.py RUN_DIR` on a fresh run | ~60-90 min |
-| Quick look after a small change | `the_works.py RUN_DIR --quick` | ~3 min |
+| After every build | `checkup.py RUN_DIR` (the notebook's last step, with `--fs-starts 50`) | ~1 min on a subset; ~5 on the whole model at 100 km, all cores (~25 with every start) |
+| After every build with least jumping by `'trace_or_3d'` | `survey.py RUN_DIR` (the notebook's, after the checkup) | ~30 s on the whole model at 100 km |
+| After changing `Build.java`, `Stiff.java`, the geometry code or a rule | `the_works.py RUN_DIR` on a fresh run | ~3 h on the whole model at 100 km (the differential ~1.6 h, the mutation runs ~1 h, the checkup from every start ~25 min) |
+| Quick look after a small change | `the_works.py RUN_DIR --quick` | ~3 min on a subset; on the whole model, the checkup's ~5 more |
 | After changing an approximation (`SOURCE_RADIUS_KM`, the friction grid) or the stiffness cache | `audit.py RUN_DIR` | ~10 min |
 | After changing the geometry code, `Stiff.java`, the fault sections or a convention | `principles.py RUN_DIR` | ~5 min (`--skip-build`: ~3) |
 
@@ -49,7 +50,11 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    2026-12-27), there are no plans, so bestpair's choice is not checked: each landing needs room, and the rupture must
    be one that the reference's own search from its first subsection and direction keeps (`fs_search`, exact ties kept).
    Conversely, every rupture that search keeps with P above the run's floor must be in the build's set, for each start
-   sampled. A run built with the length rule (retired 2026-12-11), with `JUMP_LIMIT = 'stress'` or `'cff_01_C'` (removed 2026-12-14), or a bestpair or beststress run ranked the old way (before 2026-12-14: no `ranking:` line in its build.log) is refused: check it with the code of its own commit. After a thinning, the sample is of the build's set.
+   sampled. That search (pure Python; three passes per start under `'trace_or_3d'`, about 15 CPU-seconds a start on the
+   whole model) is most of the checkup's time: `--fs-starts N` (2026-12-29) runs it only for the sampled ruptures of N of
+   the sample's start subsections, chosen by the seed, the rest of the sample checked against every other rule. The
+   notebook's checkup passes `--fs-starts 50`; the_works' checkup, none: every start of the sample (about 700 of them).
+   The report's last line gives each part's time. A run built with the length rule (retired 2026-12-11), with `JUMP_LIMIT = 'stress'` or `'cff_01_C'` (removed 2026-12-14), or a bestpair or beststress run ranked the old way (before 2026-12-14: no `ranking:` line in its build.log) is refused: check it with the code of its own commit. After a thinning, the sample is of the build's set.
 4. Margins: how close the stress scores come to the threshold, in MPa; the odds that Build's 64-bit dedupe dropped a
    rupture.
 5. The exported rupture set, `rupture_set/` (what the Gibbs sampler reads): the files an NZSHM22 rupture set has;
@@ -114,6 +119,42 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    jump distance, 12-11 to 12-14; `relative_p.py`, 12-14) is flagged:
    check it with the code of its own commit. Parts 3 and 6 spread their samples over `--threads` processes (default:
    every core).
+
+**`survey.py RUN_DIR`: which decisions look odd?** (2026-12-29, the user's.) The checkup and the differential ask
+whether Build followed the rules; the survey asks where the rules themselves give results that look odd, for a person
+to judge (the Wairau 2 case of 2026-12-29 was found only by comparing the 100 and 150 km runs). "Odd" has no exact
+test, so the survey ranks candidates and draws them; it flags nothing about the rules. It reads Build's record of its
+writing search's decisions under least jumping from each start by `'trace_or_3d'` (`-Dsurvey=FILE`; the notebook
+writes `survey_records.bin.gz` in the run folder): per start and direction, each arrival kept (its departure, landing,
+trace and 3D totals, the two leasts there, its P), each refused within `MAPPING_TOL_KM` of a least or where neither
+least search reached the landing, and each rupture written (the arrival walked and how far). Runs without the file
+(before 2026-12-29, or another least-jumping order) are not surveyed.
+0. The records against the run: the ruptures they rebuild (each the chain of arrivals back to its start, each section
+   walked from its landing to the next departure) are the build's, by set, stored ends and length, for every rupture of
+   `ruptures_all.bin` and `ruptures.bin`; the log's emitted, unique and kept-arrival counts and its survey line; each
+   arrival kept meets a criterion and each refused meets neither. A failure here exits 1 (the only failure).
+A. Beaten: an arrival kept although other arrivals kept from the same start at the same landing have less jumping
+   both on the traces and in 3D. The leasts come from the two least searches, whose drops depend on the path (the stress
+   test reads the rupture so far), so a least can miss a route the writing search finds; the count of arrivals kept with
+   less jumping than the least there says how often. Ranked by the summed P of the kept ruptures written through the
+   arrival.
+B. Refused within the mapping error: an arrival refused by less than `MAPPING_TOL_KM` over a least on its better
+   criterion (a decision the traces' mapping error could flip); and B2, apart, arrivals refused where neither least
+   search reached the landing. Ranked by the arrival's P at its landing.
+C. Detours: a kept rupture whose total jumping is well above that of another rupture built between the same two end
+   subsections (the excess: the smaller of its trace and 3D differences). Ranked by the excess.
+D. One way: a kept multi-fault rupture built from one end only. Most are (the stress test and least jumping are
+   directional, and Build keeps each set once, by its least-jumping path): the share, and for the `--reasons` (10) most
+   probable the reference's reason for not building the reverse (`checkup.check_switches` on the reversed rupture: the
+   first rule it breaks; none would mean the reference's search from that end keeps it: cut at the P floor, or a
+   discrepancy with Build).
+`survey_report.txt` (the counts and the top `--top` cases of each), `survey.json`, and maps: `survey_A.png`,
+`survey_B.png`, `survey_B2.png`, `survey_C.png` (the top `--maps` cases of each; the case in vermilion, what it is
+measured against in black and blue) and `survey_sample.png` (`--sample` random others of each). Cases a person has
+looked at and accepted go in `survey_accepted.json` beside the script, by check and key (A, B: start, direction,
+landing, trace and 3D totals in metres; C: first and last subsection, length, totals; D: first, last, length): they are
+marked and not counted as new. The differential's 'survey records' cases check the records against Build's own
+ruptures on small regions (`-Dsurvey` with `survey.validate`).
 
 **`differential.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: does Build do what the reference does?** A second, plain
 Python builder (`reference_build.py`) is run beside Build on three small regions (Wellington, lower North Island, Kaikoura) over 165
@@ -367,6 +408,29 @@ action needed), then the detail. Each script exits with status 1 if it flags any
 FAILED.
 
 ## Last results
+
+**2026-12-29, the pooled-minima benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_or3dp_b3d_dc1e-06_1798540773`**
+(least jumping from each start by the trace or the 3D jump with pooled minima, the budget and reach on the traces or in
+3D, x = 1e-6: 403,529 built, 132,092 kept).
+- The notebook's checkup flagged nothing (270 s: the thinning's checks 219 s, the switches 34 s). Its fs search ran on
+  56 starts of 50 of the sample's 637 start subsections (`--fs-starts 50`), for 71 sampled ruptures.
+- The survey: the records are consistent with the run (28 s). A 2,604; B 6,333 (338 by less than 10 m); B2 1,684, none
+  above the floor; C 4,434 detours over 10 km (the most 41.1 km); D 94,418 of the 125,735 kept multi-fault ruptures are
+  one-way. The reverse ways of the 10 most probable fail the Coulomb test (3) and least jumping (7).
+- Before it, on the pooled code:
+  - the differential's 9 pooled cases and every 'from each start' case with pooled minima (32) agree;
+  - the 3 survey cases agree, with Build's records consistent with its output;
+  - the survey's rebuilt paths equal Build's on 5,603 of 5,603 ruptures.
+
+**2026-12-29, `the_works.py` on the own-minima run `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_or3d_b3d_dc1e-06_1798531774`**
+(the budget and reach on the traces or in 3D, commit 03e7f4c), without the full mutation run and the checkup: 111 min.
+- Geometry 6/6 (24 s).
+- Differential: 230 of 230 cases agree (96 min).
+- Audit A, far sources: 0 of 783 sampled far-reaching switches flipped. The audit's bound: at most ~246 of the run's
+  344,498 switch decisions (0.07%) would change with every source included. Stiff reproduced all 49,001 cached pairs
+  it recomputed.
+- Principles FAILED: part 3 could not run. `exact_all3.py` reads Geom's reach from `geom.log`, which part 3's pipeline
+  did not write. Fixed: `principles.py` now writes it. Rerun: nothing flagged (193 s).
 
 **2026-12-28, the trace-or-3D benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_or3d_dc1e-06_1798411168`** (least
 jumping from each start by the trace or the 3D jump, x = 1e-6: 455,165 built, 132,182 kept; commit 0d0fa8b): the

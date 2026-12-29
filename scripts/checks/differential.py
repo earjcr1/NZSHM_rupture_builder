@@ -26,11 +26,15 @@ _here_jars = sorted(__import__('glob').glob(os.path.join(HERE, '..', '..', 'nzsh
 JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nzshm-opensha/nzshm-opensha-all-b2754a2.jar')
 
 FS3_COUNTS = ('fs_arr_t', 'fs_drop_t', 'fs_arr_3', 'fs_drop_3', 'fs_arr_w', 'fs_drop_w', 'fs_drop_u', 'fs_kept_t', 'fs_kept_3')   # (2026-12-28) trace_or_3d's
+POOL_COUNTS = ('fs_pool_t', 'fs_pool_x', 'fs_unb_t', 'fs_unb_x')   # (2026-12-29) pooled minima's
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
                prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None, slip='unit',
                pfloor=None, bendtol=None, dscap=None, wshare=None, leastjump=0, landroom=0, ljdirect=0, plusclosest=0,
-               fromstart=0, fsorder='trace', budgetby='trace')
+               fromstart=0, fsorder='trace', budgetby='trace', fspool=0, survey=0)
+# fspool (2026-12-29): Build's -Dfspool (the user's; with fromstart and fsorder 'trace_or_3d'): pooled minima, each least
+# over the routes either search follows. Its counts (the leasts lowered by the other search's routes; those no route of
+# the writing search attains) compared with the reference's
 # budgetby (2026-12-29): Build's -Dbudgetby, 'trace_or_3d' (the user's; with fromstart and fsorder 'trace_or_3d'): a crossing
 # refused only where the total jump would exceed cumjump both on the traces and in 3D (the exact distances, 0 within tol),
 # and a landing a candidate within dist on the traces or in 3D; 'trace' (not passed): both on the traces alone
@@ -276,6 +280,21 @@ CASES = [
     ('west coast benchmark settings: from each start, trace or 3D, budget and reach trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
     ('lower NI benchmark settings: from each start, trace or 3D, budget and reach trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
     ('kaikoura empirical, posterior, from each start, trace or 3D, budget and reach trace or 3D, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
+    # (2026-12-29) pooled minima (Build's -Dfspool, the user's): each least over both searches' routes. The trace-or-3D
+    # cases again, and the benchmark's settings (budget and reach on the traces or in 3D) on four regions
+    ('pooled minima: empirical, from each start, trace or 3D, room', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, fspool=1)),
+    ('pooled minima: empirical, posterior, from each start, trace or 3D, dip-slip cap 15, bends within the mapping error free, pruned at 0.01, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=0.01, minper=1, thr=0.01, fspool=1)),
+    ('pooled minima: empirical, from each start, trace or 3D, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01, fspool=1)),
+    ('pooled minima: empirical, from each start, trace or 3D, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, minper=3, turn=110.0, thr=0.01, fspool=1)),
+    ('pooled minima: empirical, from each start, trace or 3D, budget and reach trace or 3D, dist 8, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, dist=8.0, thr=0.01, budgetby='trace_or_3d', fspool=1)),
+    ('pooled minima: benchmark settings (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0, budget and reach trace or 3D)', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1)),
+    ('pooled minima: west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1)),
+    ('pooled minima: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1)),
+    ('pooled minima: kaikoura benchmark settings, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1)),
+    # (2026-12-29) the survey's records (Build's -Dsurvey, survey.py): the ruptures they rebuild are the build's
+    ('survey records: pooled minima, benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-8, cumjump=100.0, fspool=1, survey=1)),
+    ('survey records: own minima, west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-8, cumjump=100.0, survey=1)),
+    ('survey records: pooled minima, kaikoura, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-4, cumjump=50.0, fspool=1, survey=1)),
     ('lower NI default', 'lowerNI', {}),
     ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
     ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
@@ -419,7 +438,7 @@ def ds_exact_file(work, tmp, cap, wshare=None):
 
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None, mem='8g'):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + (['-Dleastjump=true'] if cfg['leastjump'] else []) + (['-Dlandroom=true'] if cfg['landroom'] else []) + (['-Dljdirect=true'] if cfg['ljdirect'] else []) + (['-Dplusclosest=true'] if cfg['plusclosest'] else []) + ((['-Dfromstart=true', f'-Dfsorder={cfg["fsorder"]}'] + ([f'-Dfsexact={fs_exact_file(work)}'] if cfg['fsorder'] == 'trace_or_3d' else []) + ([f'-Dbudgetby={cfg["budgetby"]}'] if cfg['budgetby'] != 'trace' else [])) if cfg['fromstart'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"])}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + (['-Dleastjump=true'] if cfg['leastjump'] else []) + (['-Dlandroom=true'] if cfg['landroom'] else []) + (['-Dljdirect=true'] if cfg['ljdirect'] else []) + (['-Dplusclosest=true'] if cfg['plusclosest'] else []) + ((['-Dfromstart=true', f'-Dfsorder={cfg["fsorder"]}'] + ([f'-Dfsexact={fs_exact_file(work)}'] if cfg['fsorder'] == 'trace_or_3d' else []) + ([f'-Dbudgetby={cfg["budgetby"]}'] if cfg['budgetby'] != 'trace' else []) + (['-Dfspool=true'] if cfg['fspool'] else []) + ([f'-Dsurvey={os.path.join(tmp, "survey.bin.gz")}'] if cfg['survey'] else [])) if cfg['fromstart'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"])}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -461,6 +480,10 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     m = re.search(r"least jumping from each start \(trace_or_3d\): the least trace jump's search (\d+) arrivals, (\d+) dropped; the least 3D jump's search (\d+) arrivals, (\d+) dropped; the writing search (\d+) arrivals, (\d+) dropped \((\d+) of them where neither search reached the landing\), (\d+) kept by the trace jump, (\d+) by the 3D jump alone", r.stdout)   # (2026-12-28) trace_or_3d's counts
     if m:
         for k, v in zip(FS3_COUNTS, m.groups()):
+            counts[k] = int(v)
+    m = re.search(r"pooled minima \(-Dfspool\): the least trace jump lowered by the 3D search's routes at (\d+) subsections, the least 3D jump by the trace search's at (\d+) \(over every start\); leasts that no route the writing search follows attains: (\d+) on the traces, (\d+) in 3D", r.stdout)   # (2026-12-29) -Dfspool's counts
+    if m:
+        for k, v in zip(POOL_COUNTS, m.groups()):
             counts[k] = int(v)
     m = re.search(r'direct crossings: (\d+) counted', r.stdout)   # (2026-12-22 late) -Dljdirect's count, compared with the reference's
     if m:
@@ -506,7 +529,8 @@ def compare(java, ref):
             + (('lj_direct',) if 'lj_direct' in rc or 'lj_direct' in jc else ()) \
             + (('closest_added',) if 'closest_added' in rc or 'closest_added' in jc else ()) \
             + (('fs_arrivals', 'fs_dropped') if 'fs_arrivals' in rc or 'fs_arrivals' in jc else ()) \
-            + (FS3_COUNTS if 'fs_arr_t' in rc or 'fs_arr_t' in jc else ()):
+            + (FS3_COUNTS if 'fs_arr_t' in rc or 'fs_arr_t' in jc else ()) \
+            + (POOL_COUNTS if 'fs_pool_t' in rc or 'fs_pool_t' in jc else ()):
         if jc.get(k) != rc.get(k):
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
     # the relative Coulomb P ('bestpair', 2026-12-14): each rupture's, to the bit (the same sums, medians and products).
@@ -596,7 +620,7 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         land_room=bool(cfg['landroom']), ljdirect=bool(cfg['ljdirect']), plus_closest=bool(cfg['plusclosest']),
         from_start=cfg['fsorder'] if cfg['fromstart'] else False,
         fs_exact=fs_exact_file(work) if cfg['fromstart'] and cfg['fsorder'] == 'trace_or_3d' else None,
-        budget_by=cfg['budgetby']).run()
+        budget_by=cfg['budgetby'], fs_pool=bool(cfg['fspool'])).run()
 
 
 def prune_exact(pruned, full, floor):
@@ -629,6 +653,22 @@ def prune_exact(pruned, full, floor):
     return problems, moved
 
 
+def survey_check(tmp, ruptures, jout, parent):
+    """(2026-12-29) Build's -Dsurvey records (survey.py) against the build itself: the ruptures they rebuild are its set
+    (each stored path's ends and length, the emitted and unique counts), each arrival kept meets a criterion and each
+    refused neither, its log's counts."""
+    import survey
+    path = os.path.join(tmp, 'survey.bin.gz')
+    if not os.path.isfile(path):
+        return ['survey: no records']
+    R = survey.read_records(path)
+    rb = survey.rebuild(R, parent)
+    fails, _ = survey.validate(R, rb, parent, survey.log_counts(jout), {'java.bin': survey.bin_of(ruptures, rb['z'])},
+                               lambda *_: None, equal=('java.bin',))
+    os.remove(path)
+    return ['survey: ' + f for f in fails]
+
+
 def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None, ref_cache=None, stop_on_fail=False,
               threads=4, timeout=None):
     """Build against the reference on each case. ref_cache (case name -> reference result): computed references are kept
@@ -659,6 +699,8 @@ def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=
                 problems, rc = ['Build failed: ' + jout.strip().splitlines()[-1] if jout.strip() else 'Build failed'], {}
             else:
                 problems, rc = compare(java, ref)
+            if java is not None and cfg['survey']:   # (2026-12-29) -Dsurvey's records against this build
+                problems += survey_check(tmp, java[0], jout, Work(work, sf, stiff_dir).parent)
             pnote = ''
             if java is not None and cfg['pfloor']:   # (2026-12-21) and against the same Build without the floor
                 full, fout = java_build(work, sf, dict(cfg, pfloor=None), classes, jar, threads=threads, tmp=tmp, stiff_dir=stiff_dir, timeout=timeout)

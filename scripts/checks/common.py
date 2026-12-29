@@ -400,6 +400,9 @@ def run_settings(run_dir):
                           if c and c.get('geometry') and f.get('FROM_START') == 'trace_or_3d' else None),
                 # (2026-12-29) Build's -Dbudgetby: the jump budget and reach 'trace_or_3d' (on the traces or in 3D) or 'trace'
                 budget_by=f.get('JUMP_BUDGET_BY') or 'trace',
+                # (2026-12-29) Build's -Dfspool: pooled minima under 'trace_or_3d' (LEAST_JUMPING_MINIMA 'pooled'; 'own' or
+                # absent: each least from its own search)
+                fs_pool=f.get('LEAST_JUMPING_MINIMA') == 'pooled',
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],
                 # selectall (2026-12-10) and the width rule (2026-12-11): fixed rules of the notebook, recorded in
                 # settings.json; the length rule (2026-12-08 to 2026-12-11, retired): recorded only to refuse its runs

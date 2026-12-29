@@ -747,6 +747,8 @@ def pipeline(a, classes, feats, tag, near_km, radius, dist):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode:
             raise RuntimeError(f'{tag}: {what} failed: ' + (r.stdout + r.stderr).strip()[-1500:])
+        if what == 'Geom':   # (2026-12-29) its log, as the notebook keeps it: exact_all3.py reads Geom's reach there
+            open(os.path.join(d, 'geom.log'), 'w').write(r.stdout)
     return d
 
 

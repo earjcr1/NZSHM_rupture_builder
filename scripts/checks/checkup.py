@@ -2,7 +2,7 @@
 and the work directory's caches; it re-derives every rule independently of Build.java (common.py, reference_build.py)
 and checks the run's ruptures against them.
 
-    python checkup.py RUN_DIR [--sample N] [--seed 0] [--threads N]
+    python checkup.py RUN_DIR [--sample N] [--fs-starts N] [--seed 0] [--threads N]
 
 The sample of part 3 (2026-12-14): 1,000 multi-fault ruptures (all if fewer) unless an earlier checkup in the same
 WORK_DIR, with nothing flagged, checked 1,000 with the same code and the same rule settings: then 300. The code is a
@@ -26,7 +26,10 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    'bestpair', the switch the best-scoring pair for its next fault, planned on entering the departing fault. Under least
    jumping from each start (FROM_START, Build's -Dfromstart; 2026-12-27): no plan and no detour rule, but room on each
    landing; then the whole rupture, as written, among the ruptures the reference's own search from its start keeps
-   (ReferenceBuild.fs_routes), and every rupture that search keeps with P above the floor in the set.
+   (ReferenceBuild.fs_routes), and every rupture that search keeps with P above the floor in the set. That search is
+   most of the checkup's time (about 15 CPU-seconds a start, three passes under 'trace_or_3d'): --fs-starts N
+   (2026-12-29; the notebook's checkup: 50) runs it for the sampled ruptures of N of the sample's start subsections
+   only, the rest of the sample checked against every other rule; without it (the_works), every start of the sample.
    And prefix closure: Build records a rupture at every step once its last fault has MIN_PER_FAULT subsections, so
    every such prefix of a rupture must be in the set too. After the P floor, a prefix need not be: the path written is
    the one with the least total jump, but P is the highest over a set's paths, so a prefix of the path written can be
@@ -109,7 +112,8 @@ _FS = {}     # least jumping from each start: per worker, (start, direction) -> 
 def _switch_job(q):
     """Part 3 for one sampled rupture: check_switches, and the total jump after each switch checked."""
     info = {}
-    v, k, sc = check_switches(_G['ref'], rupture(_G['buf'], _G['off'], q), _G['ref'].thr, _G.setdefault('plans', {}), info)
+    v, k, sc = check_switches(_G['ref'], rupture(_G['buf'], _G['off'], q), _G['ref'].thr, _G.setdefault('plans', {}), info,
+                              fs_only=_G.get('fs_only'))
     return v, k, sc, info.get('cum', []), info.get('fs', {})
 
 
@@ -158,7 +162,7 @@ def settings_key(raw):
 def choose_sample(run, code, skey):
     """Part 3's sample size, and why: QUICK_SAMPLE if an earlier run in the same folder has a checkup.json with this code
     and these settings, a full sample checked and nothing flagged; else FULL_SAMPLE."""
-    here = os.path.normpath(run); top = os.path.dirname(here)
+    here = os.path.normpath(os.path.abspath(run)); top = os.path.dirname(here)   # (2026-12-29: a bare relative RUN_DIR)
     want = json.dumps(skey, sort_keys=True)
     for d in sorted(os.listdir(top)):
         f = os.path.join(top, d, 'checkup.json')
@@ -398,10 +402,11 @@ def run_direction(x, W):
     return (0 if x[1] == W.next[x[0]] else 1) if len(x) >= 2 else None
 
 
-def check_switches(ref, r, thr, plans=None, info=None):
+def check_switches(ref, r, thr, plans=None, info=None, fs_only=None):
     """Check every fault switch of rupture r (subsections in order of travel) against the rules.
     Returns (violation or None, switch index, [Coulomb scores at the switches checked]). info (a dict): 'cum', the total
-    jump after each switch checked (metres)."""
+    jump after each switch checked (metres). fs_only (a set of start subsections, or None: all): under least jumping from
+    each start, the search from the start checked only for ruptures starting there (--fs-starts)."""
     W, par = ref.W, ref.W.parent
     fs = getattr(ref, 'from_start', False)
     rs = runs_of(r, par)
@@ -486,7 +491,7 @@ def check_switches(ref, r, thr, plans=None, info=None):
             return 'width rule (single): a jump longer than the departure subsection\'s down-dip width', k, scores
     if ref.width_m is not None and not ref.width_single and cum > ref.meanwidth_m(r):   # 'total': the complete rupture
         return 'width rule (total): total jump past the rupture\'s mean down-dip width', len(rs) - 1, scores
-    if fs:   # (2026-12-27) the rupture as written among those the reference's search from its start keeps
+    if fs and (fs_only is None or int(r[0]) in fs_only):   # (2026-12-27) the rupture as written among those the reference's search from its start keeps
         starts = [(int(r[0]), d0) for d0 in ([rdir[0]] if rdir[0] is not None else [0, 1])]
         found = False
         for st0 in starts:
@@ -1211,6 +1216,30 @@ def check_thinning(run, st, buf, off, tbuf, toff, cums, say, flags, seed, n_mag=
         say('  the thinning: consistent')
 
 
+def run_reference(st, log):
+    """The reference builder at a run's settings (run_settings), as its build applied them (its log, build.log's text):
+    part 1's, and the survey's (survey.py, 2026-12-29). Returns it and the running-length rule the log states."""
+    # (2026-12-19) the running-length rule as the build applied it, from its log: 1 the length since the last jump (from that
+    # evening), 2 the whole length so far (that afternoon, when settings.json's 'RUNNING_LENGTH' meant it), 0 off
+    rl_log = (1 if 'travelled since its last jump' in log else
+              2 if "running length: a jump's 3D distance (near.csv) <= the rupture's along-strike length so far" in log else 0)
+    ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
+                    st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
+                    cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], landing=st['landing'],
+                    selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'],
+                    **dict(prob_args(st), **({'areas': st['areas']} if st['slip'] == 'area' else {})), slip=st['slip'],
+                    jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
+                    gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
+                    runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'),
+                    ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'],
+                    leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')),
+                    plus_closest=bool(st.get('plus_closest')), from_start=st.get('from_start') or False,
+                    fs_exact=st.get('fs_exact'), budget_by=st.get('budget_by', 'trace'), fs_pool=bool(st.get('fs_pool')))
+    if getattr(ref, 'pemp', False):   # the exposures per rupture: five from 2026-12-18 late (X_BEND_SS), as the build's log says
+        ref.nx = (6 if 'X_CAP += -ln w' in log else 5) if 'X_BEND_SS' in log else len(ref.epar)   # (X_CAP a sixth under the dip-slip cap's first rule, 2026-12-22 morning: flagged)
+    return ref, rl_log
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('run')
@@ -1218,6 +1247,9 @@ def main():
                     f'{QUICK_SAMPLE:,} where this code and these settings have passed a full checkup)')
     ap.add_argument('--relp-sample', type=int, default=None, help=f'part 6\'s relative-P sample (default: {RELP_FULL}, '
                     f'or {RELP_QUICK} with part 3\'s small sample)')
+    ap.add_argument('--fs-starts', type=int, default=None, help='under least jumping from each start: the search from '
+                    'the start checked for the sampled ruptures of this many of the sample\'s start subsections, chosen '
+                    'by the seed (default: every one; the notebook: 50)')
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--threads', type=int, default=os.cpu_count() or 1,
                     help='processes for the sampled ruptures of parts 3 and 6 (default: every core)')
@@ -1288,6 +1320,11 @@ def main():
         expect += ['both on the traces or in 3D (-Dbudgetby=trace_or_3d', 'on the traces or in 3D (-Dbudgetby=trace_or_3d):']
     elif '-Dbudgetby=trace_or_3d' in log:
         flags.append('the build used the budget and reach on the traces or in 3D (-Dbudgetby=trace_or_3d), which settings.json does not record (JUMP_BUDGET_BY)')
+    # (2026-12-29) pooled minima (LEAST_JUMPING_MINIMA 'pooled', Build's -Dfspool): the build log states it
+    if st.get('fs_pool'):
+        expect += ['(-Dfspool: pooled minima;', 'pooled minima (-Dfspool): the least trace jump lowered']
+    elif '(-Dfspool' in log:
+        flags.append('the build pooled the least-jumping minima (-Dfspool=true), which settings.json does not record (LEAST_JUMPING_MINIMA)')
     # landing room and direct crossings (2026-12-22 late, LANDING_ROOM, DIRECT_CROSSINGS; Build's -Dlandroom, -Dljdirect)
     for key, flag, line in (('land_room', 'LANDING_ROOM', 'landing room (-Dlandroom=true)'),
                             ('ljdirect', 'DIRECT_CROSSINGS', 'direct crossings (-Dljdirect=true)'),
@@ -1446,30 +1483,13 @@ def main():
     if cnt.get('width_removed') is not None:
         say(f'  the width rule (total) removed {cnt["width_removed"]:,} of {cnt["unique"]:,} ruptures')
 
-    # (2026-12-19) the running-length rule as the build applied it, from its log: 1 the length since the last jump (from that
-    # evening), 2 the whole length so far (that afternoon, when settings.json's 'RUNNING_LENGTH' meant it), 0 off
-    rl_log = (1 if 'travelled since its last jump' in log else
-              2 if "running length: a jump's 3D distance (near.csv) <= the rupture's along-strike length so far" in log else 0)
-    ref = Reference(st['work'], st['subset'], st['dist'], st['thr'], st['turn'], st['connection'], st['minper'],
-                    st['kagan'], st['glob'], st['noindirect'], st['tol'], st['mumax'], stiff_dir=st['stiff'],
-                    cumjump=st['cumjump'], taper=st['taper'], rule=st['rule'], landing=st['landing'],
-                    selectall=st['selectall'], widths=st['widths'], width_mode=st['width_mode'],
-                    **dict(prob_args(st), **({'areas': st['areas']} if st['slip'] == 'area' else {})), slip=st['slip'],
-                    jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
-                    gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
-                    runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'),
-                    ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'],
-                    leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')),
-                    plus_closest=bool(st.get('plus_closest')), from_start=st.get('from_start') or False,
-                    fs_exact=st.get('fs_exact'), budget_by=st.get('budget_by', 'trace'))
+    ref, rl_log = run_reference(st, log)
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',
                                2: 'in 3D, within the rupture\'s whole length so far (DIST_KM RUNNING_LENGTH_TOTAL, or RUNNING_LENGTH '
                                   'before the evening of 2026-12-19); '}.get(rl_log, '')
                               + f'the candidates within {st["dist"]:g} km on the traces'))
-    if getattr(ref, 'pemp', False):   # the exposures per rupture: five from 2026-12-18 late (X_BEND_SS), as the build's log says
-        ref.nx = (6 if 'X_CAP += -ln w' in log else 5) if 'X_BEND_SS' in log else len(ref.epar)   # (X_CAP a sixth under the dip-slip cap's first rule, 2026-12-22 morning: flagged)
     # (2026-12-18) the jumps on the fault traces; before, by the 3D distance (the build's line says which)
     say('  jump distances: ' + ('on the fault traces (trace_dist.csv): the candidates, the total and the empirical P; the gap share '
                                 'from the trace ends' if ref.on_traces else
@@ -1498,6 +1518,8 @@ def main():
                          'rule checks below use the caches now, and may flag ruptures that were legal then')
         say(f'  geometry the build read: {built}; the caches now: {seen_c}')
 
+    tp = {'1. the run': time.time() - t0}   # (2026-12-29) each part's time, in the last line
+    tq = time.time()
     # ---- 2. shape (every rupture, one pass) ----
     W = ref.W
     par = W.parent
@@ -1512,6 +1534,8 @@ def main():
         toff = offsets(tbuf)
         _, nf, _ = shape_report('ruptures.bin (thinned)', tbuf, toff, W, st['minper'], c1, c2, say, flags, tc)
 
+    tp['2. shape'] = time.time() - tq
+    tq = time.time()
     # ---- 3. the rules at every switch, and prefix closure ----
     rng = random.Random(a.seed)
     multi = np.nonzero(runs_per > 1)[0].tolist()
@@ -1531,7 +1555,11 @@ def main():
         return False
     missing_prefix = width_prefix = 0
     floor_prefix = {}                          # (2026-12-20) after the P floor: a prefix not in the floored set, by its key
-    _G.update(ref=ref, buf=buf, off=off)
+    fs_all = sorted({int(buf[off[q] + 1]) for q in pick}) if st.get('from_start') else []   # the sample's start subsections
+    fs_only = None
+    if st.get('from_start') and a.fs_starts is not None and a.fs_starts < len(fs_all):   # (2026-12-29) --fs-starts N
+        fs_only = set(random.Random(a.seed).sample(fs_all, max(0, a.fs_starts)))
+    _G.update(ref=ref, buf=buf, off=off, fs_only=fs_only)
     fs_seen, fs_missing, fs_floor = set(), 0, (floor['p_floor'] if floor else (st.get('pfloor') or 0.0))
     for q, (v, k, sc, cj, fsr) in zip(pick, pmap(_switch_job, pick, a.threads)):
         r = rupture(buf, off, q)
@@ -1613,14 +1641,19 @@ def main():
         say(floor_say)
     say(f'  sample: {why}')
     if st.get('from_start'):
-        say(f'  least jumping from each start: the reference\'s search from {len(fs_seen):,} starts (start x direction) of the sample; '
-            f'each sampled rupture among those its start\'s search keeps, and every one it keeps with P above {fs_floor:g} in the set')
+        fs_n = sum(1 for q in pick if fs_only is None or int(buf[off[q] + 1]) in fs_only)
+        say(f'  least jumping from each start: the reference\'s search from {len(fs_seen):,} starts (start x direction) of '
+            + (f'{len(fs_only):,} of the sample\'s {len(fs_all):,} start subsections (--fs-starts {a.fs_starts}), its {fs_n:,} '
+               f'sampled ruptures' if fs_only is not None else f'the sample\'s {len(fs_all):,} start subsections') +
+            f'; each sampled rupture among those its start\'s search keeps, and every one it keeps with P above {fs_floor:g} in the set')
     say(f'  violations: {dict(viol) if viol else "none"}')
     if viol:
         flags.append('rules: ' + '; '.join(f'{v:,} x {k}' for k, v in viol.items()))
         for k2_, ex in examples.items():
             say(f'    e.g. ({k2_}): {ex}')
 
+    tp['3. the switches'] = time.time() - tq
+    tq = time.time()
     # ---- 4. margins ----
     say('4. MARGINS')
     s = np.array([x for x in scores if x is not None])
@@ -1641,21 +1674,27 @@ def main():
     if n_used > BIG_SET or big:
         flags.append(f'large set: {n_used:,} ruptures, {big:,} with more than {BIG_FAULTS} faults')
 
+    tp['4. margins'] = time.time() - tq
+    tq = time.time()
     if thinned:
         check_thinning(a.run, st, buf, off, tbuf, toff, cums, say, flags, a.seed, ref=ref, n_relp=a.relp_sample, threads=a.threads)
+        tp['6. the thinning'] = time.time() - tq
+        tq = time.time()
         del buf
     flat, starts, lens = read_flat(os.path.join(a.run, 'ruptures.bin'))
     check_export(a.run, st, flat, lens, say, flags)
     if os.path.isfile(os.path.join(a.run, 'ruptures_jaccard.bin')) and os.path.isdir(os.path.join(a.run, 'rupture_set_jaccard')):
         flat, starts, lens = read_flat(os.path.join(a.run, 'ruptures_jaccard.bin'))
         check_export(a.run, st, flat, lens, say, flags, 'rupture_set_jaccard', 'ruptures_jaccard.bin')
-    say(f'  checkup took {time.time() - t0:.0f} s')
+    tp['5. the export'] = time.time() - tq
+    say(f'  checkup took {time.time() - t0:.0f} s: ' + ', '.join(f'{k} {v:.0f} s' for k, v in tp.items()))
 
     head =[f'CHECKUP of {os.path.basename(os.path.normpath(a.run))}: ' + (f'{len(flags)} flags' if flags else 'nothing flagged')]
     head += [f'  FLAG: {f}' for f in flags] + ['']
     text = '\n'.join(head + lines) + '\n'
     open(os.path.join(a.run, 'checkup_report.txt'), 'w').write(text)
     json.dump(dict(code=code, code_files=code_parts, settings=skey, sample=a.sample, relp_sample=a.relp_sample, checked=len(pick), multi_fault=len(multi),
+                   fs_starts=(len(fs_only) if fs_only is not None else len(fs_all)) if st.get('from_start') else None,
                    full=len(pick) >= min(FULL_SAMPLE, len(multi)), flags=flags, date=time.strftime('%Y-%m-%d %H:%M:%S %Z')),
               open(os.path.join(a.run, 'checkup.json'), 'w'), indent=1)
     print(text)

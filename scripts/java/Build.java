@@ -315,6 +315,28 @@ public class Build {
   static final String FSORDER = System.getProperty("fsorder", "trace");
   static final String FSEXACT = System.getProperty("fsexact");
   static final boolean FS3D = !FSORDER.equals("trace"), FSLEN = FSORDER.equals("trace_3d_length"), FSEITHER = FSORDER.equals("trace_or_3d");
+  // -Dfspool (2026-12-29, the user's: pooled minima): under 'trace_or_3d', each least over the routes EITHER search follows
+  // from the start: the least trace jump to a subsection over both searches' routes, and likewise the least 3D jump (each
+  // search records both totals of every route it follows; its own drops still by its own total). So a route one search
+  // finds counts against the other's criterion: at Wairau 2, from Alpine 92, the 3D least was a 96.8 km detour (the 3D
+  // search kept only the route via Flaxmore at Wairau 10, which cannot go on), while the trace search's route there is 9.4
+  // km in 3D. The leasts can only fall, so the writing search keeps the same ruptures or fewer. Without it (2026-12-28 to
+  // 12-29), each least from its own search
+  static final boolean FSPOOL = Boolean.getBoolean("fspool");
+  // -Dsurvey=FILE (2026-12-29, the user's: the survey of odd decisions, scripts/checks/survey.py): under -Dfsorder=
+  // trace_or_3d, the writing search's decisions, gzipped; the build itself unchanged. A header (int 0x53525631, int
+  // version 1, int the subsections, int SVNEAR: TOL in metres), then per start (start subsection x direction) a block:
+  // short the start, byte its direction, int its records, int its ruptures written; the records in the order popped
+  // (33 bytes each): int id (from 1: an arrival kept, the id its crossings and the ruptures written from it name; -1: an
+  // arrival refused within SVNEAR of a least, or where neither search reached its landing), int the id it crossed from (0:
+  // the start's own section), short the departure subsection, short the landing, byte the direction there, int its trace
+  // and 3D totals (metres), int the two leasts there (-1: not reached), float its P at the landing; then the ruptures
+  // written (6 bytes each): int the arrival walked (0: the start's section), short the subsections walked on its section,
+  // the landing (or the start) included. A rupture: the chain of arrivals back to the start, each section walked from its
+  // landing to the next departure
+  static final String SURVEY = System.getProperty("survey");
+  static DataOutputStream SVOUT; static long SVNEAR;
+  static final AtomicLong SVSTARTS = new AtomicLong(), SVKEPT = new AtomicLong(), SVNEARN = new AtomicLong(), SVEMITS = new AtomicLong();
   static int[][][] candX;           // -Dfromstart, orders with 3D: candX[s][d][q/3], cand[s][d]'s entry q's exact 3D distance (metres, 0 within TOL)
   static Map<Long, Integer> EXM;    // -Dfsexact's exact 3D distance per pair (key min << 32 | max), metres (Math.round; not 0 within TOL)
   // -Dbudgetby (2026-12-29, the user's): 'trace_or_3d', the jump budget and the candidates' reach on the traces OR in 3D.
@@ -616,8 +638,10 @@ public class Build {
     if (FROMSTART && (LEASTJUMP || LJDIRECT || PLUSCLOSEST)) throw new IllegalArgumentException("-Dfromstart replaces -Dleastjump, -Dljdirect and -Dplusclosest");
     if (FROMSTART && !(FSORDER.equals("trace_3d_length") || FSORDER.equals("trace_3d") || FSORDER.equals("trace") || FSEITHER)) throw new IllegalArgumentException("-Dfsorder "+FSORDER+": trace, trace_or_3d, trace_3d_length or trace_3d");
     if (FROMSTART && FS3D && FSEXACT == null) throw new IllegalArgumentException("-Dfromstart with -Dfsorder="+FSORDER+" needs -Dfsexact: the exact 3D distances of every near.csv pair");
+    if (FSPOOL && !(FROMSTART && FSEITHER)) throw new IllegalArgumentException("-Dfspool: with -Dfromstart and -Dfsorder=trace_or_3d (the two searches it pools)");
+    if (SURVEY != null && !(FROMSTART && FSEITHER)) throw new IllegalArgumentException("-Dsurvey: with -Dfromstart and -Dfsorder=trace_or_3d (the writing search's decisions)");
     if (FROMSTART && !FSEITHER) System.out.println("least jumping from each start: routes to a landing compared by "+"the total jump on the traces"+(FS3D ? ", then the total 3D jump (exact, 0 within TOL)" : "")+(FSLEN ? ", then the on-fault distance" : "")+" (-Dfsorder="+FSORDER+")");
-    if (FROMSTART && FSEITHER) System.out.println("least jumping from each start: a landing kept where its total jump on the traces is at most the least there, or its total 3D jump (exact, 0 within TOL) at most the least there, each least from its own search from the start (-Dfsorder=trace_or_3d: three searches per start, the third writing)");
+    if (FROMSTART && FSEITHER) System.out.println("least jumping from each start: a landing kept where its total jump on the traces is at most the least there, or its total 3D jump (exact, 0 within TOL) at most the least there, "+(FSPOOL ? "each least over the routes either of two searches from the start follows (-Dfspool: pooled minima; each search's drops by its own total)" : "each least from its own search from the start")+" (-Dfsorder=trace_or_3d: three searches per start, the third writing)");
     if (FROMSTART) System.out.println("least jumping from each start (-Dfromstart=true): no plans; every crossing that passes is a candidate, and a landing is kept only where no kept rupture from the same start reaches its subsection with less jumping (landing on it, or earlier on its fault section and walking on)");
     if (LANDROOM && !FROMSTART) System.out.println("landing room (-Dlandroom=true): a plan chooses only landing directions with room (min("+MINPER+", the fault section's size) subsections ahead, in the subset)");
     if (FROMSTART) System.out.println("landing room: every crossing needs room on its landing (min("+MINPER+", the fault section's size) subsections ahead, in the subset), as under -Dlandroom");
@@ -653,6 +677,9 @@ public class Build {
     LongMin seen = new LongMin(1<<seenLog2, PCONS ? PK : 1, PEMP ? NX : 0);
     File tmp = outFile.equals("none") ? null : new File(outFile+".paths.tmp");
     DataOutputStream out = tmp == null ? null : new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp), 1<<20));
+    if (SURVEY != null) { SVNEAR = Math.round(TOL*1000);   // (-Dsurvey: its header)
+      SVOUT = new DataOutputStream(new BufferedOutputStream(new java.util.zip.GZIPOutputStream(new FileOutputStream(SURVEY), 1<<16), 1<<20));
+      SVOUT.writeInt(0x53525631); SVOUT.writeInt(1); SVOUT.writeInt(n); SVOUT.writeInt((int) SVNEAR); }
     AtomicInteger nextStart = new AtomicInteger(); long t0 = System.currentTimeMillis();
     AtomicLong nUnique = new AtomicLong();
     ExecutorService ex = Executors.newFixedThreadPool(nth); List<Future<?>> fs = new ArrayList<>();
@@ -668,6 +695,9 @@ public class Build {
     try { for (Future<?> f : fs) f.get(); }
     catch (ExecutionException e) { System.err.println("a worker failed: "+e.getCause()); e.getCause().printStackTrace(); System.exit(1); }
     ex.shutdown();
+    if (SVOUT != null) { SVOUT.close();
+      System.out.printf("survey records (-Dsurvey, %s): %d starts, %d arrivals kept, %d refused within %d m of a least or where neither search reached the landing, %d ruptures written%n",
+          SURVEY, SVSTARTS.get(), SVKEPT.get(), SVNEARN.get(), SVNEAR, SVEMITS.get()); }
     long nPaths = 0, nKept = 0, pZero = 0; double pSum = 0;
     if (out != null) { out.close();
       boolean relp = CONNECTION.equals("bestpair");
@@ -716,7 +746,9 @@ public class Build {
     if (FROMSTART && FSEITHER) { long[] ar = new long[3], dr = new long[3]; long kt = 0, k3 = 0, du = 0;
       synchronized (walkers) { for (Walker w : walkers) { for (int k=0;k<3;k++) { ar[k] += w.fsArrP[k]; dr[k] += w.fsDropP[k]; } kt += w.fsKeptT; k3 += w.fsKept3; du += w.fsDropU; } }
       System.out.printf("least jumping from each start (trace_or_3d): the least trace jump's search %d arrivals, %d dropped; the least 3D jump's search %d arrivals, %d dropped; the writing search %d arrivals, %d dropped (%d of them where neither search reached the landing), %d kept by the trace jump, %d by the 3D jump alone%n",
-        ar[0], dr[0], ar[1], dr[1], ar[2], dr[2], du, kt, k3); }
+        ar[0], dr[0], ar[1], dr[1], ar[2], dr[2], du, kt, k3);
+      if (FSPOOL) { long pt = 0, px = 0, ut = 0, ux = 0; synchronized (walkers) { for (Walker w : walkers) { pt += w.fsPoolT; px += w.fsPoolX; ut += w.fsUnbT; ux += w.fsUnbX; } }
+        System.out.printf("pooled minima (-Dfspool): the least trace jump lowered by the 3D search's routes at %d subsections, the least 3D jump by the trace search's at %d (over every start); leasts that no route the writing search follows attains: %d on the traces, %d in 3D%n", pt, px, ut, ux); } }
     if (PFLOOR > 0) { long pr = 0; synchronized (walkers) { for (Walker w : walkers) pr += w.pruned; }
       System.out.printf("pruned at P <= %s: %d paths cut there, %s%n", PFLOOR, pr, FROMSTART ? "not written (still followed: -Dfromstart)" : "neither written nor extended"); }
     long peak = 0;   // (2026-12-15) the heap's use: each pool's peak, summed (an upper bound on the whole heap's peak)
@@ -1096,8 +1128,8 @@ public class Build {
 
   // -Dfromstart: a queued arrival: its jumping so far (metres), its place in the queue's order of arrival, the rupture
   // (subsections, directions, the jumping when each was pushed) and its exposures at the landing
-  static final class Arr { final long cum, k3, kl, seq; final int[] path; final byte[] dirs; final long[] cumAt; final double[] x;   // (cum, k3, kl: the route's key, -Dfsorder)
-    Arr(long cum, long k3, long kl, long seq, int[] path, byte[] dirs, long[] cumAt, double[] x) { this.cum = cum; this.k3 = k3; this.kl = kl; this.seq = seq; this.path = path; this.dirs = dirs; this.cumAt = cumAt; this.x = x; } }
+  static final class Arr { final long cum, k3, kl, seq; final int[] path; final byte[] dirs; final long[] cumAt; final double[] x; final int par;   // (cum, k3, kl: the route's key, -Dfsorder; par: -Dsurvey's id of the arrival it crossed from)
+    Arr(long cum, long k3, long kl, long seq, int[] path, byte[] dirs, long[] cumAt, double[] x, int par) { this.cum = cum; this.k3 = k3; this.kl = kl; this.seq = seq; this.path = path; this.dirs = dirs; this.cumAt = cumAt; this.x = x; this.par = par; } }
   // -Dfromstart: is the key (at, a3, al) smaller than (bt, b3, bl)? (the trace jump, the 3D jump, the on-fault distance)
   static boolean fsLess(long at, long a3, long al, long bt, long b3, long bl) { return at != bt ? at < bt : a3 != b3 ? a3 < b3 : al < bl; }
   // -Dfromstart: the queues' orders: by the key (the trace jump, the 3D jump, the on-fault distance), then arrival; and
@@ -1278,14 +1310,40 @@ public class Build {
     // fsKeptT, fsKept3: pass 2's arrivals kept by the trace criterion, and by the 3D one alone; fsDropU: its drops where
     // neither search reached the landing
     long[] fsMT, fsMX; int[] fsTE; int nTE, fsPass = -1; final long[] fsArrP = new long[3], fsDropP = new long[3]; long fsKeptT, fsKept3, fsDropU;
+    // (2026-12-29, -Dfspool) fsPT: the 3D search's least trace jump at each subsection; fsPX: the trace search's least 3D
+    // jump (each over the routes it follows; pooled into fsMT, fsMX before the writing search, fsPool). fsPoolT, fsPoolX:
+    // the subsections (per start) where they lowered a least; fsUnbT, fsUnbX: the leasts no route the writing search
+    // follows attains (a least set by a route it does not build; 0 without pooling, as it builds all the searches keep)
+    long[] fsPT, fsPX; long fsPoolT, fsPoolX, fsUnbT, fsUnbX;
+    // (2026-12-29, -Dsurvey) the start's records and ruptures written, buffered (svR, svE) and written as one block at the
+    // start's end; svCur: the id of the arrival being walked (0: the start's own section); svN: arrivals kept, svNR:
+    // records, svNE: ruptures written
+    ByteArrayOutputStream svRB, svEB; DataOutputStream svR, svE; int svCur, svN, svNR, svNE;
+    void svBegin() { if (svRB == null) { svRB = new ByteArrayOutputStream(1<<16); svEB = new ByteArrayOutputStream(1<<16); svR = new DataOutputStream(svRB); svE = new DataOutputStream(svEB); }
+      svRB.reset(); svEB.reset(); svCur = svN = svNR = svNE = 0; }
+    void svRec(int id, Arr a, int L, double p) { svNR++; if (id < 0) SVNEARN.incrementAndGet(); else SVKEPT.incrementAndGet();
+      try { int m = a.path.length; svR.writeInt(id); svR.writeInt(a.par); svR.writeShort(a.path[m-2]); svR.writeShort(L); svR.writeByte(a.dirs[m-1]);
+        svR.writeInt((int) a.cum); svR.writeInt((int) a.k3); svR.writeInt(fsMT[L] == Long.MAX_VALUE ? -1 : (int) fsMT[L]); svR.writeInt(fsMX[L] == Long.MAX_VALUE ? -1 : (int) fsMX[L]);
+        svR.writeFloat((float) p); } catch (IOException e) { throw new UncheckedIOException(e); } }
+    void svEmit(int clen) { svNE++; SVEMITS.incrementAndGet(); try { svE.writeInt(svCur); svE.writeShort(clen); } catch (IOException e) { throw new UncheckedIOException(e); } }
+    void svEnd() { SVSTARTS.incrementAndGet();
+      try { synchronized (SVOUT) { SVOUT.writeShort(path[0]); SVOUT.writeByte(pdir[0]); SVOUT.writeInt(svNR); SVOUT.writeInt(svNE); svRB.writeTo(SVOUT); svEB.writeTo(SVOUT); } }
+      catch (IOException e) { throw new UncheckedIOException(e); } }
     void fsSearch() {
       if (fsM == null) { fsM = new long[n]; fsM3 = new long[n]; fsML = new long[n]; Arrays.fill(fsM, Long.MAX_VALUE); Arrays.fill(fsM3, Long.MAX_VALUE); Arrays.fill(fsML, Long.MAX_VALUE);
         fsTouched = new int[n]; fsStamp = new long[2*n]; fsRes = new boolean[2*n];
-        if (FSEITHER) { fsMT = new long[n]; fsMX = new long[n]; fsTE = new int[n]; Arrays.fill(fsMT, Long.MAX_VALUE); Arrays.fill(fsMX, Long.MAX_VALUE); } }
+        if (FSEITHER) { fsMT = new long[n]; fsMX = new long[n]; fsTE = new int[n]; Arrays.fill(fsMT, Long.MAX_VALUE); Arrays.fill(fsMX, Long.MAX_VALUE); }
+        if (FSPOOL) { fsPT = new long[n]; fsPX = new long[n]; Arrays.fill(fsPT, Long.MAX_VALUE); Arrays.fill(fsPX, Long.MAX_VALUE); } }
       if (!FSEITHER) { fsPass = -1; fsRun(); return; }
-      for (fsPass = 0; fsPass < 3; fsPass++) fsRun();
-      for (int k=0;k<nTE;k++) { int x = fsTE[k]; fsMT[x] = fsMX[x] = Long.MAX_VALUE; }
+      for (fsPass = 0; fsPass < 3; fsPass++) { if (fsPass == 2 && FSPOOL) fsPool(); if (fsPass == 2 && SVOUT != null) svBegin(); fsRun(); }
+      if (SVOUT != null) svEnd();
+      for (int k=0;k<nTE;k++) { int x = fsTE[k]; fsMT[x] = fsMX[x] = Long.MAX_VALUE; if (FSPOOL) fsPT[x] = fsPX[x] = Long.MAX_VALUE; }
       nTE = 0; fsPass = -1; }
+    // -Dfspool: before the writing search, each least lowered to the other search's (pooled minima)
+    void fsPool() {
+      for (int k=0;k<nTE;k++) { int x = fsTE[k];
+        if (fsPT[x] < fsMT[x]) { fsMT[x] = fsPT[x]; fsPoolT++; }
+        if (fsPX[x] < fsMX[x]) { fsMX[x] = fsPX[x]; fsPoolX++; } } }
     void fsRun() {
       PriorityQueue<Arr> pq = new PriorityQueue<>(fsPass == 1 ? FS_BY3D : FS_BYKEY);
       fsK3 = 0; fsKL = FSLEN ? LENM[path[0]] : 0;
@@ -1296,17 +1354,24 @@ public class Build {
         else { fsArrP[fsPass]++;
           if (fsPass < 2) { if (fsM[L] < (fsPass == 0 ? a.cum : a.k3)) { fsDropP[fsPass]++; continue; } }   // (as 'trace', by the trace or the 3D jump)
           else { boolean byT = fsMT[L] != Long.MAX_VALUE && a.cum <= fsMT[L], by3 = fsMX[L] != Long.MAX_VALUE && a.k3 <= fsMX[L];
-            if (!byT && !by3) { fsDropP[2]++; if (fsMT[L] == Long.MAX_VALUE && fsMX[L] == Long.MAX_VALUE) fsDropU++; continue; }
+            if (!byT && !by3) { fsDropP[2]++; boolean un = fsMT[L] == Long.MAX_VALUE && fsMX[L] == Long.MAX_VALUE; if (un) fsDropU++;
+              if (SVOUT != null && (un || (fsMT[L] != Long.MAX_VALUE && a.cum - fsMT[L] < SVNEAR) || (fsMX[L] != Long.MAX_VALUE && a.k3 - fsMX[L] < SVNEAR)))
+                svRec(-1, a, L, pOfX(a.x, 0));   // (-Dsurvey: refused within the mapping error of a least, or unreached)
+              continue; }
             if (byT) fsKeptT++; else fsKept3++; } }
         len = 0; for (int q=0;q<a.path.length;q++) { cumM = a.cumAt[q]; pdir[len] = a.dirs[q]; push(a.path[q]); visitedParent[parent[a.path[q]]] = true; }
         System.arraycopy(a.x, 0, xAt, (len-1)*NX, NX); pAt[len-1] = pOfX(xAt, (len-1)*NX);   // (the same exposures, so the same P, as when it was queued)
+        if (fsPass == 2 && SVOUT != null) { svCur = ++svN; svRec(svCur, a, L, pAt[len-1]); }   // (-Dsurvey: a kept arrival)
         fsK3 = a.k3; fsKL = a.kl;
         fsWalk(pq, true);
         for (int q=1;q<a.path.length;q++) visitedParent[parent[a.path[q]]] = false;
         visitedParent[parent[a.path[0]]] = true; }
+      if (fsPass == 2 && FSPOOL) for (int k=0;k<nTE;k++) { int x = fsTE[k];   // (-Dfspool: the leasts no route this search follows attains; fsM, fsM3 its least totals)
+        if (fsMT[x] != Long.MAX_VALUE && fsM[x] > fsMT[x]) fsUnbT++;
+        if (fsMX[x] != Long.MAX_VALUE && fsM3[x] > fsMX[x]) fsUnbX++; }
       for (int k=0;k<nTouched;k++) { int x = fsTouched[k];
-        if (fsPass == 0) { fsMT[x] = fsM[x]; fsTE[nTE++] = x; }   // (trace_or_3d: the passes' minima kept for pass 2)
-        else if (fsPass == 1) { if (fsMT[x] == Long.MAX_VALUE) fsTE[nTE++] = x; fsMX[x] = fsM[x]; }
+        if (fsPass == 0) { fsMT[x] = fsM[x]; if (FSPOOL) fsPX[x] = fsM3[x]; fsTE[nTE++] = x; }   // (trace_or_3d: the passes' minima kept for pass 2; -Dfspool: the other total's too)
+        else if (fsPass == 1) { if (fsMT[x] == Long.MAX_VALUE) fsTE[nTE++] = x; fsMX[x] = fsM[x]; if (FSPOOL) fsPT[x] = fsM3[x]; }
         fsM[x] = fsM3[x] = fsML[x] = Long.MAX_VALUE; }
       nTouched = 0; len = 1; cumM = 0; }
     // the walk along the last fault section of path[0..len) from its last subsection (a landing, or the start): at each
@@ -1317,8 +1382,11 @@ public class Build {
         if (nEmit.get() > maxEmit || ((nEmit.get() & 0xFFFF) == 0 && System.currentTimeMillis() > deadline)) break;
         if (landed && fsPass < 0 && fsLess(cumM, fsK3, kl, fsM[s], fsM3[s], fsML[s])) { if (fsM[s] == Long.MAX_VALUE) fsTouched[nTouched++] = s; fsM3[s] = fsK3; fsM[s] = cumM; fsML[s] = kl; }
         else if (landed && (fsPass == 0 || fsPass == 1)) { long kv = fsPass == 0 ? cumM : fsK3;   // (trace_or_3d's passes 0 and 1: the trace or the 3D jump alone)
-          if (kv < fsM[s]) { if (fsM[s] == Long.MAX_VALUE) fsTouched[nTouched++] = s; fsM[s] = kv; } }
-        if (clen >= Math.min(MINPER, parentSize[s])) { if (len >= 2 && fsPass != 0 && fsPass != 1) { if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else emit(); } fsCross(pq, s, d, kl); }   // (-Dpfloor: not written, still followed; trace_or_3d: written in pass 2 only)
+          if (kv < fsM[s]) { if (fsM[s] == Long.MAX_VALUE) fsTouched[nTouched++] = s; fsM[s] = kv; }
+          if (FSPOOL) { long ov = fsPass == 0 ? fsK3 : cumM; if (ov < fsM3[s]) fsM3[s] = ov; } }   // (-Dfspool: the other total too, over every route followed)
+        else if (landed && fsPass == 2 && FSPOOL) { if (fsM[s] == Long.MAX_VALUE) fsTouched[nTouched++] = s;   // (-Dfspool: the writing search's least totals, for fsUnbT, fsUnbX)
+          if (cumM < fsM[s]) fsM[s] = cumM; if (fsK3 < fsM3[s]) fsM3[s] = fsK3; }
+        if (clen >= Math.min(MINPER, parentSize[s])) { if (len >= 2 && fsPass != 0 && fsPass != 1) { if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else { emit(); if (SVOUT != null) svEmit(clen); } } fsCross(pq, s, d, kl); }   // (-Dpfloor: not written, still followed; trace_or_3d: written in pass 2 only)
         int nx = d==0 ? nextS[s] : prevS[s]; if (nx < 0 || !inSubset[nx]) break;
         pdir[len] = d; push(nx); expStep(s, 0, bendA(turn(s, d, nx, d), s, nx), 0); s = nx; clen++; if (FSLEN) kl += LENM[nx]; }
       len = len1; }
@@ -1339,7 +1407,7 @@ public class Build {
         nPass.incrementAndGet();
         cumM += dm; pdir[len] = e; push(j); expStep(s, dm, bendA(turn(s, d, j, e), s, j), candG[s][d][q/3]);
         byte[] ds = new byte[len]; for (int k=0;k<len;k++) ds[k] = (byte)pdir[k];
-        pq.add(new Arr(cumM, FS3D ? fsK3 + candX[s][d][q/3] : 0, FSLEN ? kl + LENM[j] : 0, fsSeq++, Arrays.copyOf(path, len), ds, Arrays.copyOf(cumAt, len), Arrays.copyOfRange(xAt, (len-1)*NX, len*NX)));
+        pq.add(new Arr(cumM, FS3D ? fsK3 + candX[s][d][q/3] : 0, FSLEN ? kl + LENM[j] : 0, fsSeq++, Arrays.copyOf(path, len), ds, Arrays.copyOf(cumAt, len), Arrays.copyOfRange(xAt, (len-1)*NX, len*NX), svCur));
         len--; cumM -= dm; } }
     void emit() {
       nEmit.incrementAndGet();
