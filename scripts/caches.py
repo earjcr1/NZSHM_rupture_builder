@@ -3,21 +3,23 @@ shapes its contents, so that a change to any of them gives a new folder and noth
 
   geometry_fs-<fault sections>_near<NEAR_KM>_code-<code>/    geom.csv, near.csv, geom2.csv, mech.csv, kagan.csv,
                                                               contacts.csv, edge_gaps.csv, traces.csv, trace_dist.csv
-                                                              (2026-12-18) (and their logs)
-      shaped by: the fault-sections file's contents; NEAR_KM (how far near.csv lists pairs: max(100, DIST_KM + 1), so the
-      knobs' DIST_KM does not change it below 99 km; the candidates within DIST_KM on the traces, never closer than in 3D,
-      are all among them); the code: Geom.java, Geom2.java, kagan_pairs.py,
-      exact_geometry.py, and the OpenSHA jar (by file name).
+                                                              (2026-12-18), exact3_all.csv (2026-12-29) (and their logs)
+      shaped by: the fault-sections file's contents; NEAR_KM (how far near.csv lists pairs: max(100, DIST_KM + 1) km by
+      their exact 3D closest approach (2026-12-29; OpenSHA's estimate before), so the knobs' DIST_KM does not change it
+      below 99 km; every pair within DIST_KM on the traces or in 3D is among them, the 3D distance never longer than the
+      traces'); the code: Geom.java, Geom2.java, kagan_pairs.py, exact_geometry.py, exact_all3.py, exact_dist3.py, and
+      the OpenSHA jar (by file name). Geom lists OpenSHA's pairs out to reach_needed (NEAR_KM plus the most its distance
+      can read long), and exact_all3.py cuts near.csv, trace_dist.csv and kagan.csv to the pairs within NEAR_KM exact
+      (near.csv's dist_km the exact distance) and writes exact3_all.csv (i, j, OpenSHA's grid_km, exact_km: Build's
+      -Dfsexact).
   stiffness_fs-<fault sections>_r<SOURCE_RADIUS_KM>_code-<code>/    stiff_*.bin, receivers.txt (receivers computed so far)
       shaped by: the fault-sections file's contents; SOURCE_RADIUS_KM; Stiff.java and the jar. (Patch size, Lame
       constants and the stored quantities (raw tau and sigma sums; no cap since 2026-12-08) are fixed in Stiff.java, so
       its code covers them.) The stiffness of a
       receiver does not depend on the geometry cache, which only says which receivers a run needs.
 
-  exact3_<the geometry cache's label>_exactcode-<code>/    exact3_all.csv (2026-12-28; its log in cache.json)
-      every near.csv pair's exact 3D closest approach (exact_all3.py), for least jumping from each start's 'trace_or_3d'
-      (Build's -Dfsexact). Shaped by: the geometry cache (its label covers the fault sections, NEAR_KM and its code) and
-      the code: exact_all3.py, exact_geometry.py and exact_dist3.py. Made when first asked for (exact3_file).
+  (2026-12-28 to 12-29: exact3_<the geometry cache's label>_exactcode-<code>/exact3_all.csv, the exact distances of an
+  OpenSHA-listed geometry cache's pairs in their own cache; now in the geometry cache. Older runs' settings.json name it.)
 
 <fault sections> and <code> are the first 8 hex digits of SHA-256 hashes: of the file's bytes, and of the code with its
 comments, docstrings and blank lines removed (editing a comment does not make a new cache; editing code does). Each folder
@@ -32,11 +34,11 @@ import re
 import time
 import tokenize
 
-GEOMETRY_CODE = ['java/Geom.java', 'java/Geom2.java', 'kagan_pairs.py', 'exact_geometry.py']
+GEOMETRY_CODE = ['java/Geom.java', 'java/Geom2.java', 'kagan_pairs.py', 'exact_geometry.py', 'exact_all3.py', 'exact_dist3.py']
 STIFFNESS_CODE = ['java/Stiff.java']
 NEAR_KM_MIN = 100.0
 GEOMETRY_FILES = ['geom.csv', 'near.csv', 'geom2.csv', 'mech.csv', 'kagan.csv', 'contacts.csv', 'edge_gaps.csv', 'traces.csv',
-                  'trace_dist.csv']
+                  'trace_dist.csv', 'exact3_all.csv']
 
 
 def _strip_java(src):
@@ -113,7 +115,7 @@ def _folder(work, kind, label, info):
 def geometry_cache(work, scripts, fault_sections, jar, dist_km):
     """The geometry cache folder for these inputs (made if new; filled by the notebook's step 1)."""
     fs = file_sha(fault_sections)
-    near_km = max(NEAR_KM_MIN, float(dist_km) + 1.0)   # (2026-12-18: + 1 km, the candidates on the traces: near.csv's 3D grid distance reads up to ~0.7 km long)
+    near_km = max(NEAR_KM_MIN, float(dist_km) + 1.0)   # (2026-12-18: + 1 km, when near.csv's 3D distance was OpenSHA's grid's, up to ~0.7 km long)
     code, parts = _code_hash(scripts, GEOMETRY_CODE, jar)
     label = f'fs-{fs[:8]}_near{near_km:g}_code-{code[:8]}'
     return _folder(work, 'geometry', label, dict(kind='geometry', fault_sections=fault_sections, fault_sections_sha256=fs,
@@ -130,37 +132,21 @@ def stiffness_cache(work, scripts, fault_sections, jar, source_radius_km):
                                                   fixed_in_code='2 km patches, lambda = mu = 30 GPa, raw tau and sigma sums per receiver patch, no cap'))
 
 
-EXACT3_CODE = ['exact_all3.py', 'exact_geometry.py', 'exact_dist3.py']
-
-
-def exact3_file(geom_dir, scripts, nproc=7, say=print):
-    """(2026-12-28) The exact 3D distances of every near.csv pair of the geometry cache geom_dir (complete), from their
-    own cache folder beside it: made there with exact_all3.py if not yet (a few minutes), and its path returned."""
-    if not geometry_complete(geom_dir):
-        raise ValueError(f'{geom_dir}: the geometry cache is not complete')
-    g = os.path.basename(os.path.normpath(geom_dir))
-    if not g.startswith('geometry_'):
-        raise ValueError(f'{geom_dir}: not a geometry cache folder')
-    code, parts = _code_hash(scripts, EXACT3_CODE, 'none')
-    gi = json.load(open(os.path.join(geom_dir, 'cache.json')))
-    if file_sha(gi['fault_sections']) != gi['fault_sections_sha256']:
-        raise ValueError(f"{gi['fault_sections']}: not the fault sections the geometry cache {g} was made from")
-    d = os.path.join(os.path.dirname(os.path.normpath(geom_dir)), f'exact3_{g[len("geometry_"):]}_exactcode-{code[:8]}')
-    f = os.path.join(d, 'exact3_all.csv')
-    if os.path.exists(f):
-        return f
-    _folder(os.path.dirname(os.path.dirname(os.path.normpath(geom_dir))), 'exact3', f'{g[len("geometry_"):]}_exactcode-{code[:8]}',
-            dict(kind='exact3', geometry_cache=g, fault_sections=gi.get('fault_sections'), code_sha256=code, code=parts,
-                 files=['exact3_all.csv']))
+def opensha_reach(fault_sections, near_km):
+    """(2026-12-29) How far Geom must list OpenSHA's pairs (km) for the geometry cache to hold every pair within near_km
+    by exact 3D distance (exact_all3.reach_needed)."""
     import sys
-    sys.path.insert(0, scripts)
-    from exact_all3 import exact_all3
-    say(f'exact 3D distances of every near.csv pair: making {f} ...')
-    _, line = exact_all3(gi['fault_sections'], geom_dir, f, nproc)
-    info = json.load(open(os.path.join(d, 'cache.json'))); info['log'] = line
-    json.dump(info, open(os.path.join(d, 'cache.json'), 'w'), indent=1)
-    say(line)
-    return f
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from exact_all3 import reach_needed
+    return reach_needed(fault_sections, near_km)
+
+
+def exact3_file(geom_dir, scripts=None, nproc=7, say=print):
+    """(2026-12-28; 2026-12-29 in the geometry cache) The exact 3D distances of every near.csv pair of the geometry cache
+    geom_dir (complete): its exact3_all.csv. (scripts, nproc, say: unused since 2026-12-29.)"""
+    if not geometry_complete(geom_dir):
+        raise ValueError(f'{geom_dir}: the geometry cache is not complete (or predates exact3_all.csv, 2026-12-29)')
+    return os.path.join(geom_dir, 'exact3_all.csv')
 
 
 def geometry_complete(d):

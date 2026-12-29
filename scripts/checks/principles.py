@@ -40,7 +40,7 @@ most 4 GB, one or two threads.
    c. Reciprocity (Betti): unit slip on A loads B, summed over B's patches, as B loads A, summed over A's.
 3. Invariance of the geometry caches and of Build: the Kaikoura subset with its own caches, relabelled (fault sections in
    reverse order, other ids), moved (4 deg of longitude west: exact on the sphere) and turned (50 deg about its centre);
-   each through Geom, Geom2, kagan_pairs.py, exact_geometry.py, Stiff and Build (the run's rules, the budget at most 50 km,
+   each through Geom, Geom2, kagan_pairs.py, exact_geometry.py, exact_all3.py (2026-12-29), Stiff and Build (the run's rules, the budget at most 50 km,
    both jump-point rules); and the run's own caches with the subset file. The caches' intrinsic quantities (distances,
    angles, Kagan angles, stresses) and Build's ruptures, counters and P are compared with the subset's own.
 4. Known answers: the antiplane solution for a long vertical strike-slip fault from the surface to depth W, unit slip
@@ -92,8 +92,9 @@ INVENTORY = [
     ('geom.csv', 'geometry', 'Geom.java (OpenSHA)', ['Build.java', 'reference_build.py'],
      "cx, cy, cz: OpenSHA's patch centres in its UTM zone (m); fx, fy: the trace's azimuth from TRUE north (read by nothing); "
      'lenkm: the trace length on the sphere (km; the running length); dip, rake'),
-    ('near.csv', 'geometry', 'Geom.java', ['Build.java', 'reference_build.py', 'Stiff.java', 'kagan_pairs.py', 'exact_geometry.py'],
-     "OpenSHA's 3D distance between 1 km gridded surfaces (km): the candidates' superset, Stiff's receivers, 'closest'"),
+    ('near.csv', 'geometry', 'Geom.java, cut by exact_all3.py', ['Build.java', 'reference_build.py', 'Stiff.java', 'kagan_pairs.py', 'exact_geometry.py', 'exact_all3.py'],
+     "km, the exact 3D closest approach of the two surfaces (exact_all3.py, 2026-12-29; OpenSHA's 3D distance between 1 km "
+     "gridded surfaces before), the pairs within NEAR_KM by it: the candidates' superset, Stiff's receivers, 'closest'"),
     ('geom2.csv', 'geometry', 'Geom2.java', ['Build.java', 'common.py'],
      'azimuthal equidistant frame about 41.5S 173E (km east, km north, z = -depth): edge midpoints at mid-depth (turn tests)'),
     ('traces.csv', 'geometry', 'Geom2.java', ['Build.java', 'common.py'],
@@ -120,10 +121,11 @@ INVENTORY = [
      "km, exact 3D closest approach of the two surfaces (exact_geometry.py's, in the first subsection's azimuthal frame), "
      "with near.csv's grid_km beside it, for near.csv's pairs (its order) whose (1 - w) times near.csv's distance lies just "
      'over DS_MAX_3D_KM; Build (-Ddscapexact) and the reference take it there, near.csv elsewhere (the dip-slip cap)'),
-    ('exact3_all.csv', 'exact3', 'exact_all3.py (caches.exact3_file, the notebook)', ['common.py'],
+    ('exact3_all.csv', 'geometry', 'exact_all3.py (the notebook\'s step 1; its own cache 2026-12-28 to 12-29)', ['common.py', 'exact_all3.py'],
      "km, exact 3D closest approach of the two surfaces (exact_geometry.py's, in the first subsection's azimuthal frame) for "
-     "every near.csv pair (its order), near.csv's grid_km beside it; read under LEAST_JUMPING_BY 'trace_or_3d' (Build's "
-     '-Dfsexact, 2026-12-28), rounded to metres and 0 within MAPPING_TOL_KM: each jump\'s part of the 3D jump so far'),
+     "every near.csv pair (its order), OpenSHA's grid_km beside it; read under LEAST_JUMPING_BY 'trace_or_3d' (Build's "
+     '-Dfsexact, 2026-12-28), rounded to metres: 0 within MAPPING_TOL_KM, each jump\'s part of the 3D jump so far; as it '
+     "is, the reach in 3D (JUMP_BUDGET_BY 'trace_or_3d', Build's -Dbudgetby, 2026-12-29)"),
 ]
 
 
@@ -295,7 +297,8 @@ def part1(a, st, classes, ctx, say, flags, notes):
     src = {n: open(p).read() for n, p in (
         ('Build.java', os.path.join(SCRIPTS, 'java', 'Build.java')), ('Stiff.java', os.path.join(SCRIPTS, 'java', 'Stiff.java')),
         ('reference_build.py', os.path.join(HERE, 'reference_build.py')), ('common.py', os.path.join(HERE, 'common.py')),
-        ('kagan_pairs.py', os.path.join(SCRIPTS, 'kagan_pairs.py')), ('exact_geometry.py', os.path.join(SCRIPTS, 'exact_geometry.py')))}
+        ('kagan_pairs.py', os.path.join(SCRIPTS, 'kagan_pairs.py')), ('exact_geometry.py', os.path.join(SCRIPTS, 'exact_geometry.py')),
+        ('exact_all3.py', os.path.join(SCRIPTS, 'exact_all3.py')))}
     names = {e[0] for e in INVENTORY}
     for f, cache, writer, readers, frame in INVENTORY:
         say(f'     {f + ("*.bin" if f == "stiff_" else ""):<19} {cache:<9} {writer}; {frame}')
@@ -734,9 +737,12 @@ def pipeline(a, classes, feats, tag, near_km, radius, dist):
     d = tempfile.mkdtemp(prefix=f'geom_{tag}_', dir=a.tmp)
     gj = os.path.join(d, 'sections.geojson')
     json.dump(dict(type='FeatureCollection', features=feats), open(gj, 'w'))
-    for cmd, what in ((java(a, classes) + ['Geom', gj, d, f'{near_km:g}'], 'Geom'), (java(a, classes) + ['Geom2', gj, d], 'Geom2'),
+    sys.path.insert(0, SCRIPTS)
+    from exact_all3 import reach_needed   # (2026-12-29) as the notebook: OpenSHA's pairs that far, then cut by exact distance
+    for cmd, what in ((java(a, classes) + ['Geom', gj, d, f'{reach_needed(gj, near_km):g}'], 'Geom'), (java(a, classes) + ['Geom2', gj, d], 'Geom2'),
                       ([PY, os.path.join(SCRIPTS, 'kagan_pairs.py'), gj, d], 'kagan_pairs.py'),
                       ([PY, os.path.join(SCRIPTS, 'exact_geometry.py'), gj, d], 'exact_geometry.py'),
+                      ([PY, os.path.join(SCRIPTS, 'exact_all3.py'), gj, d, f'{near_km:g}', str(a.threads)], 'exact_all3.py'),
                       (java(a, classes) + ['Stiff', gj, d, f'{radius:g}', str(a.threads), f'{dist:g}', 'p'], 'Stiff')):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode:
@@ -851,7 +857,7 @@ def part3(a, st, classes, ctx, say, flags, notes):
                 ('moved 4 deg west', rotate(base, rotation([0, 0, 1], -4.0)), np.arange(n)),
                 ('turned 50 deg', rotate(base, rotation(centre, -50.0)), np.arange(n))]
     say(f'  the {sub} subset: {n} subsections on {len({f["properties"]["ParentID"] for f in base})} fault sections; each variant through Geom, Geom2, kagan_pairs.py, '
-        f'exact_geometry.py and Stiff (radius {radius:g} km), then Build (budget {bud:g} km, the run\'s other rules)')
+        f'exact_geometry.py, exact_all3.py and Stiff (radius {radius:g} km), then Build (budget {bud:g} km, the run\'s other rules)')
     cfg = dict(DEFAULT, dist=bud, cumjump=bud, thr=st['thr'], turn=st['turn'], kagan=st['kagan'], minper=st['minper'],
                tol=st['tol'], connection=st['connection'], glob=int(st['glob']), noindirect=int(st['noindirect']), leastjump=int(bool(st.get('leastjump'))), landroom=int(bool(st.get('land_room'))), ljdirect=int(bool(st.get('ljdirect'))), plusclosest=int(bool(st.get('plus_closest'))),
                mumax=st['mumax'], taper=st['taper'], selectall=int(st['selectall']), landing=st['landing'],

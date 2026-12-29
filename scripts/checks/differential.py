@@ -30,7 +30,10 @@ DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, 
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
                prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None, slip='unit',
                pfloor=None, bendtol=None, dscap=None, wshare=None, leastjump=0, landroom=0, ljdirect=0, plusclosest=0,
-               fromstart=0, fsorder='trace')
+               fromstart=0, fsorder='trace', budgetby='trace')
+# budgetby (2026-12-29): Build's -Dbudgetby, 'trace_or_3d' (the user's; with fromstart and fsorder 'trace_or_3d'): a crossing
+# refused only where the total jump would exceed cumjump both on the traces and in 3D (the exact distances, 0 within tol),
+# and a landing a candidate within dist on the traces or in 3D; 'trace' (not passed): both on the traces alone
 # fsorder (2026-12-28): with fromstart, Build's -Dfsorder: 'trace' or 'trace_or_3d' (the user's: a landing kept where its
 # trace jump is at most the least there or its exact 3D jump at most the least there; -Dfsexact, the exact 3D distances'
 # cache beside the geometry cache, caches.exact3_file). Its counts (each search's arrivals and drops, the writing search's
@@ -261,6 +264,18 @@ CASES = [
     ('west coast benchmark settings: from each start, trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0)),
     ('lower NI benchmark settings: from each start, trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0)),
     ('kaikoura empirical, posterior, from each start, trace or 3D, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
+    # (2026-12-29) the jump budget and the candidates' reach on the traces or in 3D (Build's -Dbudgetby=trace_or_3d, the
+    # user's): the reach binding (dist 15, no budget; dist 8), the budget binding (cumjump 8, 12; 30 on the west coast,
+    # where Alpine dips), and the benchmark's settings on four regions
+    ('empirical, from each start, trace or 3D, budget and reach trace or 3D, room', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, budgetby='trace_or_3d')),
+    ('empirical, from each start, trace or 3D, budget and reach trace or 3D, dist 8, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, dist=8.0, thr=0.01, budgetby='trace_or_3d')),
+    ('empirical, from each start, trace or 3D, budget and reach trace or 3D, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01, budgetby='trace_or_3d')),
+    ('empirical, from each start, trace or 3D, budget and reach trace or 3D, selectall, dist 15, cumjump 12, minper 1', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, cumjump=12.0, minper=1, thr=0.01, budgetby='trace_or_3d')),
+    ('west coast empirical, posterior, from each start, trace or 3D, budget and reach trace or 3D, selectall, dist 30, cumjump 30, kagan 90, pruned at 1e-6', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, dist=30.0, cumjump=30.0, kagan=90.0, thr=0, pfloor=1e-6, budgetby='trace_or_3d')),
+    ('benchmark settings: from each start, trace or 3D, budget and reach trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
+    ('west coast benchmark settings: from each start, trace or 3D, budget and reach trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
+    ('lower NI benchmark settings: from each start, trace or 3D, budget and reach trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
+    ('kaikoura empirical, posterior, from each start, trace or 3D, budget and reach trace or 3D, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
     ('lower NI default', 'lowerNI', {}),
     ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
     ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
@@ -383,11 +398,11 @@ def posterior_file(tmp):
 
 
 def fs_exact_file(work):
-    """(2026-12-28) The exact 3D distances of every near.csv pair of the geometry cache (-Dfsexact), from their own cache
-    beside it (made there if not yet: a few minutes)."""
+    """(2026-12-28) The exact 3D distances of every near.csv pair of the geometry cache (-Dfsexact): since 2026-12-29 its
+    own exact3_all.csv (caches.exact3_file)."""
     sys.path.insert(0, os.path.join(HERE, '..'))
     import caches
-    return caches.exact3_file(work, os.path.join(HERE, '..'))
+    return caches.exact3_file(work)   # (2026-12-29: the geometry cache's own)
 
 
 def ds_exact_file(work, tmp, cap, wshare=None):
@@ -404,7 +419,7 @@ def ds_exact_file(work, tmp, cap, wshare=None):
 
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None, mem='8g'):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + (['-Dleastjump=true'] if cfg['leastjump'] else []) + (['-Dlandroom=true'] if cfg['landroom'] else []) + (['-Dljdirect=true'] if cfg['ljdirect'] else []) + (['-Dplusclosest=true'] if cfg['plusclosest'] else []) + ((['-Dfromstart=true', f'-Dfsorder={cfg["fsorder"]}'] + ([f'-Dfsexact={fs_exact_file(work)}'] if cfg['fsorder'] == 'trace_or_3d' else [])) if cfg['fromstart'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"])}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + (['-Dleastjump=true'] if cfg['leastjump'] else []) + (['-Dlandroom=true'] if cfg['landroom'] else []) + (['-Dljdirect=true'] if cfg['ljdirect'] else []) + (['-Dplusclosest=true'] if cfg['plusclosest'] else []) + ((['-Dfromstart=true', f'-Dfsorder={cfg["fsorder"]}'] + ([f'-Dfsexact={fs_exact_file(work)}'] if cfg['fsorder'] == 'trace_or_3d' else []) + ([f'-Dbudgetby={cfg["budgetby"]}'] if cfg['budgetby'] != 'trace' else [])) if cfg['fromstart'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"])}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -580,7 +595,8 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         w_share=cfg['wshare'] or 'component', leastjump=bool(cfg['leastjump']),
         land_room=bool(cfg['landroom']), ljdirect=bool(cfg['ljdirect']), plus_closest=bool(cfg['plusclosest']),
         from_start=cfg['fsorder'] if cfg['fromstart'] else False,
-        fs_exact=fs_exact_file(work) if cfg['fromstart'] and cfg['fsorder'] == 'trace_or_3d' else None).run()
+        fs_exact=fs_exact_file(work) if cfg['fromstart'] and cfg['fsorder'] == 'trace_or_3d' else None,
+        budget_by=cfg['budgetby']).run()
 
 
 def prune_exact(pruned, full, floor):

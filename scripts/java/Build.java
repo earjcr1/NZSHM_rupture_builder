@@ -316,6 +316,15 @@ public class Build {
   static final String FSEXACT = System.getProperty("fsexact");
   static final boolean FS3D = !FSORDER.equals("trace"), FSLEN = FSORDER.equals("trace_3d_length"), FSEITHER = FSORDER.equals("trace_or_3d");
   static int[][][] candX;           // -Dfromstart, orders with 3D: candX[s][d][q/3], cand[s][d]'s entry q's exact 3D distance (metres, 0 within TOL)
+  static Map<Long, Integer> EXM;    // -Dfsexact's exact 3D distance per pair (key min << 32 | max), metres (Math.round; not 0 within TOL)
+  // -Dbudgetby (2026-12-29, the user's): 'trace_or_3d', the jump budget and the candidates' reach on the traces OR in 3D.
+  // A crossing is refused only where the rupture's total jump would exceed the budget (CUMJUMP_M) both on the traces and
+  // in 3D (each jump its two subsections' exact closest approach, -Dfsexact's, 0 within TOL: the 3D total the 3D least
+  // jumping counts), and a landing is a candidate within DIST on the traces or in 3D (-Dfsexact's exact distance). Under
+  // -Dfromstart with -Dfsorder=trace_or_3d only (the 3D jump is tracked there). 'trace' (the default; the rule from
+  // 2026-12-18 to 12-29): both on the traces alone
+  static final String BUDGETBY = System.getProperty("budgetby", "trace");
+  static final boolean BUDGET3D = BUDGETBY.equals("trace_or_3d");
   static int[] LJSYS; static int[][] LJMEM;   // per fault section (tpar): its trace system (-1 outside the subset); per system, its fault sections (tpar, ascending)
   static int[][] LJW; static boolean[] LJHAS;   // LJW[x*2+e]: the walks from x in direction e (the indices q of cand[x][e] with candM 0); LJHAS[j*2+e]: the landing (j, e) has routes (see -Dleastjump above)
   static final double DSBAND = Math.sqrt(2);   // km: near.csv's 3D distance reads at most this much longer than the exact one
@@ -347,7 +356,7 @@ public class Build {
   static final boolean CACHESUMS = !"false".equals(System.getProperty("cachesums"));
   static long[] WPRE;   // WPRE[k]: the friction weights of values 0..k-1 (1 each without a taper)   // experimental (2026-12-08): bestpair/beststress choose among every candidate, then the budget prunes
   static int[][][] RUN; static boolean[][] RUNOK; static int RECV_MAX = 1;   // RUN[j][e]: the receivers scored for a landing on j continuing in direction e (one shared array when just j); RUNOK: all have stiffness
-  static long CUMJUMP_M = Long.MAX_VALUE;   // the most a rupture may jump in total, metres (the sum of its jumps' distances on the traces, 2026-12-18); no limit by default
+  static long CUMJUMP_M = Long.MAX_VALUE;   // the most a rupture may jump in total, metres (the sum of its jumps' distances on the traces, 2026-12-18); no limit by default (-Dbudgetby=trace_or_3d: over it only where its 3D total is too)
   static int[][][] candM;           // candM[s][d][q/3]: the jump distance of cand[s][d]'s entry q on the traces (trace_dist.csv, metres; 0 within TOL; 2026-12-18; before, near.csv's 3D, 0 at a junction)
   // RUNNING LENGTH (2026-12-19, the user's rule; distKm 'running_length'): a rupture may jump no farther, in 3D (near.csv's
   // distance between the two subsections' surfaces), than its along-strike length so far: the summed trace lengths of its
@@ -398,7 +407,7 @@ public class Build {
     // args: dir subset|all maxRuptures threads minutes out.bin|none muMax distKm thrMPa maxTurnDeg [closest|all|beststress|bestpair] [minPerFault] [maxKaganDeg] [global 1|0] [noindirect 1|0] [tolKm] [stiffDir] [totalJumpKm] [taperFrom] [cff|shear_or_unclamping|cff_01] [distance 0 0 none coulomb] [subsection|minimum] [widths.csv|none] [total|single] [relative|conserved areas.csv (M0 dsig | nodes.csv)|empirical (lamSS lamDS lamBend lamGap | posterior.csv) [dsBendCharged]]
     // (args 20-24 are placeholders since 2026-12-14, JUMP_LIMIT 'stress' and 'cff_01_C' removed: distance 0 0 none coulomb)
     // taperFrom: the friction from which each value's weight in the pooled median falls linearly to 0 at muMax (0 or absent: no taper)
-    // distKm: the farthest single jump (candidate landings); totalJumpKm: the most a rupture may jump in total (0 or absent: no limit); both on the fault traces (2026-12-18)
+    // distKm: the farthest single jump (candidate landings); totalJumpKm: the most a rupture may jump in total (0 or absent: no limit); both on the fault traces (2026-12-18), or on the traces or in 3D (-Dbudgetby=trace_or_3d, 2026-12-29)
     // distKm 'running_length' (2026-12-19 evening): each jump's 3D distance <= the length travelled since the rupture's last jump; 'running_length_total' (that afternoon): <= its whole length so far (RUNNING LENGTH, above); the candidates within totalJumpKm
     // dir: the geometry cache (geom2, near, contacts, edge_gaps, kagan, mech); stiffDir: the stiffness cache (stiff_*.bin; default dir)
     String dir = a[0]; String subsetFile = a[1]; maxEmit = Long.parseLong(a[2]); int nth = Integer.parseInt(a[3]);
@@ -443,10 +452,11 @@ public class Build {
         else { PM0 = new double[]{Double.parseDouble(a[30])}; PDSIG = new double[]{Double.parseDouble(a[31])}; } } }
     System.out.println("connection: "+CONNECTION+"; at least "+MINPER+" subsections per fault (or all of a smaller fault); Kagan angle at a switch <= "+MAXKAGAN+(GLOBAL ? "; direction and Kagan checked against every subsection so far" : "")+(NOINDIRECT ? (FROMSTART ? "; no indirect paths (least jumping from each start; the touching rule and the detour rule off)" : LEASTJUMP ? "; no indirect paths (least jumping; the touching rule off, deprecated)" : "; no indirect paths (non-consecutive faults may not touch"+(CONNECTION.equals("bestpair") ? "; no detour: no landing on a fault that an earlier fault's plan crossed to directly in less jump distance" : "")+")") : "")+"; mapping tolerance "+TOL+" km (junctions, touching)"
         +(SELECTALL ? "; selectall: bestpair and beststress choose each fault's landing among all candidates, the jump budget then applied" : ""));
-    System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km" : "; no total jump limit"));
+    System.out.println("single jump <= "+DIST+" km"+(CUMJUMP_M < Long.MAX_VALUE ? "; total jump distance <= "+(CUMJUMP_M/1000.0)+" km" : "; no total jump limit")
+        +(BUDGET3D ? "; both on the traces or in 3D (-Dbudgetby=trace_or_3d: a landing a candidate within the reach on the traces or in 3D, a crossing refused only where the total jump would exceed the budget both on the traces and in 3D)" : ""));
     if (RUNLEN == 2) System.out.println("running length: a jump's 3D distance (near.csv) <= the rupture's along-strike length so far (its subsections' trace lengths, geom.csv lenkm, the departing one included); landings beyond it left out before a fault's landing is chosen");
     if (RUNLEN == 1) System.out.println("running length: a jump's 3D distance (near.csv) <= the along-strike length the rupture has travelled since its last jump (its subsections' trace lengths, geom.csv lenkm, from the landing of its last jump of more than the mapping tolerance on the traces, junctions within it not ending the stretch, to the departing subsection, included; from its start before its first such jump); landings beyond it left out before a fault's landing is chosen");
-    System.out.println("jump distances on the fault traces (trace_dist.csv: the closest approach of the two traces in map view, 0 within the mapping tolerance): the candidates, the total jump and the empirical probability; the junction and touching tests in 3D"
+    System.out.println("jump distances on the fault traces (trace_dist.csv: the closest approach of the two traces in map view, 0 within the mapping tolerance): the candidates, the total jump and the empirical probability"+(BUDGET3D ? " (the candidates and the total jump also in 3D: -Dbudgetby=trace_or_3d)" : "")+"; the junction and touching tests in 3D"
         +(UPPER ? "" : ", and the turn tests"));
     if (UPPER) System.out.println("jump tests on the upper edges (the fault traces, map view; 2026-12-20): the jump vector from the departing subsection's leading upper-edge end to the landing subsection's trailing one (either end, with its continuation direction) within "+MAXPATH+" deg of the pre-jump direction and within 90 deg of the post-jump direction (both skipped where the two ends are within the mapping tolerance); the post-jump direction within "+MAXTURN+" deg of the pre-jump direction; the directions along the upper edges");
     else System.out.println("jump tests at mid-depth: the jump path from the departing subsection's leading-edge midpoint to the landing's trailing one within "+MAXPATH+" deg of the pre-jump direction and within 90 deg of the post-jump direction (both skipped at a junction: edges within the mapping tolerance); the post-jump direction within "+MAXTURN+" deg of the pre-jump direction");
@@ -495,14 +505,20 @@ public class Build {
         while ((l=br.readLine())!=null) { if (l.isBlank()) continue; String[] t = l.split(","); int i = Integer.parseInt(t[0]);
           if (i != rows) throw new IllegalStateException("geom.csv out of order at "+t[0]); LENM[i] = (int)Math.round(Double.parseDouble(t[t.length-3])*1000); rows++; } }
       if (rows != n) throw new IllegalStateException("geom.csv: "+rows+" rows for "+n+" subsections"); }
-    // candidate switches: near.csv's pairs (in its order) within DIST on the traces (2026-12-18); dm the 3D distance ('closest' ranks by it)
+    // candidate switches: near.csv's pairs (in its order) within DIST on the traces (2026-12-18), or (-Dbudgetby=trace_or_3d,
+    // 2026-12-29) on the traces or in 3D (-Dfsexact's exact distance); dm the 3D distance ('closest' ranks by it)
+    if (!BUDGET3D && !BUDGETBY.equals("trace")) throw new IllegalArgumentException("-Dbudgetby must be trace or trace_or_3d: "+BUDGETBY);
+    if (BUDGET3D && !(FROMSTART && FSEITHER && FSEXACT != null)) throw new IllegalArgumentException("-Dbudgetby=trace_or_3d: with -Dfromstart, -Dfsorder=trace_or_3d and -Dfsexact (only there is the 3D jump tracked)");
+    if (FROMSTART && FS3D && FSEXACT != null) EXM = readFsExact();
     List<List<int[]>> nb = new ArrayList<>(); for (int i=0;i<n;i++) nb.add(new ArrayList<>());
-    long distM = Math.round(DIST*1000);
+    long distM = Math.round(DIST*1000), n3only = 0;
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/near.csv"))) { br.readLine(); String l;
       while ((l=br.readLine())!=null) { String[] t=l.split(",");
-        int i=Integer.parseInt(t[0]), j=Integer.parseInt(t[1]); if (traceM(i, j) > distM) continue;
+        int i=Integer.parseInt(t[0]), j=Integer.parseInt(t[1]);
+        if (traceM(i, j) > distM) { if (!BUDGET3D || exactM(i, j) > distM) continue; n3only++; }   // (beyond the reach on the traces: within it in 3D?)
         int dm = (int)Math.round(Double.parseDouble(t[2])*1000);   // metres
         nb.get(i).add(new int[]{j, dm}); nb.get(j).add(new int[]{i, dm}); } }
+    if (BUDGET3D) System.out.println("candidates within "+DIST+" km on the traces or in 3D (-Dbudgetby=trace_or_3d): "+n3only+" near.csv pairs within it in 3D only");
     // exact contacts (exact_geometry.py): touching fault sections, and junction edge pairs, within TOL
     try (BufferedReader br = new BufferedReader(new FileReader(dir+"/contacts.csv"))) { br.readLine(); String l;
       while ((l=br.readLine())!=null) { String[] t=l.split(","); if (Double.parseDouble(t[2]) > TOL) continue;
@@ -709,19 +725,24 @@ public class Build {
     System.out.printf("heap: peak at most %.1f GB of %.1f GB%n", peak/1e9, Runtime.getRuntime().maxMemory()/1e9);
   }
 
-  // -Dfromstart's 3D key: every candidate's exact 3D distance from -Dfsexact (i,j,grid_km,exact_km, every near.csv pair:
-  // exact_all3.py), metres, 0 within TOL
-  static void setupFsExact() throws IOException {
+  // -Dfsexact (i,j,grid_km,exact_km: every near.csv pair's exact 3D distance, exact_all3.py; in the geometry cache since
+  // 2026-12-29), metres (Math.round), per pair
+  static Map<Long, Integer> readFsExact() throws IOException {
     Map<Long, Integer> ex = new HashMap<>();
     try (BufferedReader br = new BufferedReader(new FileReader(FSEXACT))) { String h = br.readLine();
       if (h == null || !h.trim().equals("i,j,grid_km,exact_km")) throw new IllegalArgumentException(FSEXACT+": the header must be i,j,grid_km,exact_km");
       String l; while ((l = br.readLine()) != null) { if (l.isBlank()) continue; String[] t = l.split(",");
         int i = Integer.parseInt(t[0]), j = Integer.parseInt(t[1]); int m = (int)Math.round(Double.parseDouble(t[3])*1000);
         ex.put((long)Math.min(i, j) << 32 | Math.max(i, j), m); } }
+    return ex; }
+  static int exactM(int i, int j) { Integer m = EXM.get((long)Math.min(i, j) << 32 | Math.max(i, j));
+    if (m == null) throw new IllegalStateException(FSEXACT+" has no exact 3D distance for subsections "+i+" and "+j+": made for another geometry?");
+    return m; }
+  // -Dfromstart's 3D key: every candidate's exact 3D distance (EXM), metres, 0 within TOL
+  static void setupFsExact() throws IOException {
     candX = new int[n][2][]; long nc = 0, n0 = 0, nt0 = 0; int tolm = (int)Math.round(TOL*1000);
     for (int s=0;s<n;s++) for (int d=0;d<2;d++) { int[] cl = cand[s][d]; if (cl == null) continue; candX[s][d] = new int[cl.length/3];
-      for (int q=0;q<cl.length;q+=3) { int j = cl[q]; Integer m = ex.get((long)Math.min(s, j) << 32 | Math.max(s, j));
-        if (m == null) throw new IllegalStateException(FSEXACT+" has no exact 3D distance for subsections "+s+" and "+j+": made for another geometry?");
+      for (int q=0;q<cl.length;q+=3) { int j = cl[q], m = exactM(s, j);
         int v = m <= tolm ? 0 : m; candX[s][d][q/3] = v; nc++; if (v == 0) { n0++; if (candM[s][d][q/3] > 0) nt0++; } } }
     System.out.printf("exact 3D distances (-Dfsexact): %d candidate entries, %d of them within %.0f m in 3D (counted 0), %d of those farther apart on the traces%n", nc, n0, TOL*1000, nt0); }
   static void setupKagan(String dir) throws IOException {
@@ -1308,7 +1329,7 @@ public class Build {
       fsStampV++; int[] cl = cand[s][d];
       for (int q=0; q<cl.length; q+=3) { int j = cl[q], e = cl[q+1]; long dm = candM[s][d][q/3];
         if (visitedParent[parent[j]] || !RUNOK[j][e] || !ljRoom(j, e)) continue;
-        if (over(s, dm) || !reachOK(s, d, q) || !globalOK(j, e, len)) continue;
+        if ((over(s, dm) && !(BUDGET3D && fsK3 + candX[s][d][q/3] <= CUMJUMP_M)) || !reachOK(s, d, q) || !globalOK(j, e, len)) continue;   // (-Dbudgetby=trace_or_3d: over on the traces and in 3D)
         boolean ok;
         if (fsStamp[2*j+e] == fsStampV) ok = fsRes[2*j+e];
         else if (fsStamp[2*j+1-e] == fsStampV && RUN[j][e] == RUN[j][1-e]) ok = fsRes[2*j+1-e];

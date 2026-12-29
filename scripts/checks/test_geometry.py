@@ -5,8 +5,11 @@
    than the sampling's resolution).
 2. OpenSHA's edges against the exact surfaces: geom2.csv's mid-depth edge midpoints (from OpenSHA's 1 km grid) against
    the exact surfaces' edges, every subsection.
-3. OpenSHA's distances against the exact ones: near.csv's grid distance never shorter than contacts.csv's exact one,
-   and by how much it is longer.
+3. OpenSHA's distances against the exact ones: OpenSHA's grid distance (exact3_all.csv's grid_km; near.csv's before
+   2026-12-29) never shorter than contacts.csv's exact one, and by how much it is longer. And (2026-12-29, near.csv by
+   exact 3D distance) near.csv's distance equal to exact3_all.csv's exact_km, the same pairs, within 2 m of contacts.csv's
+   (two exact calculations), and Geom's reach (cache.json's opensha_km) at least exact_all3.reach_needed: every pair within
+   the cache's NEAR_KM by exact distance is in near.csv.
 4. Geom.java's pre-filter (pairs whose centroids are more than DMAX + 55 km apart are never measured): safe if no two
    subsections' surfaces reach more than 55 km from their centroids in total.
 5. Kagan angles: kagan.csv against an independent calculation (moment tensors' eigenvectors), every pair.
@@ -20,6 +23,7 @@
 Prints one verdict per test; exit status 1 if any fails.
 """
 import json
+import math
 import os
 import sys
 
@@ -97,25 +101,55 @@ def test_edges(fs, W, log):
     return ok, worst
 
 
-def test_distances(W, log):
+def test_distances(fs, W, log):
     near = {}
     for t in read_csv_rows(os.path.join(W.work, 'near.csv'))[1]:
         near[(int(t[0]), int(t[1]))] = float(t[2])
-    over, n, shorter = [], 0, []
+    ea = os.path.join(W.work, 'exact3_all.csv')
+    exact = os.path.exists(ea)        # (2026-12-29) near.csv by exact 3D distance, OpenSHA's in exact3_all.csv
+    grid, extra = near, []
+    if exact:
+        rows = read_csv_rows(ea)[1]
+        grid = {(int(t[0]), int(t[1])): float(t[2]) for t in rows}
+        ex3 = {(int(t[0]), int(t[1])): float(t[3]) for t in rows}
+        diff = [k for k, v in ex3.items() if abs(near.get(k, math.inf) - v) > 6e-5]
+        if set(ex3) != set(near) or diff:
+            extra.append(f'near.csv and exact3_all.csv: {len(set(ex3) ^ set(near))} pairs in one only, {len(diff)} distances differ')
+        ci = json.load(open(os.path.join(W.work, 'cache.json')))
+        sys.path.insert(0, os.path.join(HERE, '..'))
+        from exact_all3 import reach_needed
+        need = reach_needed(fs, ci['near_km'])
+        if not ci.get('opensha_km') or ci['opensha_km'] < need:
+            extra.append(f"Geom's reach {ci.get('opensha_km')} km short of the {need:g} km every pair within {ci['near_km']:g} km exact needs")
+        # no pair further apart in 3D than on the traces (every subsection reaching the surface), in metres as Build
+        # rounds them: so a jump budget or reach on the traces or in 3D (-Dbudgetby=trace_or_3d) is one in 3D
+        tr = {(int(t[0]), int(t[1])): float(t[2]) for t in read_csv_rows(os.path.join(W.work, 'trace_dist.csv'))[1]}
+        m = lambda km: math.floor(km * 1000 + 0.5)
+        longer = [(k, v, tr.get(k)) for k, v in ex3.items() if k not in tr or m(v) > m(tr[k])]
+        if longer:
+            extra.append(f'{len(longer)} pairs further apart in 3D than on the traces (or not in trace_dist.csv), e.g. {longer[0]}')
+    over, n, shorter, apart = [], 0, [], []
     for t in read_csv_rows(os.path.join(W.work, 'contacts.csv'))[1]:
         i, j, ex = int(t[0]), int(t[1]), float(t[2])
-        g = near.get((i, j), near.get((j, i)))
+        g = grid.get((i, j), grid.get((j, i)))
         if g is None:
             continue
         n += 1
         over.append(g - ex)
         if g < ex - 0.002:          # near.csv is rounded to 1 m, contacts.csv to 0.1 m
             shorter.append((i, j, g, ex))
+        if exact and abs(near.get((i, j), near.get((j, i))) - ex) > 0.002:
+            apart.append((i, j, near.get((i, j), near.get((j, i))), ex))
+    if apart:
+        extra.append(f'{len(apart)} near.csv distances over 2 m from contacts.csv\'s, e.g. {apart[0]}')
     over = np.array(over)
-    ok = not shorter
+    ok = not shorter and not extra
     log(f'  {"PASS" if ok else "FAIL"}  distances: OpenSHA\'s grid never shorter than exact on {n:,} pairs within 3 km '
         f'(longer by median {np.median(over) * 1000:.0f} m, max {over.max() * 1000:.0f} m)' +
-        ('' if ok else f'; {len(shorter)} shorter, e.g. {shorter[0]}'))
+        ('' if not shorter else f'; {len(shorter)} shorter, e.g. {shorter[0]}') +
+        (f'; near.csv by exact 3D distance: equal to exact3_all.csv\'s on its {len(near):,} pairs, within 2 m of contacts.csv\'s, '
+         f"Geom's reach {ci['opensha_km']:g} km (needed {need:g}), none further apart in 3D than on the traces" if exact and not extra else '') +
+        ('; ' + '; '.join(extra) if extra else ''))
     return ok, float(over.max())
 
 
@@ -198,7 +232,7 @@ def run(fs, work, log=print):
     res = {}
     res['primitives'] = test_primitives(rng, log)
     res['edges'] = test_edges(fs, W, log)[0]
-    res['distances'] = test_distances(W, log)[0]
+    res['distances'] = test_distances(fs, W, log)[0]
     res['prefilter'] = test_prefilter(fs, W, log)[0]
     res['kagan'] = test_kagan(W, log)[0]
     if os.path.exists(os.path.join(work, 'traces.csv')):   # (geometry caches from 2026-12-18)

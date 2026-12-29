@@ -55,7 +55,7 @@ class Reference:
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
                  gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
                  bend_tol=None, ds_cap=None, ds_exact=None, w_share='component', leastjump=False,
-                 land_room=False, ljdirect=False, plus_closest=False, from_start=False, fs_exact=None):
+                 land_room=False, ljdirect=False, plus_closest=False, from_start=False, fs_exact=None, budget_by='trace'):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -197,6 +197,24 @@ class Reference:
         if self.fs_order == 'trace_or_3d' and not fs_exact:
             raise ValueError('from_start trace_or_3d needs fs_exact: the exact 3D distances of every near.csv pair (exact_all3.py)')
         self.fs_exact = fs_exact if self.fs_order == 'trace_or_3d' else None
+        # the jump budget and the candidates' reach on the traces or in 3D (2026-12-29, the user's; Build's
+        # -Dbudgetby=trace_or_3d, under from_start 'trace_or_3d'): a crossing refused only where the total jump would exceed
+        # the budget both on the traces and in 3D (each jump its exact 3D distance from fs_exact, 0 within tol: the 3D
+        # total of the 3D least jumping; fs_crossings, fits), and a landing a candidate within dist on the traces or in 3D
+        # (fs_exact's exact distance, rounded to metres). 'trace': both on the traces alone
+        if budget_by not in ('trace', 'trace_or_3d'):
+            raise ValueError(f'budget_by {budget_by!r}: trace or trace_or_3d')
+        if budget_by == 'trace_or_3d' and self.fs_order != 'trace_or_3d':
+            raise ValueError("budget_by 'trace_or_3d': with from_start 'trace_or_3d' (only there is the 3D jump tracked)")
+        self.budget3d = budget_by == 'trace_or_3d'
+        self._exm, self._tolm = None, math.floor(tol * 1000 + 0.5)
+        if self.fs_exact:   # (2026-12-28) every near.csv pair's exact 3D distance, metres as Build rounds it (Math.round)
+            with open(self.fs_exact) as fh:   # (csv and float(): each number parsed as Java's parseDouble does)
+                rd = csv.reader(fh)
+                if next(rd) != ['i', 'j', 'grid_km', 'exact_km']:
+                    raise ValueError(f'{self.fs_exact}: the columns must be i, j, grid_km, exact_km')
+                self._exm = {(min(int(r[0]), int(r[1])), max(int(r[0]), int(r[1]))): math.floor(float(r[3]) * 1000 + 0.5)
+                             for r in rd if r}
         junction = self.junction = W.junctions(tol)
         kag = W.kagan_pairs() if kagan < 180 else {}
         self.counts = dict(emitted=0, tests=0, passed=0)
@@ -231,7 +249,9 @@ class Reference:
         # candidate landings: for each departure s and direction d, each (j, e) passing the jump tests
         if self.on_traces:   # near.csv's pairs (in its order) within dist on the traces, as Build's Math.round
             dist_m = int(math.floor(dist * 1000 + 0.5))
-            nb = [[(j, dm) for j, dm in lst if self.tdist[(i, j)] <= dist_m] for i, lst in enumerate(W.near(math.inf))]
+            nb = [[(j, dm) for j, dm in lst if self.tdist[(i, j)] <= dist_m
+                   or (self.budget3d and self._exm[(min(i, j), max(i, j))] <= dist_m)]   # (2026-12-29: or in 3D)
+                  for i, lst in enumerate(W.near(math.inf))]
         else:
             nb = W.near(dist)
         cand = {}
@@ -277,16 +297,8 @@ class Reference:
         self.candm = {k: [x[3] for x in v] for k, v in cand.items()}   # each entry's jump distance toward the total, metres (jump_m)
         self.candj = {k: [x[4] for x in v] for k, v in cand.items()}   # each entry at a junction?
         self.cand3 = {k: [x[2] for x in v] for k, v in cand.items()}   # each entry's 3D distance, metres (near.csv; the running-length rule)
-        if self.fs_exact:   # (2026-12-28) trace_or_3d: each entry's exact 3D distance, metres as Build rounds it (Math.round), 0 within tol
-            with open(self.fs_exact) as fh:   # (csv and float(): each number parsed as Java's parseDouble does)
-                rd = csv.reader(fh)
-                if next(rd) != ['i', 'j', 'grid_km', 'exact_km']:
-                    raise ValueError(f'{self.fs_exact}: the columns must be i, j, grid_km, exact_km')
-                exm = {(min(int(r[0]), int(r[1])), max(int(r[0]), int(r[1]))): math.floor(float(r[3]) * 1000 + 0.5)
-                       for r in rd if r}
-            tolm = math.floor(tol * 1000 + 0.5)
-            self.candx = {(s, d): [(lambda m: 0 if m <= tolm else m)(exm[(min(s, j), max(s, j))]) for j, _ in v]
-                          for (s, d), v in self.cand.items()}
+        if self.fs_exact:   # (2026-12-28) trace_or_3d: each entry's exact 3D distance, metres, 0 within tol (jump3_m)
+            self.candx = {(s, d): [self.jump3_m(s, j) for j, _ in v] for (s, d), v in self.cand.items()}
         self.jumpm = {(s, j): dm for s in range(W.n) for j, dm in nb[s]}      # every pair's jump distance, metres
         self.seen = set()
         self.out = []
@@ -982,7 +994,7 @@ class Reference:
             self.only = self.only_run = None
 
     # ---- least jumping from each start (2026-12-27; Build's -Dfromstart, -Dfsorder=trace) ----
-    def fs_crossings(self, path, dirs, vis, x, d, cum, pc):
+    def fs_crossings(self, path, dirs, vis, x, d, cum, pc, cum3=0):
         """Every crossing the rupture path (its last subsection x, direction d, where a switch is allowed) may take, as
         Build's fsCross: [(j, e, jump m on the traces, the exposures after it, the exact 3D jump m (trace_or_3d; else 0))].
         The stress test once per receivers at this
@@ -992,7 +1004,8 @@ class Reference:
         for (j, e), dm, d3, x3 in zip(self.cand[(x, d)], self.candm[(x, d)], self.cand3[(x, d)], cx):
             if W.parent[j] in vis or not self.run_ok(j, e) or not self.lj_room(j, e):
                 continue
-            if not self.fits(cum, dm, x) or not self.reach_ok(path, d3) or not self.whole_ok(path, dirs, j, e):
+            if not self.fits(cum, dm, x, cum3 + x3 if self.budget3d else None) or not self.reach_ok(path, d3) \
+                    or not self.whole_ok(path, dirs, j, e):
                 continue
             r = self.run_of(j, e)
             ok = tested.get(r)
@@ -1080,7 +1093,7 @@ class Reference:
                             routes[tuple(int(v) for v in p)] = (self.p_mean(q), c, tuple(q))
                         else:
                             self.emit(p, c, q)
-                    for j, e, dm, pj, x3 in self.fs_crossings(p, ds, vis, x, ds[-1], c, q):
+                    for j, e, dm, pj, x3 in self.fs_crossings(p, ds, vis, x, ds[-1], c, q, c3):
                         heapq.heappush(heap, (c3 + x3 if by3 else c + dm, seq, c + dm, c3 + x3, p + [j], ds + [e],
                                               vis | {W.parent[j]}, pj))
                         seq += 1
@@ -1132,9 +1145,15 @@ class Reference:
             l += self.width_len[x]
         return lw / l
 
-    def fits(self, cum, dm, s):
-        """The jump budget and the width rule: may a jump of dm metres from subsection s be taken?"""
-        if self.capm is not None and cum + dm > self.capm:
+    def jump3_m(self, s, j):
+        """(2026-12-28) A jump's exact 3D distance (fs_exact's), metres, 0 within tol: its part of the 3D total."""
+        m = self._exm[(min(s, j), max(s, j))]
+        return 0 if m <= self._tolm else m
+
+    def fits(self, cum, dm, s, cum3=None):
+        """The jump budget and the width rule: may a jump of dm metres from subsection s be taken? cum3 (2026-12-29,
+        budget_by 'trace_or_3d'): the 3D total with it, within the budget if the trace total is not."""
+        if self.capm is not None and cum + dm > self.capm and not (cum3 is not None and cum3 <= self.capm):
             return False
         return self.width_m is None or not self.width_single or dm <= self.width_m[s]
 

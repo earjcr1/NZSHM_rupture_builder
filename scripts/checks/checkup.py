@@ -409,6 +409,7 @@ def check_switches(ref, r, thr, plans=None, info=None):
     rdir = [run_direction(x, W) for x in rs]
     scores, pos = [], 0
     cum = 0                              # cum: the jump distance so far, metres
+    cum3 = 0                             # (2026-12-29) its 3D total (budget_by 'trace_or_3d': within the budget if cum is not)
     hist = []                            # the faults left so far: (departure subsection, cum before it, its plan's crossings)
     for k in range(1, len(rs)):
         dep_run, land_run = rs[k - 1], rs[k]
@@ -475,10 +476,12 @@ def check_switches(ref, r, thr, plans=None, info=None):
         dmj = ref.jump_m(s, rdir[k - 1], j, rdir[k])   # toward the total: on the traces (2026-12-18), or 3D, 0 at a junction
         hist.append((s, cum, ref.plan_dm(pls[rdir[k - 1]]) if ref.connection == 'bestpair' and not fs else {}))
         cum += dmj
+        if getattr(ref, 'budget3d', False):
+            cum3 += ref.jump3_m(s, j)
         if info is not None:
             info.setdefault('cum', []).append(cum)
-        if ref.capm is not None and cum > ref.capm:
-            return 'total jump distance over the limit', k, scores
+        if ref.capm is not None and cum > ref.capm and not (getattr(ref, 'budget3d', False) and cum3 <= ref.capm):
+            return 'total jump distance over the limit' + (' on the traces and in 3D' if getattr(ref, 'budget3d', False) else ''), k, scores
         if ref.width_m is not None and ref.width_single and dmj > ref.width_m[s]:   # the width rule 'single': s, the departure subsection
             return 'width rule (single): a jump longer than the departure subsection\'s down-dip width', k, scores
     if ref.width_m is not None and not ref.width_single and cum > ref.meanwidth_m(r):   # 'total': the complete rupture
@@ -1247,7 +1250,7 @@ def main():
     cnt = build_counts(os.path.join(a.run, 'build.log'))
     log = open(os.path.join(a.run, 'build.log')).read()
     say('1. THE RUN')
-    say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'cumjump', 'thr',
+    say('  settings: ' + ', '.join(f'{k} {st[k]}' for k in ('connection', 'dist', 'cumjump', 'budget_by', 'thr',
                                                             'turn', 'kagan', 'minper', 'tol', 'mumax', 'taper', 'glob',
                                                             'noindirect', 'rule', 'landing', 'jump_points', 'maxpath', 'slip'))
 
@@ -1280,6 +1283,11 @@ def main():
                 expect.append('exact 3D distances (-Dfsexact):')
     elif 'least jumping from each start (-Dfromstart=true)' in log:
         flags.append('the build used least jumping from each start (-Dfromstart=true), which settings.json does not record (FROM_START)')
+    # (2026-12-29) the jump budget and reach on the traces or in 3D (JUMP_BUDGET_BY, Build's -Dbudgetby): the build log states it
+    if st.get('budget_by') == 'trace_or_3d':
+        expect += ['both on the traces or in 3D (-Dbudgetby=trace_or_3d', 'on the traces or in 3D (-Dbudgetby=trace_or_3d):']
+    elif '-Dbudgetby=trace_or_3d' in log:
+        flags.append('the build used the budget and reach on the traces or in 3D (-Dbudgetby=trace_or_3d), which settings.json does not record (JUMP_BUDGET_BY)')
     # landing room and direct crossings (2026-12-22 late, LANDING_ROOM, DIRECT_CROSSINGS; Build's -Dlandroom, -Dljdirect)
     for key, flag, line in (('land_room', 'LANDING_ROOM', 'landing room (-Dlandroom=true)'),
                             ('ljdirect', 'DIRECT_CROSSINGS', 'direct crossings (-Dljdirect=true)'),
@@ -1453,7 +1461,7 @@ def main():
                     ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'],
                     leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')),
                     plus_closest=bool(st.get('plus_closest')), from_start=st.get('from_start') or False,
-                    fs_exact=st.get('fs_exact'))
+                    fs_exact=st.get('fs_exact'), budget_by=st.get('budget_by', 'trace'))
     if bool(st['runlen']) != bool(rl_log) or (st['runlen'] == 2 and rl_log != 2):
         flags.append(f'the running-length rule: settings.json says {st["runlen"]} (0 off, 1 since the last jump, 2 the whole length), the build log {rl_log}')
     say('  single jumps: ' + ({1: 'in 3D, within the length the rupture has travelled since its last jump (DIST_KM RUNNING_LENGTH); ',

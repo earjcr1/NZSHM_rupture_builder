@@ -234,8 +234,22 @@ drops, and the writing search's kept by each criterion and dropped where neither
 cases again under it (2026-12-28: 9 of 9 agree, after a fix to the reference: its exact 3D list was not filtered with
 its other candidate lists by the dip-slip cap; D's own 9 still agree).
 
+**The jump budget and the reach on the traces or in 3D** (2026-12-29, the user's; Build's `-Dbudgetby=trace_or_3d`, the
+notebook's `JUMP_BUDGET_BY`, under least jumping by 'trace_or_3d'): a crossing is refused only where the rupture's total
+jump would exceed the budget both on the traces and in 3D (the exact distances, 0 within the mapping tolerance, as the 3D
+search counts them), and a landing is a candidate within the reach on the traces or in 3D (the exact distance). The
+reference (`fits` with the 3D total, `fs_crossings`; its candidate lists) does the same, and the checkup's switch checks
+keep the 3D total beside the trace total. 9 cases (`budgetby='trace_or_3d'`): Wellington with the reach binding (15 and 8
+km, no budget) and the budget binding (8 and 12 km), the west coast at 30 km (Alpine dips), and the benchmark's settings
+on Wellington, the west coast, the lower North Island and Kaikoura. Since 2026-12-29 the geometry cache lists its pairs by
+exact 3D distance (`exact_all3.py`, from OpenSHA's list out to the reach plus the most OpenSHA's estimate reads long), so
+`test_geometry.py` part 3 also checks that near.csv's distances are `exact3_all.csv`'s, within 2 m of `contacts.csv`'s,
+that Geom's reach covered every pair within the cache's reach, and that no pair is further apart in 3D than on the
+traces (in metres, as Build rounds them; every subsection reaches the surface). So the rule is in effect a budget and a
+reach in 3D, and the mutant 'the 3D total alone' is equivalent.
+
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 229 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
+purpose in 265 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
 table and stored exposures, and its gap share's angle, power, sign, direction, path and weight; (2026-12-18) the jumps
 on the traces: the candidates' jumps 3D and 0 at a junction (as before), a junction counted 0 although its traces are
 apart, the radius by the 3D distance or exclusive, the mapping tolerance not applied, the distance truncated, the trace
@@ -282,6 +296,14 @@ walk from each start). The five, on 9 cases chosen for their rules (`dev/stale_m
 the touching rule under least jumping by 'least jumping', the walk with plans' by 'empirical, bends within the mapping
 error free', the walk from each start's by its from-each-start case with free bends, bestpair's worst pair and the
 detour plan's pop by 'empirical, bends within the mapping error free'. Every mutant's text now occurs once (259).
+Budget and reach on the traces or in 3D (2026-12-29): 6 new mutants (the budget on the traces alone, both totals needed,
+the 3D total before this jump, the 3D total alone; the reach on the traces alone, the swapped pair's near.csv distance)
+and the four moved to the lines this rule changed (from each start without the budget, without the whole-rupture checks;
+the radius by the 3D distance, the radius exclusive), on the rule's 9 cases and 4 others (`dev/adopt_eb/mut_eb.py`): 8
+of 10 caught. Survivors: the 3D total alone, equivalent (no pair further apart in 3D than on the traces, now checked by
+`test_geometry.py`), replaced by the 3D total with this jump's trace distance: caught by the cumjump 8 case (22 s); the
+radius exclusive, equivalent under this rule (a pair at the reach on the traces is within it in 3D) and still caught in
+trace mode by 'lower NI conserved (dist 21, …)', as before (26 s). Every mutant's text occurs once (265).
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under

@@ -5,7 +5,8 @@ notebook's first cell), so that the checks can compare against it.
 Conventions (as the caches store them):
   geom2.csv   each subsection's centroid and the mid-depth midpoints of its start edge (S, first column along the trace)
               and end edge (E, last column), km in a local frame; travelling forward (d = 0) goes S -> E
-  near.csv    subsection pairs on different faults with OpenSHA's 3D surface distance (km)
+  near.csv    subsection pairs on different faults with their 3D surface distance (km): exact since 2026-12-29 (OpenSHA's
+              before; exact3_all.csv holds both)
   kagan.csv   Kagan angle per near.csv pair (rounded to 0.01 deg); mech.csv each subsection's strike, dip, rake
   contacts.csv / edge_gaps.csv   exact closest approaches (exact_geometry.py): surfaces; edges (0 start, 1 end)
   traces.csv  each subsection's trace ends, first (x0, y0) and last (x1, y1), km in geom2.csv's frame (map view; 2026-12-18)
@@ -392,8 +393,13 @@ def run_settings(run_dir):
                 land_room=bool(f.get('LANDING_ROOM', False)), ljdirect=bool(f.get('DIRECT_CROSSINGS', False)),
                 plus_closest=bool(f.get('PLUS_CLOSEST', False)),   # (2026-12-23) Build's -Dplusclosest
                 from_start=f.get('FROM_START') or None,   # (2026-12-27) Build's -Dfromstart: least jumping from each start, by its route order ('trace'; 'trace_or_3d', 2026-12-28)
-                # (2026-12-28) Build's -Dfsexact under 'trace_or_3d': the exact 3D distances' cache (settings.json's caches 'exact3')
-                fs_exact=os.path.join(r['WORK_DIR'], 'caches', c['exact3'], 'exact3_all.csv') if c and c.get('exact3') else None,
+                # (2026-12-28) Build's -Dfsexact under 'trace_or_3d': the exact 3D distances' cache (settings.json's caches 'exact3';
+                # since 2026-12-29 the geometry cache's own exact3_all.csv)
+                fs_exact=(os.path.join(r['WORK_DIR'], 'caches', c['exact3'], 'exact3_all.csv') if c and c.get('exact3') else
+                          os.path.join(r['WORK_DIR'], 'caches', c['geometry'], 'exact3_all.csv')
+                          if c and c.get('geometry') and f.get('FROM_START') == 'trace_or_3d' else None),
+                # (2026-12-29) Build's -Dbudgetby: the jump budget and reach 'trace_or_3d' (on the traces or in 3D) or 'trace'
+                budget_by=f.get('JUMP_BUDGET_BY') or 'trace',
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],
                 # selectall (2026-12-10) and the width rule (2026-12-11): fixed rules of the notebook, recorded in
                 # settings.json; the length rule (2026-12-08 to 2026-12-11, retired): recorded only to refuse its runs
