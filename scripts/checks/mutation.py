@@ -34,11 +34,11 @@ MUTANTS = [
     ('From each start: the queue in order of arrival (not best-first)',
      'static final Comparator<Arr> FS_BYKEY = (a, b) -> a.cum != b.cum ? Long.compare(a.cum, b.cum)', 'static final Comparator<Arr> FS_BYKEY = (a, b) -> false ? Long.compare(a.cum, b.cum)'),
     ('From each start: a floored path ends its walk (it sets no least jumping farther on)',
-     'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else emit(); }', 'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; } else emit(); }'),
+     'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else { emit(); if (SVOUT != null) svEmit(clen); } }', 'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; } else { emit(); if (SVOUT != null) svEmit(clen); } }'),
     ('From each start: floored paths written',
-     'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else emit(); }', 'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; emit(); }'),
+     'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else { emit(); if (SVOUT != null) svEmit(clen); } }', 'if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; { emit(); if (SVOUT != null) svEmit(clen); } }'),
     ('From each start: crossings only where the walk first has room (not from every subsection after)',
-     'else emit(); } fsCross(pq, s, d, kl); }', 'else emit(); } if (clen == Math.min(MINPER, parentSize[s])) fsCross(pq, s, d, kl); }'),
+     'svEmit(clen); } } fsCross(pq, s, d, kl); }', 'svEmit(clen); } } if (clen == Math.min(MINPER, parentSize[s])) fsCross(pq, s, d, kl); }'),
     ('From each start: no room needed on a landing',
      'if (visitedParent[parent[j]] || !RUNOK[j][e] || !ljRoom(j, e)) continue;', 'if (visitedParent[parent[j]] || !RUNOK[j][e]) continue;'),
     ('From each start: without the budget',
@@ -49,7 +49,7 @@ MUTANTS = [
      ['fsStampV++; int[] cl = cand[s][d];', 'int len1 = len, s = path[len-1], d = pdir[len-1], clen = 1;'],
      ['int[] cl = cand[s][d];', 'fsStampV++; int len1 = len, s = path[len-1], d = pdir[len-1], clen = 1;']),
     ('From each start: the landing\'s exposures from before the jump',
-     'Arrays.copyOfRange(xAt, (len-1)*NX, len*NX)));', 'Arrays.copyOfRange(xAt, (len-2)*NX, (len-1)*NX)));'),
+     'Arrays.copyOfRange(xAt, (len-1)*NX, len*NX), svCur, pAt[len-1]));', 'Arrays.copyOfRange(xAt, (len-2)*NX, (len-1)*NX), svCur, pAt[len-1]));'),
     # (2026-12-28) the landing's fault, not path[1]'s: q=2 (path[1]'s fault left marked) survived D's 9 cases and is
     # equivalent: path[1] is always on the start's fault, which stays marked through the start's search (no crossing
     # from a lone first subsection passes the stress test: passes() fails it, there being no second model; 0 of the
@@ -76,7 +76,7 @@ MUTANTS = [
     ('Trace or 3D: ties dropped by the 3D criterion',
      'a.k3 <= fsMX[L];', 'a.k3 < fsMX[L];'),
     ('Trace or 3D: the 3D search in the trace order',
-     'new PriorityQueue<>(fsPass == 1 ? FS_BY3D : FS_BYKEY)', 'new PriorityQueue<>(FS_BYKEY)'),
+     'new PriorityQueue<>(fsPass == 1 ? FS_BY3D : fsPass == 3 ? FS_BYP : FS_BYKEY)', 'new PriorityQueue<>(fsPass == 3 ? FS_BYP : FS_BYKEY)'),
     ('Trace or 3D: the 3D search drops by the trace jump',
      'if (fsM[L] < (fsPass == 0 ? a.cum : a.k3))', 'if (fsM[L] < a.cum)'),
     ('Trace or 3D: the 3D search\'s least set by the trace jump',
@@ -84,9 +84,9 @@ MUTANTS = [
     ('Trace or 3D: the walk on not counted in the least searches',
      'if (kv < fsM[s]) {', 'if (kv < fsM[s] && clen == 1) {'),
     ('Trace or 3D: the least searches write ruptures',
-     'if (len >= 2 && fsPass != 0 && fsPass != 1) {', 'if (len >= 2) {'),
+     'if (len >= 2 && fsPass != 0 && fsPass != 1 && fsPass != 3) {', 'if (len >= 2 && fsPass != 3) {'),
     ('Trace or 3D: the minima not reset between starts',
-     'for (int k=0;k<nTE;k++) { int x = fsTE[k]; fsMT[x] = fsMX[x] = Long.MAX_VALUE; }', ''),
+     'for (int k=0;k<nTE;k++) { int x = fsTE[k]; fsMT[x] = fsMX[x] = Long.MAX_VALUE; if (FSPOOL) fsPT[x] = fsPX[x] = Long.MAX_VALUE; }', 'for (int k=0;k<nTE;k++) { int x = fsTE[k]; if (FSPOOL) fsPT[x] = fsPX[x] = Long.MAX_VALUE; }'),
     ('Trace or 3D: subsections only the 3D search reached not reset',
      'if (fsMT[x] == Long.MAX_VALUE) fsTE[nTE++] = x; fsMX[x] = fsM[x];', 'fsMX[x] = fsM[x];'),
     # (2026-12-29) the jump budget and the candidates' reach on the traces or in 3D (-Dbudgetby=trace_or_3d, the user's)
@@ -122,6 +122,49 @@ MUTANTS = [
      'if (FSPOOL) fsPT[x] = fsPX[x] = Long.MAX_VALUE; }', '}'),
     ('Pooled minima: leasts the writing search never reached not counted as unattained',
      'if (fsMT[x] != Long.MAX_VALUE && fsM[x] > fsMT[x]) fsUnbT++;', 'if (fsMT[x] != Long.MAX_VALUE && fsM[x] != Long.MAX_VALUE && fsM[x] > fsMT[x]) fsUnbT++;'),
+    # (2026-12-30) the most P (-Dfspmax, the user's): the P search's drop, its order, what it writes, the pass order, the
+    # pooling of the most P, the walk on, the writing search's bar, the reset per start, unreached
+    # (2026-12-30, the user's) the P search's routes pooled into the leasts: each total, the walk on, the reset
+    ('Most P: the P search\'s routes not pooled into the leasts',
+     'fsPT[x] = Math.min(fsPT[x], fsM[x]); fsPX[x] = Math.min(fsPX[x], fsM3[x]); }', '}'),
+    ('Most P: the P search\'s trace totals not pooled into the leasts',
+     'fsPT[x] = Math.min(fsPT[x], fsM[x]);', ''),
+    ('Most P: the P search\'s 3D totals not pooled into the leasts',
+     'fsPX[x] = Math.min(fsPX[x], fsM3[x]);', ''),
+    ('Most P: the P search\'s totals set at the landing only (not walking on)',
+     'else if (landed && fsPass == 3) {', 'else if (landed && fsPass == 3 && len == len1) {'),
+    ('Most P: a subsection only the P search reached not reset between starts',
+     'if (fsMT[x] == Long.MAX_VALUE && fsMX[x] == Long.MAX_VALUE) fsTE[nTE++] = x;', ''),
+    ('Most P: no arrival dropped in the P search',
+     'if (pmCur[L] > a.pk) { PM_DROP.incrementAndGet(); continue; }', 'if (false) { PM_DROP.incrementAndGet(); continue; }'),
+    # (2026-12-31) 'ties dropped in the P search' (pmCur[L] > a.pk to >=) survived and is left out: no arrival in the P
+    # search ties bitwise with the most P at its landing on Wellington, the west coast or the lower North Island at three
+    # settings each (dev/pmaxdef/tie_hunt.py), so the tie rule decides nothing there
+    ('Most P: the P search in the trace order',
+     'fsPass == 3 ? FS_BYP : FS_BYKEY', 'FS_BYKEY'),
+    ('Most P: the P search by the least P first',
+     'a.pk != b.pk ? Double.compare(b.pk, a.pk)', 'a.pk != b.pk ? Double.compare(a.pk, b.pk)'),
+    ('Most P: the P search writes ruptures',
+     '&& fsPass != 1 && fsPass != 3) {', '&& fsPass != 1) {'),
+    ('Most P: the P search before the 3D search',
+     'if (fsPass == 2 && FSPMAX) { fsPass = 3; fsRun(); fsPass = 2; }', 'if (fsPass == 1 && FSPMAX) { fsPass = 3; fsRun(); fsPass = 1; }'),
+    ('Most P: the bar from the P search alone (the trace and 3D searches\' routes not pooled)',
+     'else for (int k=0;k<nPmCur;k++) { int x = pmCurL[k];', 'else if (fsPass == 3) for (int k=0;k<nPmCur;k++) { int x = pmCurL[k];'),
+    ('Most P: set at the landing only (not walking on)',
+     'if (FSPMAX && landed && fsPass >= 0) {', 'if (FSPMAX && landed && fsPass >= 0 && clen == 1) {'),
+    ('Most P: the writing search does not keep by P',
+     'boolean byP = FSPMAX && pmAll[L] >= 0 && a.pk >= pmAll[L] * (1 - 1e-12);', 'boolean byP = false;'),
+    ('Most P: kept by P only above the most (ties refused)',
+     'a.pk >= pmAll[L] * (1 - 1e-12);', 'a.pk > pmAll[L];'),
+    ('Most P: kept by P within 1e-3 of the most',
+     'a.pk >= pmAll[L] * (1 - 1e-12);', 'a.pk >= pmAll[L] * (1 - 1e-3);'),
+    ('Most P: the most P not reset between starts',
+     'if (FSPMAX) { for (int k=0;k<nPmAll;k++) pmAll[pmAllL[k]] = -1; nPmAll = 0; }', 'if (FSPMAX) { nPmAll = 0; }'),
+    # (2026-12-31) 'a landing only the P search reached counted as unreached' (the clause !(FSPMAX && pmAll[L] >= 0) cut)
+    # survived and is equivalent: -Dfspmax needs -Dfspool, and every subsection the P search reaches enters the pooled
+    # leasts (fsTE, fsPool), so fsMT[L] is set wherever pmAll[L] is; in its place:
+    ('Trace or 3D: the drops at landings no search reached not counted',
+     'if (un) fsDropU++;', 'if (false) fsDropU++;'),
     ('Exact 3D distances: not 0 within the tolerance',
      'int v = m <= tolm ? 0 : m;', 'int v = m;'),
     # landing room and direct crossings (2026-12-22 late, -Dlandroom=true, -Dljdirect=true)

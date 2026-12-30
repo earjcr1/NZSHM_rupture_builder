@@ -55,7 +55,8 @@ class Reference:
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
                  gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
                  bend_tol=None, ds_cap=None, ds_exact=None, w_share='component', leastjump=False,
-                 land_room=False, ljdirect=False, plus_closest=False, from_start=False, fs_exact=None, budget_by='trace', fs_pool=False):
+                 land_room=False, ljdirect=False, plus_closest=False, from_start=False, fs_exact=None, budget_by='trace', fs_pool=False,
+                 fs_pmax=False):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -213,6 +214,12 @@ class Reference:
         if fs_pool and self.fs_order != 'trace_or_3d':
             raise ValueError("fs_pool: with from_start 'trace_or_3d' (the two searches it pools)")
         self.fs_pool = bool(fs_pool)
+        # the most P (2026-12-30, the user's; Build's -Dfspmax), with fs_pool: a fourth search, best-first by P at the
+        # landing, before the writing search; the writing search also keeps an arrival whose P is at least the most P at its
+        # landing over the routes the trace, 3D and P searches follow (relative tolerance 1e-12)
+        if fs_pmax and not self.fs_pool:
+            raise ValueError("fs_pmax: with fs_pool (Build's -Dfspmax needs -Dfspool)")
+        self.fs_pmax = bool(fs_pmax)
         self._exm, self._tolm = None, math.floor(tol * 1000 + 0.5)
         if self.fs_exact:   # (2026-12-28) every near.csv pair's exact 3D distance, metres as Build rounds it (Math.round)
             with open(self.fs_exact) as fh:   # (csv and float(): each number parsed as Java's parseDouble does)
@@ -237,6 +244,10 @@ class Reference:
                                fs_kept_t=0, fs_kept_3=0)
             if self.fs_pool:   # (2026-12-29) the leasts lowered by the other search's routes; those no route the writing search follows attains
                 self.counts.update(fs_pool_t=0, fs_pool_x=0, fs_unb_t=0, fs_unb_x=0)
+            if self.fs_pmax:   # (2026-12-30) the P search's arrivals and drops; the subsections where the other searches' routes
+                # raised its most P; the writing search's arrivals kept by P alone; the most P it does not attain
+                # (and the subsections where its routes lowered the trace or 3D least below both other searches')
+                self.counts.update(pm_arr=0, pm_drop=0, pm_pool=0, pm_lt_t=0, pm_lt_x=0, pm_keptp=0, pm_unb=0)
         # each subsection's unit direction (forward), for the checks against the whole rupture
         self.U = [(W.E[i] - W.S[i]) / math.sqrt(float((W.E[i] - W.S[i]) @ (W.E[i] - W.S[i]))) for i in range(W.n)]
         # Kagan angles between fault sections (each its first subsection's mechanism), stored as float32 as Build does
@@ -1048,33 +1059,59 @@ class Reference:
         on its fault section). 'trace_or_3d': that search, the same by the exact 3D jump alone, then the writing search,
         keeping an arrival at L whose trace jump is at most the first's least at L or whose 3D jump is at most the
         second's (each only where its search reached L); with fs_pool, each least the smaller of the two searches' (the
-        least over the routes either follows)."""
+        least over the routes either follows); with fs_pmax (2026-12-30), before the writing search a fourth, best-first
+        by P at the landing, and the writing search also keeps an arrival whose P is at least the most P at L over the
+        routes the three searches follow; the P search's routes count toward the leasts too (each least over the routes
+        the three searches follow)."""
         if self.fs_order == 'trace':
             self._fs_pass(s0, d0, 'trace', routes)
             return
-        mt, ox = self._fs_pass(s0, d0, 'least_t', None)   # (ox: the trace search's least 3D jump at each subsection)
-        mx, ot = self._fs_pass(s0, d0, 'least_3', None)   # (ot: the 3D search's least trace jump)
+        mt, ox, pa = self._fs_pass(s0, d0, 'least_t', None)   # (ox: the trace search's least 3D jump at each subsection; pa: its most P)
+        mx, ot, p3 = self._fs_pass(s0, d0, 'least_3', None)   # (ot: the 3D search's least trace jump)
         C = self.counts
+        pm = None
+        if self.fs_pmax:   # the most P: the trace and 3D searches' most P, the P search's, pooled
+            pm = dict(pa)
+            for x, v in p3.items():
+                if v > pm.get(x, -1.0):
+                    pm[x] = v
+            qt, qx, pp = self._fs_pass(s0, d0, 'most_p', None)   # (qt, qx: the P search's least trace and 3D totals)
+            C['pm_lt_t'] += sum(1 for x, v in qt.items() if v < min(mt.get(x, math.inf), ot.get(x, math.inf)))
+            C['pm_lt_x'] += sum(1 for x, v in qx.items() if v < min(mx.get(x, math.inf), ox.get(x, math.inf)))
+            for o, q in ((ot, qt), (ox, qx)):   # pooled into the leasts with the other searches' (below)
+                for x, v in q.items():
+                    if v < o.get(x, math.inf):
+                        o[x] = v
+            C['pm_pool'] += sum(1 for x, v in pm.items() if pp.get(x, -1.0) < v)
+            for x, v in pp.items():
+                if v > pm.get(x, -1.0):
+                    pm[x] = v
         if self.fs_pool:   # pooled minima: each least lowered to the other search's
             for least, other, k in ((mt, ot, 'fs_pool_t'), (mx, ox, 'fs_pool_x')):
                 for x, v in other.items():
                     if v < least.get(x, math.inf):
                         least[x] = v
                         C[k] += 1
-        wt, w3 = self._fs_pass(s0, d0, 'write', routes, mt, mx)
+        wt, w3, wp = self._fs_pass(s0, d0, 'write', routes, mt, mx, pm)
         if self.fs_pool:   # the leasts no route the writing search follows attains
             C['fs_unb_t'] += sum(1 for x, v in mt.items() if wt.get(x, math.inf) > v)
             C['fs_unb_x'] += sum(1 for x, v in mx.items() if w3.get(x, math.inf) > v)
+        if self.fs_pmax:   # the most P no route the writing search follows attains
+            C['pm_unb'] += sum(1 for x, v in pm.items() if wp.get(x, -1.0) < v * (1 - 1e-12))
 
-    def _fs_pass(self, s0, d0, mode, routes, mt=None, mx=None):
+    def _fs_pass(self, s0, d0, mode, routes, mt=None, mx=None, pm=None):
         """One search from (s0, d0) (fs_search): mode 'trace' (writes; counts fs_arrivals, fs_dropped), 'least_t' or
         'least_3' (writes nothing; returns each subsection's least trace or 3D jump over the kept ruptures reaching it,
-        and with fs_pool the least of the other total) or 'write' (against mt and mx; with fs_pool returns its least
-        trace and 3D totals). Its heap is ordered by the mode's key; ties and the order within them change
-        nothing (a drop needs a strictly smaller key, or a fixed bound)."""
+        and with fs_pool the least of the other total), 'most_p' (2026-12-30, fs_pmax: writes nothing; best-first by P at
+        the landing, an arrival dropped where a route followed before reached the landing with more P; returns its least
+        trace and 3D totals, as the writing search does) or 'write' (against
+        mt and mx, and with fs_pmax pm, the most P; with fs_pool returns its least trace and 3D totals). Returns (least,
+        other, the most P at each subsection over the routes followed: fs_pmax's, else empty). Its heap is ordered by the
+        mode's key; ties and the order within them change nothing (a drop needs a strictly smaller key, or more P, or a
+        fixed bound)."""
         W, C = self.W, self.counts
-        least, other = {}, {}
-        by3 = mode == 'least_3'
+        least, other, most = {}, {}, {}
+        by3, byp = mode == 'least_3', mode == 'most_p'
         # heap entries: (the key, order, the trace jump so far, the 3D jump so far, path, directions, faults, exposures)
         heap, seq = [(0, 0, 0, 0, [s0], [d0], frozenset({W.parent[s0]}), self.p_one())], 1
         while heap:
@@ -1086,6 +1123,11 @@ class Reference:
                     if least.get(L, math.inf) < c:
                         C['fs_dropped'] += 1
                         continue
+                elif byp:
+                    C['pm_arr'] += 1
+                    if most.get(L, -1.0) > self.p_mean(pc):
+                        C['pm_drop'] += 1
+                        continue
                 elif mode in ('least_t', 'least_3'):
                     C['fs_arr_t' if mode == 'least_t' else 'fs_arr_3'] += 1
                     if least.get(L, math.inf) < (c3 if by3 else c):
@@ -1094,23 +1136,28 @@ class Reference:
                 else:
                     C['fs_arr_w'] += 1
                     by_t, by_3 = L in mt and c <= mt[L], L in mx and c3 <= mx[L]
-                    if not by_t and not by_3:
+                    by_p = pm is not None and L in pm and self.p_mean(pc) >= pm[L] * (1 - 1e-12)
+                    if not by_t and not by_3 and not by_p:
                         C['fs_drop_w'] += 1
-                        if L not in mt and L not in mx:
+                        if L not in mt and L not in mx and (pm is None or L not in pm):
                             C['fs_drop_u'] += 1
                         continue
-                    C['fs_kept_t' if by_t else 'fs_kept_3'] += 1
+                    C['fs_kept_t' if by_t else 'fs_kept_3' if by_3 else 'pm_keptp'] += 1
             kv = c3 if by3 else c
             for p, ds, q, clen in self.fs_walk(path, dirs, pc):
                 x = p[-1]
-                if len(path) > 1 and mode != 'write' and least.get(x, math.inf) > kv:
+                if len(path) > 1 and mode not in ('write', 'most_p') and least.get(x, math.inf) > kv:
                     least[x] = kv
-                if len(path) > 1 and self.fs_pool and mode != 'trace':   # (pooled minima: the other total too; the writing search's both)
-                    if mode == 'write' and least.get(x, math.inf) > c:
+                if len(path) > 1 and self.fs_pool and mode != 'trace':   # (pooled minima: the other total too; the writing and P searches' both)
+                    if mode in ('write', 'most_p') and least.get(x, math.inf) > c:
                         least[x] = c
                     ov = c if by3 else c3
                     if other.get(x, math.inf) > ov:
                         other[x] = ov
+                if len(path) > 1 and self.fs_pmax:   # (the most P: each search's here)
+                    pv = self.p_mean(q)
+                    if pv > most.get(x, -1.0):
+                        most[x] = pv
                 if clen >= min(self.minper, W.psize[x]):
                     if len(p) >= 2 and mode in ('trace', 'write'):
                         if self.pfloor and self.p_mean(q) <= self.pfloor:   # the floor: not written, still followed
@@ -1120,10 +1167,10 @@ class Reference:
                         else:
                             self.emit(p, c, q)
                     for j, e, dm, pj, x3 in self.fs_crossings(p, ds, vis, x, ds[-1], c, q, c3):
-                        heapq.heappush(heap, (c3 + x3 if by3 else c + dm, seq, c + dm, c3 + x3, p + [j], ds + [e],
-                                              vis | {W.parent[j]}, pj))
+                        heapq.heappush(heap, (-self.p_mean(pj) if byp else c3 + x3 if by3 else c + dm, seq, c + dm,
+                                              c3 + x3, p + [j], ds + [e], vis | {W.parent[j]}, pj))
                         seq += 1
-        return least, other
+        return least, other, most
 
     def fs_routes(self, s0, d0):
         """The ruptures written from (s0, d0) under least jumping from each start: {path: (P, total jump m, exposures)}

@@ -403,6 +403,8 @@ def run_settings(run_dir):
                 # (2026-12-29) Build's -Dfspool: pooled minima under 'trace_or_3d' (LEAST_JUMPING_MINIMA 'pooled'; 'own' or
                 # absent: each least from its own search)
                 fs_pool=f.get('LEAST_JUMPING_MINIMA') == 'pooled',
+                # (2026-12-30) Build's -Dfspmax: the most P, with pooled minima (LEAST_JUMPING_MAX_P; absent: off)
+                fs_pmax=bool(f.get('LEAST_JUMPING_MAX_P')),
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],
                 # selectall (2026-12-10) and the width rule (2026-12-11): fixed rules of the notebook, recorded in
                 # settings.json; the length rule (2026-12-08 to 2026-12-11, retired): recorded only to refuse its runs

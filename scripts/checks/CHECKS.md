@@ -50,8 +50,8 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    2026-12-27), there are no plans, so bestpair's choice is not checked: each landing needs room, and the rupture must
    be one that the reference's own search from its first subsection and direction keeps (`fs_search`, exact ties kept).
    Conversely, every rupture that search keeps with P above the run's floor must be in the build's set, for each start
-   sampled. That search (pure Python; three passes per start under `'trace_or_3d'`, about 15 CPU-seconds a start on the
-   whole model) is most of the checkup's time: `--fs-starts N` (2026-12-29) runs it only for the sampled ruptures of N of
+   sampled. That search (pure Python; three passes per start under `'trace_or_3d'`, four with the most P; about 15 CPU-seconds
+   a start on the whole model without the most P, about ten times that with it) is most of the checkup's time: `--fs-starts N` (2026-12-29) runs it only for the sampled ruptures of N of
    the sample's start subsections, chosen by the seed, the rest of the sample checked against every other rule. The
    notebook's checkup passes `--fs-starts 50`; the_works' checkup, none: every start of the sample (about 700 of them).
    The report's last line gives each part's time. A run built with the length rule (retired 2026-12-11), with `JUMP_LIMIT = 'stress'` or `'cff_01_C'` (removed 2026-12-14), or a bestpair or beststress run ranked the old way (before 2026-12-14: no `ranking:` line in its build.log) is refused: check it with the code of its own commit. After a thinning, the sample is of the build's set.
@@ -126,21 +126,28 @@ to judge (the Wairau 2 case of 2026-12-29 was found only by comparing the 100 an
 test, so the survey ranks candidates and draws them; it flags nothing about the rules. It reads Build's record of its
 writing search's decisions under least jumping from each start by `'trace_or_3d'` (`-Dsurvey=FILE`; the notebook
 writes `survey_records.bin.gz` in the run folder): per start and direction, each arrival kept (its departure, landing,
-trace and 3D totals, the two leasts there, its P), each refused within `MAPPING_TOL_KM` of a least or where neither
-least search reached the landing, and each rupture written (the arrival walked and how far). Runs without the file
-(before 2026-12-29, or another least-jumping order) are not surveyed.
+trace and 3D totals, the two leasts there, its P, and under the most P the most P there), each refused within
+`MAPPING_TOL_KM` of a least or where no search reached the landing, and each rupture written (the arrival walked and
+how far). Records version 2 (2026-12-30) hold each arrival's P as a double and the most P at its landing; version 1
+is still read. Runs without the file (before 2026-12-29, or another least-jumping order) are not surveyed.
 0. The records against the run: the ruptures they rebuild (each the chain of arrivals back to its start, each section
    walked from its landing to the next departure) are the build's, by set, stored ends and length, for every rupture of
    `ruptures_all.bin` and `ruptures.bin`; the log's emitted, unique and kept-arrival counts and its survey line; each
-   arrival kept meets a criterion and each refused meets neither. A failure here exits 1 (the only failure).
+   arrival kept meets a criterion (under the most P, its P at least the most P there, relative tolerance 1e-12, is
+   one) and each refused meets none. A failure here exits 1 (the only failure).
 A. Beaten: an arrival kept although other arrivals kept from the same start at the same landing have less jumping
-   both on the traces and in 3D. The leasts come from the two least searches, whose drops depend on the path (the stress
+   both on the traces and in 3D (under the most P, and more P): one arrival beats it on every count (since 2026-12-30,
+   the user's; until then each count could be met by a different arrival, which under the most P, with many routes
+   kept at a landing, counted 7,943,807 of the benchmark's 8,430,359 kept arrivals). The report also counts those with
+   P above the floor: under the most P most beaten arrivals are routes below it, kept against leasts that the writing
+   search's own routes undercut. The leasts come from the least searches (and under the most P the P search), whose drops depend on the path (the stress
    test reads the rupture so far), so a least can miss a route the writing search finds; the count of arrivals kept with
    less jumping than the least there says how often. Ranked by the summed P of the kept ruptures written through the
    arrival.
 B. Refused within the mapping error: an arrival refused by less than `MAPPING_TOL_KM` over a least on its better
-   criterion (a decision the traces' mapping error could flip); and B2, apart, arrivals refused where neither least
-   search reached the landing. Ranked by the arrival's P at its landing.
+   criterion (a decision the traces' mapping error could flip); and B2, apart, arrivals refused where no search reached
+   the landing. Ranked by the arrival's P at its landing. (Under the most P, an arrival refused for P alone is not
+   recorded: the most P has no margin like the mapping error's.)
 C. Detours: a kept rupture whose total jumping is well above that of another rupture built between the same two end
    subsections (the excess: the smaller of its trace and 3D differences). Ranked by the excess.
 D. One way: a kept multi-fault rupture built from one end only. Most are (the stress test and least jumping are
@@ -289,8 +296,32 @@ that Geom's reach covered every pair within the cache's reach, and that no pair 
 traces (in metres, as Build rounds them; every subsection reaches the surface). So the rule is in effect a budget and a
 reach in 3D, and the mutant 'the 3D total alone' is equivalent.
 
+**Pooled minima** (2026-12-29, the user's; Build's `-Dfspool`, the notebook's `LEAST_JUMPING_MINIMA = 'pooled'`, under
+least jumping by 'trace_or_3d'): each least is the smallest over the routes the searches follow (each search records
+both totals of every route it follows), and a least that no route the writing search follows attains is counted. 9
+cases (the trace-or-3D cases with pooling, and the benchmark's settings on Wellington, the west coast, the lower North
+Island and Kaikoura), and every 'from each start' case with pooled minima.
+
+**The most P** (2026-12-30, the user's; Build's `-Dfspmax`, the notebook's `LEAST_JUMPING_MAX_P`, under pooled
+minima): a third search from each start, after the two least searches and before the writing one, best-first by the
+route's P at its landing, drops an arrival whose P is below the most P at its landing so far (by landing on it, or
+earlier on its fault section and walking on), and writes nothing. The most P at a subsection is pooled over the routes
+the trace, 3D and P searches follow, and the writing search also keeps an arrival whose P is at least it (relative
+tolerance 1e-12). The P search's routes count toward the leasts too: it records both totals of every route it follows,
+pooled into the leasts before the writing search, so a landing is refused only where routes from the start reach it
+with less jumping on the traces, less in 3D and more P. (Without that pooling, the first version, the survey's A
+counted 1,325,402 of the whole model's 1,808,895 kept arrivals, 557,131 of them below a least. With it, the arrivals
+that one other kept there beats on all three counts fell from 401 to 3 on Wellington, 2,894 to 1,157 on the lower
+North Island and 19 to 5 on the west coast, and from 29,536 to 9,858 of those above the pruning P on the whole model.)
+The reference (`fs_search`'s 'most_p' pass, `fs_pmax`) does the same, with P from its own exact posterior (Build's is
+interpolated in a table, to about 1e-7 relative), so a near-tie in P could split the two: none has in the cases. Its
+counts (the P search's arrivals and drops, the subsections where the other searches raised the most P, those where
+the P search's totals were below both other searches', the arrivals kept by P alone, the most P no followed route
+attains) are compared. 9 cases (copies of the pooled ones with `fspmax`), and 2 survey-record cases (Wellington, the
+lower North Island at the benchmark's settings): all 11 agree, as do the 9 pooled cases and the other 3 survey-record cases (23 cases in 1,694 s, on the final code).
+
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 265 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
+purpose in 289 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
 table and stored exposures, and its gap share's angle, power, sign, direction, path and weight; (2026-12-18) the jumps
 on the traces: the candidates' jumps 3D and 0 at a junction (as before), a junction counted 0 although its traces are
 apart, the radius by the 3D distance or exclusive, the mapping tolerance not applied, the distance truncated, the trace
@@ -345,6 +376,7 @@ of 10 caught. Survivors: the 3D total alone, equivalent (no pair further apart i
 `test_geometry.py`), replaced by the 3D total with this jump's trace distance: caught by the cumjump 8 case (22 s); the
 radius exclusive, equivalent under this rule (a pair at the reach on the traces is within it in 3D) and still caught in
 trace mode by 'lower NI conserved (dist 21, …)', as before (26 s). Every mutant's text occurs once (265).
+Most P (2026-12-30): 18 new mutants (the P search's routes not pooled into the leasts, its trace or its 3D totals not, its totals set at the landing only, a subsection only it reached not reset; no arrival dropped in it, its ties dropped, its order by the trace or by the least P first, it writing ruptures, it run before the 3D search; the bar from the P search alone, set at the landing only; the writing search not keeping by P, keeping only above the most, within 1e-3 of it; the most P not reset between starts; a landing only the P search reached counted as unreached), 2 moved to the lines it changed, and 5 stale since 3829a59 (the survey's records, the pooled reset) moved to the current text. With the rest of least jumping from each start, 53 mutants on its 50 cases (`dev/pmaxdef/run_mut.py`): 51 caught (11,734 s). Survivors: 'a landing only the P search reached counted as unreached' is equivalent (`-Dfspmax` needs `-Dfspool`, and every subsection the P search reaches enters the pooled leasts, so the least trace jump is set wherever the most P is); replaced by 'the drops at landings no search reached not counted', caught by 'lower NI benchmark settings: from each start, trace or 3D (…)' (510 s; that count is 0 in the pooled cases on Wellington and the west coast). 'Ties dropped in the P search': no arrival in the P search ties bitwise with the most P at its landing on Wellington, the west coast or the lower North Island at three settings each (`dev/pmaxdef/tie_hunt.py`), so the tie rule decides nothing there; left out. Every mutant's text occurs once (289).
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under
@@ -408,6 +440,19 @@ action needed), then the detail. Each script exits with status 1 if it flags any
 FAILED.
 
 ## Last results
+
+**2026-12-30, the most-P benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_or3dpm_b3d_dc1e-06_1798591505`**
+(least jumping from each start by the trace or the 3D jump, with pooled minima and the most P, the P search's routes
+pooled into the leasts; the budget and reach on the traces or in 3D; x = 1e-6: 656,087 built, 164,540 kept).
+- The notebook's checkup flagged nothing (1033 s: the thinning's checks 687 s, the switches 329 s). Its fs search ran
+  on 59 starts of 50 of the sample's 616 start subsections (`--fs-starts 50`), for 87 sampled ruptures.
+- The survey: the records are consistent with the run (78 s). A 7,902,548 of the 8,430,359 kept arrivals, 1,897 of the
+  161,367 with P above the floor (see A; 3,521 of those have less jumping than a least there); B 86,759 (5,157 by less
+  than 10 m); B2 2,802,837, none above the floor; C 10,952 detours over 10 km (the most 51.1 km); D 115,576 of the 158,183 kept multi-fault ruptures are
+  one-way. The reverse ways of the 10 most probable fail the Coulomb test (3) and least jumping (7).
+- Build's heap pools' peaks summed to 22.8 GB, of 17.2 GB: at the limit. 8,212,444 of the writing search's 8,430,359
+  kept arrivals have P at or below the pruning's 1e-8 (followed, never written).
+- Before it, on the same code: the differential's 23 cases of the pooled minima, the most P and the survey records agree (1,694 s); the mutation tests as in What each check does.
 
 **2026-12-29, the pooled-minima benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_or3dp_b3d_dc1e-06_1798540773`**
 (least jumping from each start by the trace or the 3D jump with pooled minima, the budget and reach on the traces or in

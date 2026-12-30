@@ -2,25 +2,32 @@
 'trace_or_3d', for a person to judge. The checkup and the differential ask whether Build followed the rules; the survey
 asks where the rules themselves give results that look odd (the Wairau 2 case, 2026-12-29, was found only by comparing
 the 100 and 150 km runs). It reads Build's record of its writing search's decisions (-Dsurvey: survey_records.bin.gz in
-the run folder, which the notebook asks for). It cannot say what is wrong: it ranks candidates and draws them.
+the run folder, which the notebook asks for; version 2 since 2026-12-30, with each arrival's P as a double and the most P
+at its landing under the most P, -Dfspmax; version 1 still read). It cannot say what is wrong: it ranks candidates and
+draws them.
 
     python survey.py RUN_DIR [--top 20] [--maps 6] [--sample 2] [--reasons 10] [--seed 0] [--threads N]
 
 First the records against the run: the ruptures they rebuild (each the chain of arrivals back to its start, each fault
 section walked from its landing to the next departure) are the build's: the log's emitted and unique counts, every
 rupture of ruptures_all.bin and of ruptures.bin among them with its ends and length; each arrival kept meets a criterion
-(its trace total at most the least trace total at its landing, or its 3D total at most the least 3D total), each one
-refused meets neither; the kept count the log's. Any failure exits 1: the records cannot be trusted.
+(its trace total at most the least trace total at its landing, or its 3D total at most the least 3D total, or under the
+most P its P at least the most P there, relative tolerance 1e-12), each one refused meets none; the kept count the log's.
+Any failure exits 1: the records cannot be trusted.
 Then four questions, each answered by a ranked list (survey_report.txt, survey.json, maps in survey_*.png):
-A. Beaten: an arrival kept although other arrivals kept from the same start at the same landing have both less trace
-   jumping and less 3D jumping. The leasts come from the two least searches, whose drops depend on the path, so a least
-   can miss a route the writing search finds. Ranked by the summed P of the kept ruptures built through the arrival,
-   then by its own P.
+A. Beaten: an arrival kept although another arrival kept from the same start at the same landing has both less trace
+   jumping and less 3D jumping (under the most P, and more P: an arrival kept for its P is not beaten by routes with
+   less jumping). One arrival beats it on every count (since 2026-12-30; before, each count could be met by a different
+   one, and under the most P, with many routes kept at a landing, that counted most of them). The leasts come from the
+   least searches, whose drops depend on the path, so a least can miss a route
+   the writing search finds. Ranked by the summed P of the kept ruptures built through the arrival, then by its own P.
 B. Refused within the mapping error: an arrival refused by less than TOL (150 m) over a least, on its better criterion;
-   and, apart, arrivals refused where neither least search reached the landing (no least to meet). Ranked by the
-   arrival's P at its landing.
+   and, apart, arrivals refused where no search reached the landing (no least to meet, nor under the most P a most P).
+   Ranked by the arrival's P at its landing. (Under the most P, an arrival refused for P alone is not recorded: its
+   bar, the most P there, has no margin like the mapping error's.)
 C. Detours: a kept rupture whose total jumping, on the traces and in 3D, is well above that of another rupture built
-   between the same two end subsections (the excess: the smaller of the two differences). Ranked by the excess.
+   between the same two end subsections (the excess: the smaller of the two differences). Ranked by the excess. (Under
+   the most P a detour may be kept for its P.)
 D. One way: a kept rupture built from one end only. Most are (the stress test and least jumping are directional, and
    Build keeps each set of subsections once): the share, and for the most probable ones the reason the reference gives
    for not building the reverse (checkup.check_switches on the reversed rupture: the first rule it breaks; none: built,
@@ -30,14 +37,19 @@ and not counted as new.
 """
 import argparse, gzip, json, os, random, re, sys, time
 from collections import Counter, defaultdict
+import numba
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MAGIC, VERSION = 0x53525631, 1
-REC = np.dtype([('id', '>i4'), ('par', '>i4'), ('dep', '>i2'), ('L', '>i2'), ('e', 'i1'), ('t', '>i4'), ('x', '>i4'),
-                ('lT', '>i4'), ('lX', '>i4'), ('p', '>f4')])
+MAGIC = 0x53525631
+# the records: version 1 (2026-12-29) with P a float; version 2 (2026-12-30) with P a double and the most P at the landing
+# (-1: not reached, or not under the most P). Both are read into REC (version 1's most P -1)
+_HEAD = [('id', '>i4'), ('par', '>i4'), ('dep', '>i2'), ('L', '>i2'), ('e', 'i1'), ('t', '>i4'), ('x', '>i4'), ('lT', '>i4'), ('lX', '>i4')]
+REC1 = np.dtype(_HEAD + [('p', '>f4')])
+REC = np.dtype(_HEAD + [('p', '>f8'), ('pm', '>f8')])
 EMI = np.dtype([('rec', '>i4'), ('clen', '>i2')])
-assert REC.itemsize == 33 and EMI.itemsize == 6
+assert REC1.itemsize == 33 and REC.itemsize == 45 and EMI.itemsize == 6
+PM_TOL = 1e-12   # Build's: kept by P where P >= the most P x (1 - PM_TOL)
 M64 = (1 << 64) - 1
 INF = float('inf')
 
@@ -47,8 +59,9 @@ def read_records(path):
     direction, records, ruptures written) its records and ruptures written, concatenated (rec_b, emi_b: their block)."""
     raw = gzip.open(path).read()
     magic, ver, n, near = np.frombuffer(raw, '>i4', 4, 0).tolist()
-    if magic != MAGIC or ver != VERSION:
-        raise ValueError(f'{path}: not a version-{VERSION} survey file (magic {magic:#x}, version {ver})')
+    if magic != MAGIC or ver not in (1, 2):
+        raise ValueError(f'{path}: not a survey file of version 1 or 2 (magic {magic:#x}, version {ver})')
+    RT = REC1 if ver == 1 else REC
     o, blocks, recs, emis = 16, [], [], []
     while o < len(raw):
         s0 = int.from_bytes(raw[o:o + 2], 'big', signed=True)
@@ -56,14 +69,21 @@ def read_records(path):
         nr = int.from_bytes(raw[o + 3:o + 7], 'big')
         ne = int.from_bytes(raw[o + 7:o + 11], 'big')
         o += 11
-        recs.append(np.frombuffer(raw, REC, nr, o)); o += nr * REC.itemsize
+        recs.append(np.frombuffer(raw, RT, nr, o)); o += nr * RT.itemsize
         emis.append(np.frombuffer(raw, EMI, ne, o)); o += ne * EMI.itemsize
         blocks.append((s0, d0, nr, ne))
     if o != len(raw):
         raise ValueError(f'{path}: {len(raw) - o} bytes left over')
     blocks = np.array(blocks, dtype=np.int64).reshape(-1, 4)
-    return dict(n=n, near=near, blocks=blocks,
-                rec=np.concatenate(recs) if recs else np.zeros(0, REC), emi=np.concatenate(emis) if emis else np.zeros(0, EMI),
+    rec = np.concatenate(recs) if recs else np.zeros(0, RT)
+    if ver == 1:   # (P a float, no most P)
+        r2 = np.zeros(len(rec), REC)
+        for k in REC1.names:
+            r2[k] = rec[k]
+        r2['pm'] = -1.0
+        rec = r2
+    return dict(n=n, near=near, blocks=blocks, version=ver,
+                rec=rec, emi=np.concatenate(emis) if emis else np.zeros(0, EMI),
                 rec_b=np.repeat(np.arange(len(blocks)), blocks[:, 2]), emi_b=np.repeat(np.arange(len(blocks)), blocks[:, 3]))
 
 
@@ -241,15 +261,20 @@ def validate(R, rb, parent, cnt, sets, say, equal=()):
     ukeys = set(rb['ek'])
     if 'unique' in cnt and cnt['unique'] != len(ukeys):
         fails.append(f'the log has {cnt["unique"]:,} unique ruptures, the records {len(ukeys):,}')
-    if 'kept_t' in cnt and cnt['kept_t'] + cnt['kept_x'] != int(kept_m.sum()):
-        fails.append(f'the log kept {cnt["kept_t"] + cnt["kept_x"]:,} arrivals, the records {int(kept_m.sum()):,}')
+    kept_log = cnt['kept_t'] + cnt['kept_x'] + cnt.get('kept_p', 0) if 'kept_t' in cnt else None   # (kept_p: the most P's, by P alone)
+    if kept_log is not None and kept_log != int(kept_m.sum()):
+        fails.append(f'the log kept {kept_log:,} arrivals, the records {int(kept_m.sum()):,}')
     t, x = rec['t'].astype(np.int64), rec['x'].astype(np.int64)
     lT, lX = rec['lT'].astype(np.int64), rec['lX'].astype(np.int64)
+    pm = rec['pm'].astype(float)
     byT, byX = (lT >= 0) & (t <= lT), (lX >= 0) & (x <= lX)
-    if np.any(kept_m & ~byT & ~byX):
-        fails.append(f'{int((kept_m & ~byT & ~byX).sum()):,} arrivals kept meeting neither criterion')
-    if np.any(~kept_m & (byT | byX)):
-        fails.append(f'{int((~kept_m & (byT | byX)).sum()):,} arrivals refused meeting a criterion')
+    byP = (pm >= 0) & (rec['p'].astype(float) >= pm * (1 - PM_TOL))   # (the most P, 2026-12-30)
+    if np.any(kept_m & ~byT & ~byX & ~byP):
+        fails.append(f'{int((kept_m & ~byT & ~byX & ~byP).sum()):,} arrivals kept meeting no criterion')
+    if np.any(~kept_m & (byT | byX | byP)):
+        fails.append(f'{int((~kept_m & (byT | byX | byP)).sum()):,} arrivals refused meeting a criterion')
+    if np.any(~kept_m & (lT < 0) & (lX < 0) & (pm >= 0)):
+        fails.append(f'{int((~kept_m & (lT < 0) & (lX < 0) & (pm >= 0)).sum()):,} refused arrivals recorded as unreached where the P search reached the landing')
     nr = ~kept_m & ((lT >= 0) | (lX >= 0))
     over = np.minimum(np.where(lT >= 0, t - lT, 1 << 40), np.where(lX >= 0, x - lX, 1 << 40))
     if np.any(nr & (over >= R['near'])):
@@ -270,6 +295,68 @@ def validate(R, rb, parent, cnt, sets, say, equal=()):
         if name in equal and len(set(B['keys'])) != len(ukeys):
             fails.append(f'{name}: {len(set(B["keys"])):,} ruptures, {len(ukeys):,} written')
     return fails, by_sel
+
+
+@numba.njit(cache=True)
+def _beaten_by(st, en, t, x, p, xr, use_p, out):
+    """Per group [st[k], en[k]) of arrivals sorted by t: out[i] = the arrival (in that order) with the most P among those
+    of its group with less t and less x (and, under use_p, more P than i's), -1 if none. A sweep in t, ties in t queried
+    before any is inserted; a Fenwick tree of the most P over x's ranks in the group (xr, 0-based, ties equal)."""
+    fv = np.empty(len(t))
+    fi = np.empty(len(t), np.int64)
+    for k in range(len(st)):
+        a, b = st[k], en[k]
+        m = b - a
+        for j in range(m):
+            fv[a + j] = -np.inf
+            fi[a + j] = -1
+        i = a
+        while i < b:
+            j = i
+            while j < b and t[j] == t[i]:
+                j += 1
+            for q in range(i, j):
+                r = xr[q]
+                best = -np.inf
+                bi = -1
+                while r > 0:
+                    if fi[a + r - 1] >= 0 and fv[a + r - 1] > best:
+                        best = fv[a + r - 1]
+                        bi = fi[a + r - 1]
+                    r -= r & (-r)
+                out[q] = bi if bi >= 0 and (not use_p or best > p[q]) else -1
+            for q in range(i, j):
+                r = xr[q] + 1
+                while r <= m:
+                    if fi[a + r - 1] < 0 or p[q] > fv[a + r - 1]:
+                        fv[a + r - 1] = p[q]
+                        fi[a + r - 1] = q
+                    r += r & (-r)
+            i = j
+
+
+def beaten_by(g, t, x, p, use_p):
+    """Per element, an element of its group g with less t and less x (under use_p, also more p: the one with the most p
+    among those with less t and x), or -1."""
+    n = len(t)
+    out = np.full(n, -1, np.int64)
+    if n == 0:
+        return out
+    ox = np.lexsort((x, g))   # x's dense rank within its group
+    gs, xs = g[ox], x[ox]
+    newg = np.r_[True, gs[1:] != gs[:-1]]
+    dense = np.cumsum(newg | np.r_[True, xs[1:] != xs[:-1]]) - 1
+    xr = np.empty(n, np.int64)
+    xr[ox] = dense - np.maximum.accumulate(np.where(newg, dense, 0))
+    order = np.lexsort((t, g))
+    go = g[order]
+    st = np.flatnonzero(np.r_[True, go[1:] != go[:-1]])
+    en = np.r_[st[1:], n]
+    o = np.full(n, -1, np.int64)
+    _beaten_by(st.astype(np.int64), en.astype(np.int64), t[order].astype(np.int64), x[order].astype(np.int64),
+               p[order].astype(float), xr[order], bool(use_p), o)
+    out[order] = np.where(o >= 0, order[np.maximum(o, 0)], -1)
+    return out
 
 
 def excl_min(g, v):
@@ -293,10 +380,13 @@ def log_counts(log):
     m = re.search(r'emitted (\d+), unique (\d+)', log)
     if m:
         out['emitted'], out['unique'] = int(m.group(1)), int(m.group(2))
-    m = re.search(r'the writing search (\d+) arrivals, (\d+) dropped \((\d+) of them where neither search reached the landing\), (\d+) kept by the trace jump, (\d+) by the 3D jump alone', log)
+    m = re.search(r'the writing search (\d+) arrivals, (\d+) dropped \((\d+) of them where (?:neither|no) search reached the landing\), (\d+) kept by the trace jump, (\d+) by the 3D jump alone', log)
     if m:
         out['arrivals'], out['dropped'], out['unreached'], out['kept_t'], out['kept_x'] = (int(x) for x in m.groups())
-    m = re.search(r'survey records \(-Dsurvey, [^)]*\): (\d+) starts, (\d+) arrivals kept, (\d+) refused within (\d+) m of a least or where neither search reached the landing, (\d+) ruptures written', log)
+    m = re.search(r'the most P \(-Dfspmax\): .*?; the writing search kept (\d+) arrivals by P alone', log)   # (2026-12-30)
+    if m:
+        out['kept_p'] = int(m.group(1))
+    m = re.search(r'survey records \(-Dsurvey, [^)]*\): (\d+) starts, (\d+) arrivals kept, (\d+) refused within (\d+) m of a least or where (?:neither|no) search reached the landing, (\d+) ruptures written', log)
     if m:
         out['sv_starts'], out['sv_kept'], out['sv_near'], out['sv_near_m'], out['sv_emits'] = (int(x) for x in m.groups())
     return out
@@ -412,8 +502,11 @@ def main():
     kept_m = rec['id'] > 0
     # ---- 0. the records against the run ----
     say('0. THE RECORDS AGAINST THE RUN')
+    maxp = bool((rec['pm'] >= 0).any())   # (2026-12-30) built with the most P (-Dfspmax)
     say(f'  {len(R["blocks"]):,} starts (start x direction), {int(kept_m.sum()):,} arrivals kept, {int((~kept_m).sum()):,} '
-        f'refused within {near} m of a least or where neither least search reached the landing; {len(emi):,} ruptures written')
+        f'refused within {near} m of a least or where no search reached the landing; {len(emi):,} ruptures written'
+        + (f' (records version {R["version"]}; the most P: {int((kept_m & (rec["t"] > rec["lT"]) & (rec["x"] > rec["lX"])).sum()):,} '
+           f'of the arrivals kept met neither least)' if maxp else f' (records version {R["version"]})'))
     sets = {name: read_bin(os.path.join(run, name), rb['z']) for name in ('ruptures_all.bin', 'ruptures.bin')}
     fails, by_sel = validate(R, rb, parent, cnt, sets, say)
     say('  consistent' if not fails else '  INCONSISTENT: ' + '; '.join(fails))
@@ -460,31 +553,37 @@ def main():
     # ---- A. beaten ----
     K = np.nonzero(kept_m)[0]
     gk = blk[K].astype(np.int64) * (R['n'] + 1) + rec['L'][K].astype(np.int64)
-    fT, fX = excl_min(gk, t[K]), excl_min(gk, x[K])
-    beat = (fT < t[K]) & (fX < x[K])
+    # (2026-12-30) one other kept there with less of both totals, and under the most P more P (the most P of those)
+    bb = beaten_by(gk, t[K], x[K], rec['p'][K].astype(float), maxp)
+    beat = bb >= 0
     below = ((lT[K] >= 0) & (t[K] < lT[K])) | ((lX[K] >= 0) & (x[K] < lX[K]))
     A = K[beat]
     keyA = [(int(s0b[blk[g]]), int(d0b[blk[g]]), int(rec['L'][g]), int(t[g]), int(x[g])) for g in A]
     newA = [g for g, kk in zip(A, keyA) if kk not in acc['A']]
-    say('A. BEATEN: an arrival kept although others kept from the same start at the same landing have less jumping both '
-        'on the traces and in 3D')
-    say(f'  {len(A):,} of {len(K):,} arrivals kept ({len(newA):,} not accepted); P of the kept ruptures through them '
+    say('A. BEATEN: an arrival kept although another kept from the same start at the same landing has less jumping both '
+        'on the traces and in 3D' + (', and more P' if maxp else ''))
+    pfA = json.load(open(os.path.join(run, 'build_floor.json')))['p_floor'] if os.path.isfile(os.path.join(run, 'build_floor.json')) else 0.0
+    hiA = rec['p'][A].astype(float) > pfA   # (2026-12-30) under the most P, most beaten arrivals are routes below the floor
+    hiK = rec['p'][K].astype(float) > pfA
+    say(f'  {len(A):,} of {len(K):,} arrivals kept ({len(newA):,} not accepted), {int(hiA.sum()):,} of the {int(hiK.sum()):,} '
+        f'with P above the floor {pfA:g}; P of the kept ruptures through them '
         f'{imp[A].sum():.4g} (of {Pk.sum():.4g} kept). Arrivals kept with less jumping than the least search found there: '
-        f'{int(below.sum()):,} (the searches\' drops depend on the path)')
+        f'{int(below.sum()):,}, {int((below & hiK).sum()):,} of them with P above the floor (the searches\' drops depend on the path)')
     ordA = A[np.lexsort((-rec['p'][A].astype(float), -imp[A]))]   # by the kept P through it, then its own P
     rows = []
     for g in ordA[:a.top]:
         b = blk[g]
-        i = np.searchsorted(K, g)
+        o = K[bb[np.searchsorted(K, g)]]   # the arrival that beats it
         rows.append(dict(start=name_dir(int(s0b[b]), int(d0b[b])), landing=short[int(rec['L'][g])], t_km=t[g] / 1e3, x_km=x[g] / 1e3,
-                         other_t_km=fT[i] / 1e3, other_x_km=fX[i] / 1e3, least_t_km=lT[g] / 1e3 if lT[g] >= 0 else None,
+                         other_t_km=t[o] / 1e3, other_x_km=x[o] / 1e3, other_p=float(rec['p'][o]), least_t_km=lT[g] / 1e3 if lT[g] >= 0 else None,
                          least_x_km=lX[g] / 1e3 if lX[g] >= 0 else None, p=float(rec['p'][g]), impact=float(imp[g]),
                          accepted=keyA[list(A).index(g)] in acc['A'], key=keyA[list(A).index(g)]))
-        say(f'  {rows[-1]["start"]} -> {rows[-1]["landing"]}: {km(t[g])} / {km(x[g])} km (trace / 3D); others kept there '
-            f'{fT[i] / 1e3:.2f} / {fX[i] / 1e3:.2f}; leasts {km(lT[g])} / {km(lX[g])}; P {rec["p"][g]:.3g}, through it '
+        say(f'  {rows[-1]["start"]} -> {rows[-1]["landing"]}: {km(t[g])} / {km(x[g])} km (trace / 3D); beaten by one kept there '
+            f'with {t[o] / 1e3:.2f} / {x[o] / 1e3:.2f}' + (f', P {rec["p"][o]:.3g}' if maxp else '') + f'; leasts {km(lT[g])} / {km(lX[g])}; P {rec["p"][g]:.3g}, through it '
             f'{imp[g]:.3g}' + ('  [accepted]' if rows[-1]['accepted'] else ''))
     out['cases']['A'] = rows
-    out['counts']['A'] = dict(n=int(len(A)), new=len(newA), kept=int(len(K)), below_least=int(below.sum()))
+    out['counts']['A'] = dict(n=int(len(A)), new=len(newA), kept=int(len(K)), below_least=int(below.sum()),
+                              above_floor=int(hiA.sum()), kept_above_floor=int(hiK.sum()), below_least_above_floor=int((below & hiK).sum()))
 
     def kept_at(g):
         """The other arrivals kept from g's start at g's landing: their paths."""
@@ -493,29 +592,25 @@ def main():
         return [q for q in range(lo, hi) if q != g and rec['id'][q] > 0 and rec['L'][q] == L]
 
     def case_A(g):
-        oth = kept_at(g)
-        best = min(oth, key=lambda q: (t[q], x[q]))
-        best3 = min(oth, key=lambda q: (x[q], t[q]))
-        routes = [(paths.of_record(int(g)), COL_SUBJECT, f'kept: {km(t[g])} / {km(x[g])} km')]
-        routes.append((paths.of_record(int(best)), COL_OTHER, f'also kept: {km(t[best])} / {km(x[best])} km'))
-        if best3 != best:
-            routes.append((paths.of_record(int(best3)), '#0072B2', f'also kept: {km(t[best3])} / {km(x[best3])} km'))
+        o = int(K[bb[np.searchsorted(K, g)]])   # the arrival that beats it
+        routes = [(paths.of_record(int(g)), COL_SUBJECT, f'kept: {km(t[g])} / {km(x[g])} km' + (f', P {rec["p"][g]:.2g}' if maxp else ''))]
+        routes.append((paths.of_record(o), COL_OTHER, f'also kept, beating it: {km(t[o])} / {km(x[o])} km' + (f', P {rec["p"][o]:.2g}' if maxp else '')))
         return routes, f'A. from {short[int(s0b[blk[g]])]} to {short[int(rec["L"][g])]}\n(trace / 3D jumping)'
     figs.append(('A', [case_A(g) for g in ordA[:a.maps]]))
     sample_cases += [case_A(g) for g in rng.sample(list(ordA[a.maps:]), min(a.sample, max(0, len(ordA) - a.maps)))]
 
-    # ---- B. refused within the mapping error, and where neither search reached the landing ----
+    # ---- B. refused within the mapping error, and where no search reached the landing ----
     Rf = np.nonzero(~kept_m)[0]
     mT = np.where(lT[Rf] >= 0, t[Rf] - lT[Rf], np.iinfo(np.int64).max)
     mX = np.where(lX[Rf] >= 0, x[Rf] - lX[Rf], np.iinfo(np.int64).max)
     mg = np.minimum(mT, mX)
-    unr = (lT[Rf] < 0) & (lX[Rf] < 0)
+    unr = (lT[Rf] < 0) & (lX[Rf] < 0)   # (under the most P, such records also have no most P: validate)
     Bn, Bu = Rf[~unr], Rf[unr]
     mgn = mg[~unr]
     pf = json.load(open(os.path.join(run, 'build_floor.json')))['p_floor'] if os.path.isfile(os.path.join(run, 'build_floor.json')) else 0.0
     for tag, S, what in (('B', Bn, f'refused within {near} m of a least (its margin: the smaller of its excesses over the '
                                     f'two leasts)'),
-                         ('B2', Bu, 'refused where neither least search reached the landing')):
+                         ('B2', Bu, 'refused where no search reached the landing')):
         keyS = [(int(s0b[blk[g]]), int(d0b[blk[g]]), int(rec['L'][g]), int(t[g]), int(x[g])) for g in S]
         new = sum(1 for kk in keyS if kk not in acc['B'])
         pS = rec['p'][S].astype(float)

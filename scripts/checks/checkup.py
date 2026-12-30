@@ -27,7 +27,7 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    jumping from each start (FROM_START, Build's -Dfromstart; 2026-12-27): no plan and no detour rule, but room on each
    landing; then the whole rupture, as written, among the ruptures the reference's own search from its start keeps
    (ReferenceBuild.fs_routes), and every rupture that search keeps with P above the floor in the set. That search is
-   most of the checkup's time (about 15 CPU-seconds a start, three passes under 'trace_or_3d'): --fs-starts N
+   most of the checkup's time (about 15 CPU-seconds a start, three passes under 'trace_or_3d', four with the most P): --fs-starts N
    (2026-12-29; the notebook's checkup: 50) runs it for the sampled ruptures of N of the sample's start subsections
    only, the rest of the sample checked against every other rule; without it (the_works), every start of the sample.
    And prefix closure: Build records a rupture at every step once its last fault has MIN_PER_FAULT subsections, so
@@ -1234,7 +1234,8 @@ def run_reference(st, log):
                     ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'],
                     leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')),
                     plus_closest=bool(st.get('plus_closest')), from_start=st.get('from_start') or False,
-                    fs_exact=st.get('fs_exact'), budget_by=st.get('budget_by', 'trace'), fs_pool=bool(st.get('fs_pool')))
+                    fs_exact=st.get('fs_exact'), budget_by=st.get('budget_by', 'trace'), fs_pool=bool(st.get('fs_pool')),
+                    fs_pmax=bool(st.get('fs_pmax')))
     if getattr(ref, 'pemp', False):   # the exposures per rupture: five from 2026-12-18 late (X_BEND_SS), as the build's log says
         ref.nx = (6 if 'X_CAP += -ln w' in log else 5) if 'X_BEND_SS' in log else len(ref.epar)   # (X_CAP a sixth under the dip-slip cap's first rule, 2026-12-22 morning: flagged)
     return ref, rl_log
@@ -1325,6 +1326,11 @@ def main():
         expect += ['(-Dfspool: pooled minima;', 'pooled minima (-Dfspool): the least trace jump lowered']
     elif '(-Dfspool' in log:
         flags.append('the build pooled the least-jumping minima (-Dfspool=true), which settings.json does not record (LEAST_JUMPING_MINIMA)')
+    # (2026-12-30) the most P (LEAST_JUMPING_MAX_P, Build's -Dfspmax): the build log states it
+    if st.get('fs_pmax'):
+        expect += ['the most P (-Dfspmax): a landing also kept', 'the most P (-Dfspmax): the P search']
+    elif '(-Dfspmax' in log:
+        flags.append('the build kept landings by the most P (-Dfspmax=true), which settings.json does not record (LEAST_JUMPING_MAX_P)')
     # landing room and direct crossings (2026-12-22 late, LANDING_ROOM, DIRECT_CROSSINGS; Build's -Dlandroom, -Dljdirect)
     for key, flag, line in (('land_room', 'LANDING_ROOM', 'landing room (-Dlandroom=true)'),
                             ('ljdirect', 'DIRECT_CROSSINGS', 'direct crossings (-Dljdirect=true)'),
