@@ -7,8 +7,8 @@ run folder. Run them from this folder (`scripts/checks/`) with the notebook's Py
 
 | When | Run | Time |
 |---|---|---|
-| After every build | `checkup.py RUN_DIR` (the notebook's last step, with `--fs-starts 50`) | ~1 min on a subset; ~5 on the whole model at 100 km, all cores (~25 with every start) |
-| After every build with least jumping by `'trace_or_3d'` | `survey.py RUN_DIR` (the notebook's, after the checkup) | ~30 s on the whole model at 100 km |
+| After every build | `checkup.py RUN_DIR` (the notebook's last step, with `--fs-starts 50`) | ~1 min on a subset; ~10 on the whole model at 100 km, all cores, most of it the thinning's checks |
+| After a build with least jumping by `'trace_or_3d'` and junction crossings compared as landings (none since 2026-12-31) | `survey.py RUN_DIR` | ~30 s on the whole model at 100 km |
 | After changing `Build.java`, `Stiff.java`, the geometry code or a rule | `the_works.py RUN_DIR` on a fresh run | ~3 h on the whole model at 100 km (the differential ~1.6 h, the mutation runs ~1 h, the checkup from every start ~25 min) |
 | Quick look after a small change | `the_works.py RUN_DIR --quick` | ~3 min on a subset; on the whole model, the checkup's ~5 more |
 | After changing an approximation (`SOURCE_RADIUS_KM`, the friction grid) or the stiffness cache | `audit.py RUN_DIR` | ~10 min |
@@ -36,7 +36,9 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    `contacts.csv`). Under least jumping the build no longer refuses them, the touching rule being deprecated, so this
    check would catch any it built. One
    pass per rupture (numba), so a 20-million-rupture build fits in memory; after a thinning, on both `ruptures_all.bin`
-   (the build's set) and `ruptures.bin` (the thinned set).
+   (the build's set) and `ruptures.bin` (the thinned set). And (2026-12-31) coverage: every subsection of the subset is in
+   some rupture of each, else flagged (a subsection in none has no slip rate the inversion can fit; Raukumara 25 was in
+   none under the walk check before its 1 km exemption, and the checkup then flagged nothing).
 3. On a sample of multi-fault ruptures (since 2026-12-14: 1,000, or 300 where an earlier checkup in the same `WORK_DIR`
    checked 1,000 with the same code and the same rule settings and flagged nothing; `--sample N` sets it), every rule at every switch: a candidate landing, the checks against the rupture so far,
    the stress test in both models (the pooled dCFF median with the taper; under `STRESS_TEST = 'shear_or_unclamping'`
@@ -48,9 +50,14 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    the rupture's total jump within its own mean width; retired 2026-12-18). And prefix closure (under the width rule
    `'total'`, only for prefixes within their own mean width). Under least jumping from each start (`FROM_START`,
    2026-12-27), there are no plans, so bestpair's choice is not checked: each landing needs room, and the rupture must
-   be one that the reference's own search from its first subsection and direction keeps (`fs_search`, exact ties kept).
+   be one that the reference's own search from its first subsection and direction keeps (`fs_search`, exact ties kept;
+   under `'pareto'`, 2026-12-31, its one search by P with the fronts). Under the walk check (`WALK_CHECK`, 2026-12-30),
+   every step along a fault section of the sampled rupture passes the turn and Kagan checks against the rupture so far
+   and the stress test (model 1 or both, as settings.json says; not between centroids within 1 km), and under landings
+   from a jump only (`JUMP_ONLY_LANDINGS` in settings.json) a crossing within the mapping tolerance on the traces or in
+   3D is a walk: no landing room, the walk check's stress test.
    Conversely, every rupture that search keeps with P above the run's floor must be in the build's set, for each start
-   sampled. That search (pure Python; three passes per start under `'trace_or_3d'`, four with the most P; about 15 CPU-seconds
+   sampled. That search (pure Python; one pass per start under `'pareto'`, three under `'trace_or_3d'`, four with the most P; about 15 CPU-seconds
    a start on the whole model without the most P, about ten times that with it) is most of the checkup's time: `--fs-starts N` (2026-12-29) runs it only for the sampled ruptures of N of
    the sample's start subsections, chosen by the seed, the rest of the sample checked against every other rule. The
    notebook's checkup passes `--fs-starts 50`; the_works' checkup, none: every start of the sample (about 700 of them).
@@ -129,7 +136,8 @@ writes `survey_records.bin.gz` in the run folder): per start and direction, each
 trace and 3D totals, the two leasts there, its P, and under the most P the most P there), each refused within
 `MAPPING_TOL_KM` of a least or where no search reached the landing, and each rupture written (the arrival walked and
 how far). Records version 2 (2026-12-30) hold each arrival's P as a double and the most P at its landing; version 1
-is still read. Runs without the file (before 2026-12-29, or another least-jumping order) are not surveyed.
+is still read. Runs without the file (before 2026-12-29, or another least-jumping order) are not surveyed: since
+2026-12-31 that is every notebook run, as the Pareto rule and landings from a jump only make no records.
 0. The records against the run: the ruptures they rebuild (each the chain of arrivals back to its start, each section
    walked from its landing to the next departure) are the build's, by set, stored ends and length, for every rupture of
    `ruptures_all.bin` and `ruptures.bin`; the log's emitted, unique and kept-arrival counts and its survey line; each
@@ -320,8 +328,43 @@ the P search's totals were below both other searches', the arrivals kept by P al
 attains) are compared. 9 cases (copies of the pooled ones with `fspmax`), and 2 survey-record cases (Wellington, the
 lower North Island at the benchmark's settings): all 11 agree, as do the 9 pooled cases and the other 3 survey-record cases (23 cases in 1,694 s, on the final code).
 
+**The writing search at the floor** (2026-12-30): under `'trace_or_3d'` the writing search neither writes nor follows a
+route at or below `-Dpfloor` (the least and P searches still follow theirs), and under `'pareto'` the one search does
+the same, which is exact there: a route at or below the floor cannot dominate one above it. 41 cases of least jumping
+from each start: all agree (4,354 s).
+
+**The walk check and landings from a jump** (2026-12-30, the user's; Build's `-Dwalkcheck`, the notebook's
+`WALK_CHECK`, and `-Djumpland`, hardcoded in the notebook since 2026-12-31): every step along a fault section passes the
+turn and Kagan checks against every subsection so far and the stress test on the next subsection (model 1, or both
+models; model 1 alone from a one-subsection rupture). A step between subsections whose centroids lie within 1 km
+(`WC_NEAR_KM`, half the stiffness's 2 km patch; the reference's `wc_near_steps`) is not stress-tested (2026-12-31). A
+crossing within the mapping tolerance on the traces or in 3D is a walk: never compared, without landing room, and
+stress-tested as a walk step. The reference (`walk_step_ok`, `walk_stress`, `jump_land`) does the same, and the walk
+check's counts (steps, turn or Kagan stops, steps without receivers, stress stops, steps not stress-tested) and the
+walks followed across junctions are compared. 14 cases: each alone and both together, with and without the most P,
+under `'trace'` and `'trace_or_3d'`, and at the benchmark's settings on Wellington, the west coast, the lower North
+Island and Kaikoura: all agree (12 in 2,432 s, 2 before them).
+
+**The Pareto rule** (2026-12-30/31, the user's; Build's `-Dfsorder=pareto`, the notebook's `LEAST_JUMPING_BY`): one
+search per start, best-first by P at the landing (ties by the trace total, then the 3D total, then the order queued). A
+landing is refused where a route on its subsection's front has at least its P, no more trace jump and no more 3D jump,
+and is better on one. The fronts hold the routes not dominated, set at a landing and along the walk on from it; a route
+weakly dominated by one already there is not added, and one added removes those it weakly dominates. A route at or
+below the floor is neither written nor followed. The reference (`fs_search`, `fs_order='pareto'`) does the same, and
+Pareto's counts (arrivals taken, refused) are compared. 14 cases: the trace-or-3D cases' variations under Pareto, with
+the walk check and landings from a jump, and the notebook's configuration at the benchmark's settings on Wellington,
+the west coast, the lower North Island and Kaikoura: all agree (1,562 s).
+
+**Raukumara** (2026-12-31; `scripts/subsets/subset_raukumara.txt`, the 15 fault sections within 30 km of Raukumara 25,
+whose two 0.93 km subsections' 2 km patches overlap each other's centres): 4 cases, the walk check on model 1 with
+landings from a jump under `'trace_or_3d'` and `'pareto'`, both models under `'pareto'`, and minper 1, thr 0.01. Each
+steps between the two (the walk check's count of steps not stress-tested) and writes Raukumara 25. The three at the
+benchmark's settings are pruned at 1e-4, not 1e-8, so that the floor cuts something there (at 1e-8 the meta-check
+"pruning: nothing at or below the floor" failed them). All 4 agree, as do the other 28 walk-check, landing and Pareto
+cases on the final code.
+
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 289 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
+purpose in 318 ways (the empirical P's strike-slip share, gaps (every mechanism's, 2026-12-19), bends (every mechanism's), the mixture of dip-slip bends (its strike-slip exposure, weights, branch, stored exposures and argument), turns, exposures, length scales,
 table and stored exposures, and its gap share's angle, power, sign, direction, path and weight; (2026-12-18) the jumps
 on the traces: the candidates' jumps 3D and 0 at a junction (as before), a junction counted 0 although its traces are
 apart, the radius by the 3D distance or exclusive, the mapping tolerance not applied, the distance truncated, the trace
@@ -377,6 +420,7 @@ of 10 caught. Survivors: the 3D total alone, equivalent (no pair further apart i
 radius exclusive, equivalent under this rule (a pair at the reach on the traces is within it in 3D) and still caught in
 trace mode by 'lower NI conserved (dist 21, …)', as before (26 s). Every mutant's text occurs once (265).
 Most P (2026-12-30): 18 new mutants (the P search's routes not pooled into the leasts, its trace or its 3D totals not, its totals set at the landing only, a subsection only it reached not reset; no arrival dropped in it, its ties dropped, its order by the trace or by the least P first, it writing ruptures, it run before the 3D search; the bar from the P search alone, set at the landing only; the writing search not keeping by P, keeping only above the most, within 1e-3 of it; the most P not reset between starts; a landing only the P search reached counted as unreached), 2 moved to the lines it changed, and 5 stale since 3829a59 (the survey's records, the pooled reset) moved to the current text. With the rest of least jumping from each start, 53 mutants on its 50 cases (`dev/pmaxdef/run_mut.py`): 51 caught (11,734 s). Survivors: 'a landing only the P search reached counted as unreached' is equivalent (`-Dfspmax` needs `-Dfspool`, and every subsection the P search reaches enters the pooled leasts, so the least trace jump is set wherever the most P is); replaced by 'the drops at landings no search reached not counted', caught by 'lower NI benchmark settings: from each start, trace or 3D (…)' (510 s; that count is 0 in the pooled cases on Wellington and the west coast). 'Ties dropped in the P search': no arrival in the P search ties bitwise with the most P at its landing on Wellington, the west coast or the lower North Island at three settings each (`dev/pmaxdef/tie_hunt.py`), so the tie rule decides nothing there; left out. Every mutant's text occurs once (289).
+Pareto, the walk check and landings from a jump (2026-12-31): 34 new mutants (the writing search's exact pruning: crossings at or below the floor queued, walks on past it, the floor cutting the least searches' walks or crossings; the walk check: the step not checked, without its turn and Kagan checks or its stress test, model 2 under 'model1', both models from a one-subsection rupture, the rupture it is checked against, its receivers, the 1 km exemption off or inverted; landings from a jump: a walk across a junction compared, a walk only within the tolerance on the traces or on both, its room, its stress test, the start's walk, its 3D jump, its fault marked and unmarked; Pareto: no arrival refused, ties refused, P, the trace or the 3D total not compared, the trace order, the fronts set at the landing only, a route with less P held, the fronts not reset between starts, the totals swapped, walks not cut and crossings queued at the floor), and 2 moved to the lines Pareto changed. With the 3 old pruning mutants their prefix took in, 39 on the 32 walk check, landing and Pareto cases (`dev/pareto/run_mut.py`): 30 caught (10,198 s). Survivors: the 3 old pruning mutants are on the plan walk, which least jumping from each start never runs; caught by 'empirical, pruned at 0.01' (`dev/pareto/run_mut2.py`, 24 s). The other 6 each built the same 1,637,310 rupture sets, P's and counts as Build on the whole model at the benchmark's settings (pruned at 1e-8; `dev/pareto/full_mut_bench.py`): the step checked against the rupture without its last subsection (that subsection is the step's neighbour, which shares its mechanism, and no neighbours turn more than 66.2 deg, Grampian, under every turn limit used), replaced by the step checked against the first subsection only, which changes 1,273 sets on the whole model and is caught by 'walk check model1: benchmark settings' (132 s); the step's receivers the other way (both directions share one receiver under 'subsection'); the start's walk setting no labels (they are on the start's own section, which no route returns to); a walk's 3D jump not counted (it is 0: no pair is further apart in 3D than on the traces); the fault walked onto not marked (no case has a later fault crossing back to it); and ties refused (no bitwise ties in the cases). These five are left out. Every mutant's text occurs once (318).
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura was added (2026-12-08) because Papatea -> Fidget and Leader:
 South -> Central are the only landings in the 387k set with both directions open and different receivers under
@@ -440,6 +484,18 @@ action needed), then the detail. Each script exits with status 1 if it flags any
 FAILED.
 
 ## Last results
+
+**2026-12-31, the Pareto benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_par_wc1_jl_b3d_dc1e-06_1798664729`**
+(the Pareto rule from each start, landings from a jump only, the walk check on model 1; the budget and reach on the
+traces or in 3D; x = 1e-6: 1,197,635 built, 204,806 kept).
+- The notebook's checkup flagged nothing (595 s: the thinning's checks 518 s, the switches 59 s), coverage included:
+  every subsection is in some rupture of both sets. Its fs search ran on 58 starts of 50 of the sample's 586 start
+  subsections (`--fs-starts 50`), for 78 sampled ruptures.
+- No survey: the Pareto rule and landings from a jump make no records.
+- Build's heap pools' peaks summed to 9.4 GB, of 17.2 GB; the walk took 12 s.
+- The run before it on the same rules (`..._1798658995`, before the walk check's 1 km exemption) had Raukumara 25 in no
+  rupture: the walk check's 74 stress stops were all there. Its checkup flagged nothing, so the coverage check was added.
+- Before it, on the same code: the differential's cases as in What each check does; the mutation tests as there.
 
 **2026-12-30, the most-P benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_or3dpm_b3d_dc1e-06_1798591505`**
 (least jumping from each start by the trace or the 3D jump, with pooled minima and the most P, the P search's routes

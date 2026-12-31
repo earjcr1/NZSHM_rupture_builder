@@ -56,7 +56,7 @@ class Reference:
                  gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
                  bend_tol=None, ds_cap=None, ds_exact=None, w_share='component', leastjump=False,
                  land_room=False, ljdirect=False, plus_closest=False, from_start=False, fs_exact=None, budget_by='trace', fs_pool=False,
-                 fs_pmax=False):
+                 fs_pmax=False, walk_check='off', jump_land=False):
         W = self.W = Work(work, subset, stiff_dir)
         # the jump tests' points (2026-12-20, the user's rule; Build's -Djumppoints, the notebook's JUMP_POINTS):
         # 'upper_edge_ends', the jump vector from the departing subsection's leading upper-edge end (trace end; every upper
@@ -180,24 +180,27 @@ class Reference:
         # where no kept rupture from the same start reaches its subsection with less jumping (on the traces): by landing on
         # it, or by landing earlier on its fault section and walking on. Landings only; exact ties kept; the touching rule
         # and the detour rule off. A best-first search by the jumping so far (fs_search; exact, as the jumping never falls
-        # along a route). The P floor: a path at or below it is not written but still followed. (Build's parked orders
+        # along a route). The P floor: a path at or below it is not written but still followed (under 'trace_or_3d' by the
+        # searches that set the leasts and the most P; the writing search cuts it and its extensions). (Build's parked orders
         # 'trace_3d' and 'trace_3d_length' are not implemented here: checked against a prototype, dev/trace_sys/proto_d.)
         # from_start: True or 'trace' (that order), or (2026-12-28, the user's) 'trace_or_3d' (Build's -Dfsorder=trace_or_3d,
         # with fs_exact, exact_all3.py's csv, -Dfsexact): a landing L kept where the route's total trace jump is at most the
         # least trace jump to L, or its total exact 3D jump (0 within tol) at most the least 3D jump to L, each least from
         # its own search ('trace', and the same by the 3D jump alone; a criterion counts only where its search reached L);
-        # a third search writes (fs_search)
+        # a third search writes (fs_search); or (2026-12-30, the user's) 'pareto' (Build's -Dfsorder=pareto, with fs_exact):
+        # one search, best-first by P at the landing (ties: the smaller trace total, then 3D), a landing L refused where one
+        # route followed before reaches L with at least its P, no more trace jump and no more 3D jump, better on one
         if from_start and (not noindirect or connection != 'bestpair' or prob != 'empirical'):
             raise ValueError('from_start: with noindirect, under bestpair, with the empirical probability')
         if from_start and (leastjump or ljdirect or plus_closest):
             raise ValueError('from_start replaces leastjump, ljdirect and plus_closest')
         self.from_start = bool(from_start)
         self.fs_order = None if not from_start else ('trace' if from_start is True else str(from_start))
-        if self.fs_order not in (None, 'trace', 'trace_or_3d'):
-            raise ValueError(f'from_start {from_start!r}: True, trace or trace_or_3d')
-        if self.fs_order == 'trace_or_3d' and not fs_exact:
-            raise ValueError('from_start trace_or_3d needs fs_exact: the exact 3D distances of every near.csv pair (exact_all3.py)')
-        self.fs_exact = fs_exact if self.fs_order == 'trace_or_3d' else None
+        if self.fs_order not in (None, 'trace', 'trace_or_3d', 'pareto'):
+            raise ValueError(f'from_start {from_start!r}: True, trace, trace_or_3d or pareto')
+        if self.fs_order in ('trace_or_3d', 'pareto') and not fs_exact:
+            raise ValueError(f'from_start {self.fs_order} needs fs_exact: the exact 3D distances of every near.csv pair (exact_all3.py)')
+        self.fs_exact = fs_exact if self.fs_order in ('trace_or_3d', 'pareto') else None
         # the jump budget and the candidates' reach on the traces or in 3D (2026-12-29, the user's; Build's
         # -Dbudgetby=trace_or_3d, under from_start 'trace_or_3d'): a crossing refused only where the total jump would exceed
         # the budget both on the traces and in 3D (each jump its exact 3D distance from fs_exact, 0 within tol: the 3D
@@ -205,8 +208,8 @@ class Reference:
         # (fs_exact's exact distance, rounded to metres). 'trace': both on the traces alone
         if budget_by not in ('trace', 'trace_or_3d'):
             raise ValueError(f'budget_by {budget_by!r}: trace or trace_or_3d')
-        if budget_by == 'trace_or_3d' and self.fs_order != 'trace_or_3d':
-            raise ValueError("budget_by 'trace_or_3d': with from_start 'trace_or_3d' (only there is the 3D jump tracked)")
+        if budget_by == 'trace_or_3d' and self.fs_order not in ('trace_or_3d', 'pareto'):
+            raise ValueError("budget_by 'trace_or_3d': with from_start 'trace_or_3d' or 'pareto' (only there is the 3D jump tracked)")
         self.budget3d = budget_by == 'trace_or_3d'
         # pooled minima (2026-12-29, the user's; Build's -Dfspool): under 'trace_or_3d', each least over the routes either
         # search follows (the least trace jump to a subsection over both searches' routes, likewise the least 3D jump; each
@@ -220,6 +223,20 @@ class Reference:
         if fs_pmax and not self.fs_pool:
             raise ValueError("fs_pmax: with fs_pool (Build's -Dfspmax needs -Dfspool)")
         self.fs_pmax = bool(fs_pmax)
+        # (2026-12-30, the user's; Build's -Dwalkcheck) every step along a fault section passes the turn and Kagan checks
+        # against every subsection so far and the stress test on the next subsection's receivers: 'model1' (model 1 alone)
+        # or 'both' (model 1 alone from a one-subsection rupture); 'off' the walk free
+        if walk_check not in ('off', 'both', 'model1'):
+            raise ValueError(f'walk_check {walk_check!r}: off, both or model1')
+        if walk_check != 'off' and not from_start:
+            raise ValueError('walk_check: with from_start')
+        self.walk_check = walk_check
+        # (2026-12-30, the user's: landings from a jump; Build's -Djumpland) a crossing within the tolerance on the traces or
+        # in 3D is a walk: followed at once, never compared, without landing room (its stress test the walk's under
+        # walk_check); the leasts and the most P are then set along the start's own walk too
+        if jump_land and not from_start:
+            raise ValueError('jump_land: with from_start')
+        self.jump_land = bool(jump_land)
         self._exm, self._tolm = None, math.floor(tol * 1000 + 0.5)
         if self.fs_exact:   # (2026-12-28) every near.csv pair's exact 3D distance, metres as Build rounds it (Math.round)
             with open(self.fs_exact) as fh:   # (csv and float(): each number parsed as Java's parseDouble does)
@@ -239,6 +256,8 @@ class Reference:
             self.counts['closest_added'] = 0
         if self.fs_order == 'trace':
             self.counts.update(fs_arrivals=0, fs_dropped=0)
+        elif self.fs_order == 'pareto':   # (2026-12-30) its arrivals, those refused
+            self.counts.update(pa_arr=0, pa_drop=0)
         elif self.fs_order == 'trace_or_3d':   # each search's arrivals and drops; the writing search's kept by the trace, by 3D alone, dropped unreached
             self.counts.update(fs_arr_t=0, fs_drop_t=0, fs_arr_3=0, fs_drop_3=0, fs_arr_w=0, fs_drop_w=0, fs_drop_u=0,
                                fs_kept_t=0, fs_kept_3=0)
@@ -248,6 +267,13 @@ class Reference:
                 # raised its most P; the writing search's arrivals kept by P alone; the most P it does not attain
                 # (and the subsections where its routes lowered the trace or 3D least below both other searches')
                 self.counts.update(pm_arr=0, pm_drop=0, pm_pool=0, pm_lt_t=0, pm_lt_x=0, pm_keptp=0, pm_unb=0)
+        if self.walk_check != 'off':   # (2026-12-30) the walk check's steps, those stopped by the turn or Kagan checks, without receivers, by the stress test
+            self.counts.update(wc_steps=0, wc_turn=0, wc_nostiff=0, wc_stress=0, wc_near=0)
+            # (2026-12-31) a step along a fault section between subsections whose centroids lie within 1 km (half the
+            # stiffness's 2 km patch: the patches overlap each other's centres) skips the stress test; s for the step s, s + 1
+            self.wc_near_steps = {i for i in range(W.n) if W.next[i] >= 0 and float(np.linalg.norm(W.C[i] - W.C[i + 1])) < 1.0}
+        if self.jump_land:   # (2026-12-30) the walks across junctions followed
+            self.counts['jl_walks'] = 0
         # each subsection's unit direction (forward), for the checks against the whole rupture
         self.U = [(W.E[i] - W.S[i]) / math.sqrt(float((W.E[i] - W.S[i]) @ (W.E[i] - W.S[i]))) for i in range(W.n)]
         # Kagan angles between fault sections (each its first subsection's mechanism), stored as float32 as Build does
@@ -1015,29 +1041,61 @@ class Reference:
     # ---- least jumping from each start (2026-12-27; Build's -Dfromstart, -Dfsorder=trace) ----
     def fs_crossings(self, path, dirs, vis, x, d, cum, pc, cum3=0):
         """Every crossing the rupture path (its last subsection x, direction d, where a switch is allowed) may take, as
-        Build's fsCross: [(j, e, jump m on the traces, the exposures after it, the exact 3D jump m (trace_or_3d; else 0))].
-        The stress test once per receivers at this
+        Build's fsCross: [(j, e, jump m on the traces, the exposures after it, the exact 3D jump m (trace_or_3d; else 0),
+        a walk (jump_land: within the tolerance on the traces or in 3D))]. The stress test once per receivers at this
         departure (both directions share it where their receivers are the same), counted as Build counts it."""
         W, out, tested = self.W, [], {}
         cx = self.candx[(x, d)] if self.fs_exact else [0] * len(self.cand[(x, d)])
         for (j, e), dm, d3, x3 in zip(self.cand[(x, d)], self.candm[(x, d)], self.cand3[(x, d)], cx):
-            if W.parent[j] in vis or not self.run_ok(j, e) or not self.lj_room(j, e):
+            wk = self.jump_land and (dm == 0 or (bool(self.fs_exact) and x3 == 0))
+            if W.parent[j] in vis or not self.run_ok(j, e) or (not wk and not self.lj_room(j, e)):
                 continue
             if not self.fits(cum, dm, x, cum3 + x3 if self.budget3d else None) or not self.reach_ok(path, d3) \
                     or not self.whole_ok(path, dirs, j, e):
                 continue
             r = self.run_of(j, e)
-            ok = tested.get(r)
+            ok = tested.get((r, wk))
             if ok is None:
                 self.counts['tests'] += 1
-                ok = tested[r] = self.stress_passes(r, path)
+                ok = tested[(r, wk)] = self.walk_stress(r, path) if wk and self.walk_check != 'off' else self.stress_passes(r, path)
             if not ok:
                 continue
             self.counts['passed'] += 1
             pj = self.exp_step(pc, x, dm, self.bend_a(angle(W.travel(x, d), W.travel(j, e)), x, j),
                                self.gap_share(x, d, j, e) if dm > 0 else 0.0)
-            out.append((j, e, dm, pj, x3))
+            out.append((j, e, dm, pj, x3, wk))
         return out
+
+    def walk_stress(self, r, p):
+        """(walk_check) The walk's stress test of receivers r after the rupture p: model 1, and under 'both' model 2 where
+        there is one (from a one-subsection rupture model 1 alone)."""
+        if self.rule != 'cff':
+            return self.stress_passes(r, p)
+        if self.score(r, p) < self.thr:
+            return False
+        if self.walk_check == 'model1' or len(p) <= 1:
+            return True
+        return self.score(r, p[:-1]) >= self.thr
+
+    def walk_step_ok(self, p, ds, nx, d):
+        """(walk_check) Does the step from the rupture p onto nx (direction d) pass the turn and Kagan checks against every
+        subsection so far and the stress test on nx's receivers? Counted as Build counts it."""
+        C = self.counts
+        C['wc_steps'] += 1
+        if not self.whole_ok(p, ds, nx, d):
+            C['wc_turn'] += 1
+            return False
+        if not self.run_ok(nx, d):
+            C['wc_nostiff'] += 1
+            return False
+        if min(p[-1], nx) in self.wc_near_steps:   # (2026-12-31) centroids within 1 km: no stress test
+            C['wc_near'] += 1
+            return True
+        C['tests'] += 1
+        if not self.walk_stress(self.run_of(nx, d), p):
+            C['wc_stress'] += 1
+            return False
+        return True
 
     def fs_walk(self, path, dirs, pc):
         """The walk along path's last fault section from its last subsection: (path so far, directions, exposures, its
@@ -1048,6 +1106,8 @@ class Reference:
             yield p, ds, pc, clen
             nx = W.next[x] if d == 0 else W.prev[x]
             if nx < 0 or not W.ins[nx]:
+                return
+            if self.walk_check != 'off' and not self.walk_step_ok(p, ds, nx, d):   # (walk_check: the step itself checked)
                 return
             pc = self.exp_step(pc, x, 0, self.bend_a(angle(W.travel(x, d), W.travel(nx, d)), x, nx))
             p, ds, x, clen = p + [nx], ds + [d], nx, clen + 1
@@ -1063,8 +1123,8 @@ class Reference:
         by P at the landing, and the writing search also keeps an arrival whose P is at least the most P at L over the
         routes the three searches follow; the P search's routes count toward the leasts too (each least over the routes
         the three searches follow)."""
-        if self.fs_order == 'trace':
-            self._fs_pass(s0, d0, 'trace', routes)
+        if self.fs_order in ('trace', 'pareto'):
+            self._fs_pass(s0, d0, self.fs_order, routes)
             return
         mt, ox, pa = self._fs_pass(s0, d0, 'least_t', None)   # (ox: the trace search's least 3D jump at each subsection; pa: its most P)
         mx, ot, p3 = self._fs_pass(s0, d0, 'least_3', None)   # (ot: the 3D search's least trace jump)
@@ -1113,7 +1173,14 @@ class Reference:
         least, other, most = {}, {}, {}
         by3, byp = mode == 'least_3', mode == 'most_p'
         # heap entries: (the key, order, the trace jump so far, the 3D jump so far, path, directions, faults, exposures)
-        heap, seq = [(0, 0, 0, 0, [s0], [d0], frozenset({W.parent[s0]}), self.p_one())], 1
+        heap, seq = [(0, 0, 0, 0, [s0], [d0], frozenset({W.parent[s0]}), self.p_one())], [1]
+
+        def push(key, c, c3, p, ds, vis, pj):
+            heapq.heappush(heap, (key, seq[0], c, c3, p, ds, vis, pj))
+            seq[0] += 1
+
+        def follow(path, dirs, pc, c, c3, vis, landed):
+            self._fs_follow(mode, routes, path, dirs, pc, c, c3, vis, landed, least, other, most, push)
         while heap:
             _, _, c, c3, path, dirs, vis, pc = heapq.heappop(heap)
             if len(path) > 1:
@@ -1127,6 +1194,12 @@ class Reference:
                     C['pm_arr'] += 1
                     if most.get(L, -1.0) > self.p_mean(pc):
                         C['pm_drop'] += 1
+                        continue
+                elif mode == 'pareto':   # (refused where one route followed before beats it: least[L], L's front)
+                    C['pa_arr'] += 1
+                    pv = self.p_mean(pc)
+                    if any(a >= pv and b <= c and e <= c3 and (a > pv or b < c or e < c3) for a, b, e in least.get(L, ())):
+                        C['pa_drop'] += 1
                         continue
                 elif mode in ('least_t', 'least_3'):
                     C['fs_arr_t' if mode == 'least_t' else 'fs_arr_3'] += 1
@@ -1143,34 +1216,60 @@ class Reference:
                             C['fs_drop_u'] += 1
                         continue
                     C['fs_kept_t' if by_t else 'fs_kept_3' if by_3 else 'pm_keptp'] += 1
-            kv = c3 if by3 else c
-            for p, ds, q, clen in self.fs_walk(path, dirs, pc):
-                x = p[-1]
-                if len(path) > 1 and mode not in ('write', 'most_p') and least.get(x, math.inf) > kv:
-                    least[x] = kv
-                if len(path) > 1 and self.fs_pool and mode != 'trace':   # (pooled minima: the other total too; the writing and P searches' both)
-                    if mode in ('write', 'most_p') and least.get(x, math.inf) > c:
-                        least[x] = c
-                    ov = c if by3 else c3
-                    if other.get(x, math.inf) > ov:
-                        other[x] = ov
-                if len(path) > 1 and self.fs_pmax:   # (the most P: each search's here)
-                    pv = self.p_mean(q)
-                    if pv > most.get(x, -1.0):
-                        most[x] = pv
-                if clen >= min(self.minper, W.psize[x]):
-                    if len(p) >= 2 and mode in ('trace', 'write'):
-                        if self.pfloor and self.p_mean(q) <= self.pfloor:   # the floor: not written, still followed
-                            self.counts['pruned'] += 1
-                        elif routes is not None:
-                            routes[tuple(int(v) for v in p)] = (self.p_mean(q), c, tuple(q))
-                        else:
-                            self.emit(p, c, q)
-                    for j, e, dm, pj, x3 in self.fs_crossings(p, ds, vis, x, ds[-1], c, q, c3):
-                        heapq.heappush(heap, (-self.p_mean(pj) if byp else c3 + x3 if by3 else c + dm, seq, c + dm,
-                                              c3 + x3, p + [j], ds + [e], vis | {W.parent[j]}, pj))
-                        seq += 1
+            follow(path, dirs, pc, c, c3, vis, len(path) > 1 or self.jump_land)
         return least, other, most
+
+    def _fs_follow(self, mode, routes, path, dirs, pc, c, c3, vis, landed, least, other, most, push):
+        """_fs_pass's walk from a kept arrival (or the start): each subsection's least jumping and most P (where landed:
+        after a landing, or under jump_land anywhere), the rupture written, every crossing that passes queued by push, and
+        (jump_land) each walk across a junction followed at once, after this departure's crossings, as a walk landed."""
+        W = self.W
+        by3, byp, bypa = mode == 'least_3', mode == 'most_p', mode == 'pareto'
+        kv = c3 if by3 else c
+        for p, ds, q, clen in self.fs_walk(path, dirs, pc):
+            if mode in ('write', 'pareto') and self.pfloor and self.p_mean(q) <= self.pfloor:   # (2026-12-30) the floor, the writing
+                self.counts['pruned'] += 1                                             # search: the path and the rest of the walk cut
+                break
+            x = p[-1]
+            if landed and bypa:   # (pareto: this route on x's front, unless one there holds it; those it holds dropped)
+                pv = self.p_mean(q)
+                fr = least.setdefault(x, [])
+                if not any(a >= pv and b <= c and e <= c3 for a, b, e in fr):
+                    fr[:] = [(a, b, e) for a, b, e in fr if not (pv >= a and c <= b and c3 <= e)] + [(pv, c, c3)]
+            elif landed and mode not in ('write', 'most_p') and least.get(x, math.inf) > kv:
+                least[x] = kv
+            if landed and self.fs_pool and mode != 'trace':   # (pooled minima: the other total too; the writing and P searches' both)
+                if mode in ('write', 'most_p') and least.get(x, math.inf) > c:
+                    least[x] = c
+                ov = c if by3 else c3
+                if other.get(x, math.inf) > ov:
+                    other[x] = ov
+            if landed and self.fs_pmax:   # (the most P: each search's here)
+                pv = self.p_mean(q)
+                if pv > most.get(x, -1.0):
+                    most[x] = pv
+            if clen >= min(self.minper, W.psize[x]):
+                if len(p) >= 2 and mode in ('trace', 'write', 'pareto'):
+                    if self.pfloor and self.p_mean(q) <= self.pfloor:   # the floor ('trace'): not written, still followed
+                        self.counts['pruned'] += 1
+                    elif routes is not None:
+                        routes[tuple(int(v) for v in p)] = (self.p_mean(q), c, tuple(q))
+                    else:
+                        self.emit(p, c, q)
+                walks = []
+                for j, e, dm, pj, x3, wk in self.fs_crossings(p, ds, vis, x, ds[-1], c, q, c3):
+                    if wk:   # (jump_land) a junction: a walk, followed once this departure's crossings are queued
+                        walks.append((j, e, dm, pj, x3))
+                        continue
+                    if mode in ('write', 'pareto') and self.pfloor and self.p_mean(pj) <= self.pfloor:   # (the writing search, pareto: not queued)
+                        self.counts['pruned'] += 1
+                        continue
+                    push((-self.p_mean(pj), c + dm, c3 + x3) if bypa else -self.p_mean(pj) if byp else c3 + x3 if by3 else c + dm, c + dm, c3 + x3, p + [j], ds + [e],
+                         vis | {W.parent[j]}, pj)
+                for j, e, dm, pj, x3 in walks:
+                    self.counts['jl_walks'] += 1
+                    self._fs_follow(mode, routes, p + [j], ds + [e], pj, c + dm, c3 + x3, vis | {W.parent[j]}, True,
+                                    least, other, most, push)
 
     def fs_routes(self, s0, d0):
         """The ruptures written from (s0, d0) under least jumping from each start: {path: (P, total jump m, exposures)}

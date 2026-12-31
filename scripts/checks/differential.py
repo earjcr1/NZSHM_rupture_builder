@@ -28,11 +28,13 @@ JAR = _here_jars[-1] if _here_jars else os.path.expanduser('~/inversion_codes/nz
 FS3_COUNTS = ('fs_arr_t', 'fs_drop_t', 'fs_arr_3', 'fs_drop_3', 'fs_arr_w', 'fs_drop_w', 'fs_drop_u', 'fs_kept_t', 'fs_kept_3')   # (2026-12-28) trace_or_3d's
 POOL_COUNTS = ('fs_pool_t', 'fs_pool_x', 'fs_unb_t', 'fs_unb_x')   # (2026-12-29) pooled minima's
 PMAX_COUNTS = ('pm_arr', 'pm_drop', 'pm_pool', 'pm_lt_t', 'pm_lt_x', 'pm_keptp', 'pm_unb')   # (2026-12-30) the most P's
+WC_COUNTS = ('wc_steps', 'wc_turn', 'wc_nostiff', 'wc_stress', 'wc_near')   # (2026-12-30) the walk check's
+PA_COUNTS = ('pa_arr', 'pa_drop')   # (2026-12-30) Pareto's
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
                prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None, slip='unit',
                pfloor=None, bendtol=None, dscap=None, wshare=None, leastjump=0, landroom=0, ljdirect=0, plusclosest=0,
-               fromstart=0, fsorder='trace', budgetby='trace', fspool=0, fspmax=0, survey=0)
+               fromstart=0, fsorder='trace', budgetby='trace', fspool=0, fspmax=0, survey=0, walkcheck='off', jumpland=0)
 # fspmax (2026-12-30): Build's -Dfspmax (the user's; with fspool): the most P, a fourth search from each start, best-first
 # by P at the landing; the writing search also keeps an arrival whose P is at least the most P at its landing over the
 # routes the trace, 3D and P searches follow. Its counts compared with the reference's
@@ -306,6 +308,49 @@ CASES = [
     ('most P: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1)),
     ('most P: kaikoura benchmark settings, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1)),
     # (2026-12-29) the survey's records (Build's -Dsurvey, survey.py): the ruptures they rebuild are the build's
+    # (2026-12-30, the user's) the walk check (Build's -Dwalkcheck: each step along a fault section passes the turn and
+    # Kagan checks and the stress test, model 1 or both models) and landings from a jump (-Djumpland: a crossing within the
+    # tolerance on the traces or in 3D is a walk, never compared, without landing room; the start's walk sets the leasts
+    # and the most P), alone and together, with and without the most P; 'model1' and both together at the benchmark's
+    # settings on every region
+    ('walk check model1: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1')),
+    ('walk check both: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='both')),
+    ('landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, jumpland=1)),
+    ('walk check model1, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
+    ('walk check both, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='both', jumpland=1)),
+    ('walk check model1, landings from a jump: benchmark settings without the most P', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, walkcheck='model1', jumpland=1)),
+    ('walk check model1, landings from a jump: empirical, from each start, trace or 3D, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, minper=3, turn=110.0, thr=0.01, fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
+    ('walk check both, landings from a jump: empirical, from each start, trace or 3D, selectall, cumjump 8, kagan 90, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01, fspool=1, fspmax=1, walkcheck='both', jumpland=1)),
+    ('walk check both, landings from a jump: empirical, from each start, trace, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace', landroom=1, thr=0.01, walkcheck='both', jumpland=1)),
+    ('landings from a jump: empirical, from each start, trace or 3D, own minima, minper 1', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, minper=1, jumpland=1)),
+    ('walk check model1, landings from a jump: west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
+    ('walk check model1, landings from a jump: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
+    ('walk check model1, landings from a jump: lower NI benchmark settings without the most P', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, walkcheck='model1', jumpland=1)),
+    ('walk check model1, landings from a jump: kaikoura benchmark settings, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
+    # (2026-12-30, the user's) Pareto (Build's -Dfsorder=pareto): one search from each start, best-first by P, a landing
+    # refused where one route followed before beats it (at least its P, no more trace or 3D jump, better on one); alone,
+    # with the walk check and landings from a jump (the user's configuration, on every region), and the trace_or_3d cases'
+    # variations
+    ('Pareto: empirical, from each start, room', 'wellington', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1)),
+    ('Pareto: empirical, posterior, dip-slip cap 15, bends within the mapping error free, pruned at 0.01, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=0.01, minper=1, thr=0.01)),
+    ('Pareto: empirical, selectall, cumjump 8, kagan 90, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01)),
+    ('Pareto: empirical, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1, minper=3, turn=110.0, thr=0.01)),
+    ('Pareto: empirical, budget and reach trace or 3D, dist 8, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1, dist=8.0, thr=0.01, budgetby='trace_or_3d')),
+    ('Pareto: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
+    ('Pareto, walk check model1: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1')),
+    ('Pareto, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check both, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='both', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: empirical, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1, minper=3, turn=110.0, thr=0.01, walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: kaikoura benchmark settings, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    # (2026-12-31) Raukumara (the 15 fault sections within 30 km of Raukumara 25, whose two 0.93 km subsections' 2 km patches
+    # overlap each other's centres: the walk check's step between them is not stress-tested)
+    ('walk check model1, landings from a jump: raukumara benchmark settings, pruned at 1e-4', 'raukumara', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: raukumara benchmark settings, pruned at 1e-4', 'raukumara', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check both: raukumara benchmark settings, pruned at 1e-4', 'raukumara', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='both')),
+    ('Pareto, walk check model1, landings from a jump: raukumara, minper 1, thr 0.01', 'raukumara', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1, minper=1, thr=0.01, walkcheck='model1', jumpland=1)),
     ('survey records: pooled minima, benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-8, cumjump=100.0, fspool=1, survey=1)),
     ('survey records: most P, benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-8, cumjump=100.0, fspool=1, fspmax=1, survey=1)),
     ('survey records: most P, lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-8, cumjump=100.0, fspool=1, fspmax=1, survey=1)),
@@ -454,7 +499,7 @@ def ds_exact_file(work, tmp, cap, wshare=None):
 
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None, mem='8g'):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + (['-Dleastjump=true'] if cfg['leastjump'] else []) + (['-Dlandroom=true'] if cfg['landroom'] else []) + (['-Dljdirect=true'] if cfg['ljdirect'] else []) + (['-Dplusclosest=true'] if cfg['plusclosest'] else []) + ((['-Dfromstart=true', f'-Dfsorder={cfg["fsorder"]}'] + ([f'-Dfsexact={fs_exact_file(work)}'] if cfg['fsorder'] == 'trace_or_3d' else []) + ([f'-Dbudgetby={cfg["budgetby"]}'] if cfg['budgetby'] != 'trace' else []) + (['-Dfspool=true'] if cfg['fspool'] else []) + (['-Dfspmax=true'] if cfg['fspmax'] else []) + ([f'-Dsurvey={os.path.join(tmp, "survey.bin.gz")}'] if cfg['survey'] else [])) if cfg['fromstart'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"])}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + (['-Dleastjump=true'] if cfg['leastjump'] else []) + (['-Dlandroom=true'] if cfg['landroom'] else []) + (['-Dljdirect=true'] if cfg['ljdirect'] else []) + (['-Dplusclosest=true'] if cfg['plusclosest'] else []) + ((['-Dfromstart=true', f'-Dfsorder={cfg["fsorder"]}'] + ([f'-Dfsexact={fs_exact_file(work)}'] if cfg['fsorder'] in ('trace_or_3d', 'pareto') else []) + ([f'-Dbudgetby={cfg["budgetby"]}'] if cfg['budgetby'] != 'trace' else []) + (['-Dfspool=true'] if cfg['fspool'] else []) + (['-Dfspmax=true'] if cfg['fspmax'] else []) + ([f'-Dwalkcheck={cfg["walkcheck"]}'] if cfg['walkcheck'] != 'off' else []) + (['-Djumpland=true'] if cfg['jumpland'] else []) + ([f'-Dsurvey={os.path.join(tmp, "survey.bin.gz")}'] if cfg['survey'] else [])) if cfg['fromstart'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"])}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -505,6 +550,16 @@ def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_
     if m:
         for k, v in zip(PMAX_COUNTS, m.groups()):
             counts[k] = int(v)
+    m = re.search(r'walk check: (\d+) steps checked, (\d+) stopped by the turn or Kagan checks, (\d+) without receivers, (\d+) by the stress test; (\d+) not stress-tested', r.stdout)   # (2026-12-30) -Dwalkcheck's counts
+    if m:
+        for k, v in zip(WC_COUNTS, m.groups()):
+            counts[k] = int(v)
+    m = re.search(r'least jumping from each start \(pareto\): (\d+) arrivals taken from the queues, (\d+) of them refused', r.stdout)   # (2026-12-30) Pareto's counts
+    if m:
+        counts['pa_arr'], counts['pa_drop'] = int(m.group(1)), int(m.group(2))
+    m = re.search(r'landings from a jump: (\d+) walks across junctions followed', r.stdout)   # (2026-12-30) -Djumpland's count
+    if m:
+        counts['jl_walks'] = int(m.group(1))
     m = re.search(r'direct crossings: (\d+) counted', r.stdout)   # (2026-12-22 late) -Dljdirect's count, compared with the reference's
     if m:
         counts['lj_direct'] = int(m.group(1))
@@ -551,7 +606,10 @@ def compare(java, ref):
             + (('fs_arrivals', 'fs_dropped') if 'fs_arrivals' in rc or 'fs_arrivals' in jc else ()) \
             + (FS3_COUNTS if 'fs_arr_t' in rc or 'fs_arr_t' in jc else ()) \
             + (POOL_COUNTS if 'fs_pool_t' in rc or 'fs_pool_t' in jc else ()) \
-            + (PMAX_COUNTS if 'pm_arr' in rc or 'pm_arr' in jc else ()):
+            + (PMAX_COUNTS if 'pm_arr' in rc or 'pm_arr' in jc else ()) \
+            + (WC_COUNTS if 'wc_steps' in rc or 'wc_steps' in jc else ()) \
+            + (('jl_walks',) if 'jl_walks' in rc or 'jl_walks' in jc else ()) \
+            + (PA_COUNTS if 'pa_arr' in rc or 'pa_arr' in jc else ()):
         if jc.get(k) != rc.get(k):
             problems.append(f'{k}: Build {jc[k]}, reference {rc[k]}')
     # the relative Coulomb P ('bestpair', 2026-12-14): each rupture's, to the bit (the same sums, medians and products).
@@ -640,8 +698,9 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         w_share=cfg['wshare'] or 'component', leastjump=bool(cfg['leastjump']),
         land_room=bool(cfg['landroom']), ljdirect=bool(cfg['ljdirect']), plus_closest=bool(cfg['plusclosest']),
         from_start=cfg['fsorder'] if cfg['fromstart'] else False,
-        fs_exact=fs_exact_file(work) if cfg['fromstart'] and cfg['fsorder'] == 'trace_or_3d' else None,
-        budget_by=cfg['budgetby'], fs_pool=bool(cfg['fspool']), fs_pmax=bool(cfg['fspmax'])).run()
+        fs_exact=fs_exact_file(work) if cfg['fromstart'] and cfg['fsorder'] in ('trace_or_3d', 'pareto') else None,
+        budget_by=cfg['budgetby'], fs_pool=bool(cfg['fspool']), fs_pmax=bool(cfg['fspmax']),
+        walk_check=cfg['walkcheck'], jump_land=bool(cfg['jumpland'])).run()
 
 
 def prune_exact(pruned, full, floor):

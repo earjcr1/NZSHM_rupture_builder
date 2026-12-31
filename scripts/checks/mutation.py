@@ -40,7 +40,7 @@ MUTANTS = [
     ('From each start: crossings only where the walk first has room (not from every subsection after)',
      'svEmit(clen); } } fsCross(pq, s, d, kl); }', 'svEmit(clen); } } if (clen == Math.min(MINPER, parentSize[s])) fsCross(pq, s, d, kl); }'),
     ('From each start: no room needed on a landing',
-     'if (visitedParent[parent[j]] || !RUNOK[j][e] || !ljRoom(j, e)) continue;', 'if (visitedParent[parent[j]] || !RUNOK[j][e]) continue;'),
+     'if (visitedParent[parent[j]] || !RUNOK[j][e] || (!walk && !ljRoom(j, e))) continue;', 'if (visitedParent[parent[j]] || !RUNOK[j][e]) continue;'),
     ('From each start: without the budget',
      'if ((over(s, dm) && !(BUDGET3D && fsK3 + candX[s][d][q/3] <= CUMJUMP_M)) || !reachOK(s, d, q) || !globalOK(j, e, len)) continue;', 'if (!reachOK(s, d, q) || !globalOK(j, e, len)) continue;'),
     ('From each start: without the whole-rupture checks (turn, Kagan)',
@@ -76,7 +76,7 @@ MUTANTS = [
     ('Trace or 3D: ties dropped by the 3D criterion',
      'a.k3 <= fsMX[L];', 'a.k3 < fsMX[L];'),
     ('Trace or 3D: the 3D search in the trace order',
-     'new PriorityQueue<>(fsPass == 1 ? FS_BY3D : fsPass == 3 ? FS_BYP : FS_BYKEY)', 'new PriorityQueue<>(fsPass == 3 ? FS_BYP : FS_BYKEY)'),
+     'new PriorityQueue<>(fsPass == 1 ? FS_BY3D : fsPass == 3 || fsPass == 4 ? FS_BYP : FS_BYKEY)', 'new PriorityQueue<>(fsPass == 3 || fsPass == 4 ? FS_BYP : FS_BYKEY)'),
     ('Trace or 3D: the 3D search drops by the trace jump',
      'if (fsM[L] < (fsPass == 0 ? a.cum : a.k3))', 'if (fsM[L] < a.cum)'),
     ('Trace or 3D: the 3D search\'s least set by the trace jump',
@@ -141,7 +141,7 @@ MUTANTS = [
     # search ties bitwise with the most P at its landing on Wellington, the west coast or the lower North Island at three
     # settings each (dev/pmaxdef/tie_hunt.py), so the tie rule decides nothing there
     ('Most P: the P search in the trace order',
-     'fsPass == 3 ? FS_BYP : FS_BYKEY', 'FS_BYKEY'),
+     'fsPass == 3 || fsPass == 4 ? FS_BYP : FS_BYKEY', 'fsPass == 4 ? FS_BYP : FS_BYKEY'),
     ('Most P: the P search by the least P first',
      'a.pk != b.pk ? Double.compare(b.pk, a.pk)', 'a.pk != b.pk ? Double.compare(a.pk, b.pk)'),
     ('Most P: the P search writes ruptures',
@@ -847,6 +847,101 @@ MUTANTS = [
     ('Running length: the candidates\' reach left at 15 km, not the budget',
      'DIST = CUMJUMP_M / 1000.0; }',
      '}'),
+    # (2026-12-30) the writing search pruned at the floor (trace_or_3d): exact, as it sets no least and no most P; its cut
+    # crossings, its cut walk, and the floor kept to it
+    ('Pruning: the writing search queues crossings at or below the floor',
+     'if ((fsPass == 2 || fsPass == 4) && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; len--; cumM -= dm; continue; }', 'if (fsPass == 4 && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; len--; cumM -= dm; continue; }'),
+    ('Pruning: the writing search walks on past the floor',
+     'if ((fsPass == 2 || fsPass == 4) && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; }', 'if (fsPass == 4 && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; }'),
+    ('Pruning: the floor cuts the least searches\' walks too',
+     'if ((fsPass == 2 || fsPass == 4) && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; }', 'if (fsPass >= 0 && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; }'),
+    ('Pruning: the floor cuts the least searches\' crossings too',
+     'if ((fsPass == 2 || fsPass == 4) && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; len--; cumM -= dm; continue; }', 'if (fsPass >= 0 && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; len--; cumM -= dm; continue; }'),
+    # (2026-12-30, the user's) the walk check (-Dwalkcheck): the step checked, its turn and Kagan checks, its stress test,
+    # model 1 alone, model 1 alone from a one-subsection rupture, the rupture it is checked against, the 1 km exemption
+    ('Walk check: steps between centroids within 1 km stress-tested',
+     'if (wcNear[Math.min(path[len-1], nx)]) {', 'if (false) {'),
+    ('Walk check: every step stress-tested but the one between centroids within 1 km',
+     'if (wcNear[Math.min(path[len-1], nx)]) {', 'if (!wcNear[Math.min(path[len-1], nx)]) {'),
+    ('Walk check: the step not checked',
+     'if (WCHK && !walkOK(nx, d)) break;', ''),
+    ('Walk check: no turn or Kagan check on a step',
+     'if (!globalOK(nx, d, len)) { WC_TURN.incrementAndGet(); return false; }', ''),
+    ('Walk check: no stress test on a step',
+     'if (!walkStress(RUN[nx][d], len)) { WC_STRESS.incrementAndGet(); return false; }', ''),
+    ('Walk check: model 2 under model1',
+     'if (WALKCHECK.equals("model1") || plen <= 1) return true;', 'if (plen <= 1) return true;'),
+    ('Walk check: both models needed from a one-subsection rupture',
+     'if (WALKCHECK.equals("model1") || plen <= 1) return true;', 'if (WALKCHECK.equals("model1")) return true; if (plen <= 1) return false;'),
+    # (2026-12-31) 'the step checked against the rupture without its last subsection' (len to len-1) survived and is
+    # replaced: equivalent on the fault model, as the last subsection is the step's neighbour on its section, which
+    # mech.csv gives one mechanism (Kagan 0), and the largest turn between neighbours is 66.2 deg (Grampian), under
+    # every turn limit used (90 deg and up); the whole model at the benchmark's settings (Pareto, walk check model1,
+    # landings from a jump; reach and budget 100 km, trace or 3D; pruned at 1e-8) gave the same 1,637,310 rupture sets,
+    # P's and counts with it as without (dev/pareto/full_mut_bench.py)
+    ('Walk check: the step checked against the first subsection only',
+     'if (!globalOK(nx, d, len)) { WC_TURN.incrementAndGet(); return false; }', 'if (!globalOK(nx, d, 1)) { WC_TURN.incrementAndGet(); return false; }'),
+    # (2026-12-31) 'the step's receivers the other way' (RUN[nx][d] to RUN[nx][1-d]) survived and is left out:
+    # equivalent under LANDING_RECEIVER 'subsection', where both directions share one receiver; the whole model at the
+    # benchmark's settings (Pareto, walk check model1, landings from a jump; reach and budget 100 km, trace or 3D;
+    # pruned at 1e-8) gave the same 1,637,310 rupture sets, P's and counts with it as without
+    # (dev/pareto/full_mut_bench.py)
+    # (2026-12-30, the user's) landings from a jump (-Djumpland): a walk across a junction compared, its definition, its
+    # room, its stress test, its fault left marked
+    ('Landings from a jump: a walk across a junction queued and compared',
+     'if (walk) { if (wq == null) wq = new int[cl.length/3]; wq[nw++] = q; continue; }', ''),
+    ('Landings from a jump: a walk only within the tolerance on the traces',
+     'boolean walk = JUMPLAND && (dm == 0 || (candX != null && candX[s][d][q/3] == 0));', 'boolean walk = JUMPLAND && dm == 0;'),
+    ('Landings from a jump: a walk only within the tolerance both on the traces and in 3D',
+     'boolean walk = JUMPLAND && (dm == 0 || (candX != null && candX[s][d][q/3] == 0));', 'boolean walk = JUMPLAND && dm == 0 && (candX == null || candX[s][d][q/3] == 0);'),
+    ('Landings from a jump: a walk across a junction needs room',
+     'if (visitedParent[parent[j]] || !RUNOK[j][e] || (!walk && !ljRoom(j, e))) continue;', 'if (visitedParent[parent[j]] || !RUNOK[j][e] || !ljRoom(j, e)) continue;'),
+    ('Landings from a jump: a walk across a junction tested as a landing',
+     'ok = walk && WCHK ? walkStress(RUN[j][e], len) : passes(RUN[j][e], len);', 'ok = passes(RUN[j][e], len);'),
+    # (2026-12-31) 'the start's walk sets no least or most P' (landed |= JUMPLAND removed) survived and is left out:
+    # equivalent, as the labels it sets are on the start's own section, which no route returns to; the whole model at
+    # the benchmark's settings (Pareto, walk check model1, landings from a jump; reach and budget 100 km, trace or 3D;
+    # pruned at 1e-8) gave the same 1,637,310 rupture sets, P's and counts with it as without
+    # (dev/pareto/full_mut_bench.py)
+    # (2026-12-31) 'a walk's 3D jump not counted' (fsK3 = k3) survived and is left out: equivalent, as a walk is within
+    # the tolerance on the traces or in 3D, and no pair is further apart in 3D than on the traces (test_geometry.py), so
+    # its 3D jump is 0; the whole model at the benchmark's settings (Pareto, walk check model1, landings from a jump;
+    # reach and budget 100 km, trace or 3D; pruned at 1e-8) gave the same 1,637,310 rupture sets, P's and counts with it
+    # as without (dev/pareto/full_mut_bench.py)
+    # (2026-12-31) 'the fault walked onto not marked' survived and is left out: it would let a later fault's crossing
+    # return to that fault, which happens in none of the cases; the whole model at the benchmark's settings (Pareto,
+    # walk check model1, landings from a jump; reach and budget 100 km, trace or 3D; pruned at 1e-8) gave the same
+    # 1,637,310 rupture sets, P's and counts with it as without (dev/pareto/full_mut_bench.py)
+    ('Landings from a jump: the fault walked onto left marked',
+     'visitedParent[parent[j]] = false; fsK3 = k3; fsKL = kl0; len--; cumM -= dm; } }', 'fsK3 = k3; fsKL = kl0; len--; cumM -= dm; } }'),
+    # (2026-12-30, the user's) Pareto (-Dfsorder=pareto): the refusal, each of its three counts, the order, the
+    # fronts (set walking on, a route held by another, reset per start), the floor
+    ('Pareto: no arrival refused',
+     'if (paBeaten(L, a.pk, a.cum, a.k3)) { PA_DROP.incrementAndGet(); continue; }', 'if (false) { PA_DROP.incrementAndGet(); continue; }'),
+    # (2026-12-31) 'ties refused' (the strict part dropped) survived and is left out: no two routes from a start tie
+    # bitwise in P and in both totals at a subsection in the cases; the whole model at the benchmark's settings (Pareto,
+    # walk check model1, landings from a jump; reach and budget 100 km, trace or 3D; pruned at 1e-8) gave the same
+    # 1,637,310 rupture sets, P's and counts with it as without (dev/pareto/full_mut_bench.py)
+    ('Pareto: P not compared',
+     'if (q >= p && u <= t && v <= x && (q > p || u < t || v < x)) return true; }', 'if (u <= t && v <= x && (u < t || v < x)) return true; }'),
+    ('Pareto: the trace total not compared',
+     'if (q >= p && u <= t && v <= x && (q > p || u < t || v < x)) return true; }', 'if (q >= p && v <= x && (q > p || v < x)) return true; }'),
+    ('Pareto: the 3D total not compared',
+     'if (q >= p && u <= t && v <= x && (q > p || u < t || v < x)) return true; }', 'if (q >= p && u <= t && (q > p || u < t)) return true; }'),
+    ('Pareto: in the trace order',
+     'fsPass == 3 || fsPass == 4 ? FS_BYP', 'fsPass == 3 ? FS_BYP'),
+    ('Pareto: fronts set at the landing only (not walking on)',
+     'else if (landed && fsPass == 4) paAdd(s, pAt[len-1], cumM, fsK3);', 'else if (landed && fsPass == 4 && len == len1) paAdd(s, pAt[len-1], cumM, fsK3);'),
+    ('Pareto: a route with less P held by one already there',
+     'for (int k=0;k<m;k++) if (paP[s][k] >= p && paT[s][k] <= t && paX[s][k] <= x) return;', 'for (int k=0;k<m;k++) if (paP[s][k] >= p) return;'),
+    ('Pareto: the fronts not reset between starts',
+     'else if (fsPass == 4) paN[x] = 0;', 'else if (fsPass == 4) { }'),
+    ('Pareto: the trace and 3D totals swapped on the fronts',
+     'else if (landed && fsPass == 4) paAdd(s, pAt[len-1], cumM, fsK3);', 'else if (landed && fsPass == 4) paAdd(s, pAt[len-1], fsK3, cumM);'),
+    ('Pareto: walks not cut at the floor',
+     'if ((fsPass == 2 || fsPass == 4) && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; }', 'if (fsPass == 2 && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; }'),
+    ('Pareto: crossings at or below the floor queued',
+     'if ((fsPass == 2 || fsPass == 4) && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; len--; cumM -= dm; continue; }', 'if (fsPass == 2 && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; len--; cumM -= dm; continue; }'),
 ]
 
 # the cases each mutant faces (a subset of differential.CASES chosen to reach every rule)

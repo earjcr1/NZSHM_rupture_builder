@@ -12,7 +12,8 @@ RUN_DIR: a built run (its settings name the caches and the fault sections). Part
                 those of 50 start subsections)
   survey        survey.py RUN_DIR: odd decisions of least jumping from each start by trace or 3D, ranked for a person to
                 judge (fails only where Build's records of them disagree with the run; --quick: no reasons from the
-                reference for one-way ruptures)
+                reference for one-way ruptures). Not run (passes) on a run without Build's records: since 2026-12-31 the
+                notebook's Pareto rule and landings from a jump only make none
   audit         audit.py RUN_DIR: far sources and margins (--quick: margins only)
   principles    principles.py RUN_DIR: shared inputs and conventions, invariance of the stresses and of the geometry
                 caches and Build, known answers, spec against code (--quick: without part 3, Build's invariance)

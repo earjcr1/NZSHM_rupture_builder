@@ -488,7 +488,8 @@ def main():
     rp = os.path.join(run, 'survey_records.bin.gz')
     if not os.path.isfile(rp):
         print(f'SURVEY of {os.path.basename(run)}: not run: no survey_records.bin.gz (a run from before 2026-12-29, or not '
-              'least jumping from each start by trace_or_3d)')
+              'least jumping from each start by trace_or_3d with junction crossings compared as landings: none since '
+              '2026-12-31, when the Pareto rule and landings from a jump only became the notebook\'s)')
         return 0
     lines, fails = [], []
     say = lines.append

@@ -61,9 +61,11 @@ class Work:
         self.parent = np.zeros(self.n, int)
         self.S = np.zeros((self.n, 3))
         self.E = np.zeros((self.n, 3))
+        self.C = np.zeros((self.n, 3))   # (2026-12-31) the centroids (the walk check's steps between near ones)
         for t in rows:
             i = int(t[0])
             self.parent[i] = int(t[1])
+            self.C[i] = [float(x) for x in t[3:6]]
             self.S[i] = [float(x) for x in t[6:9]]
             self.E[i] = [float(x) for x in t[9:12]]
         par = self.parent
@@ -397,7 +399,7 @@ def run_settings(run_dir):
                 # since 2026-12-29 the geometry cache's own exact3_all.csv)
                 fs_exact=(os.path.join(r['WORK_DIR'], 'caches', c['exact3'], 'exact3_all.csv') if c and c.get('exact3') else
                           os.path.join(r['WORK_DIR'], 'caches', c['geometry'], 'exact3_all.csv')
-                          if c and c.get('geometry') and f.get('FROM_START') == 'trace_or_3d' else None),
+                          if c and c.get('geometry') and f.get('FROM_START') in ('trace_or_3d', 'pareto') else None),
                 # (2026-12-29) Build's -Dbudgetby: the jump budget and reach 'trace_or_3d' (on the traces or in 3D) or 'trace'
                 budget_by=f.get('JUMP_BUDGET_BY') or 'trace',
                 # (2026-12-29) Build's -Dfspool: pooled minima under 'trace_or_3d' (LEAST_JUMPING_MINIMA 'pooled'; 'own' or
@@ -405,6 +407,9 @@ def run_settings(run_dir):
                 fs_pool=f.get('LEAST_JUMPING_MINIMA') == 'pooled',
                 # (2026-12-30) Build's -Dfspmax: the most P, with pooled minima (LEAST_JUMPING_MAX_P; absent: off)
                 fs_pmax=bool(f.get('LEAST_JUMPING_MAX_P')),
+                # (2026-12-30) Build's -Dwalkcheck ('off', 'model1', 'both') and -Djumpland (WALK_CHECK, JUMP_ONLY_LANDINGS;
+                # absent: off)
+                walk_check=f.get('WALK_CHECK') or 'off', jump_land=bool(f.get('JUMP_ONLY_LANDINGS')),
                 work=work, stiff=stiff, caches_known=bool(c and c.get('geometry')), fault_sections=r['FAULT_SECTIONS'],
                 # selectall (2026-12-10) and the width rule (2026-12-11): fixed rules of the notebook, recorded in
                 # settings.json; the length rule (2026-12-08 to 2026-12-11, retired): recorded only to refuse its runs

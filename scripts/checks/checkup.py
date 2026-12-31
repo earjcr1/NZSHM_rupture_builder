@@ -384,6 +384,15 @@ def shape_report(name, buf, off, W, minper, c1, c2, say, flags, tc):
     if viol:
         flags.append(f'shape ({name}): ' + '; '.join(f'{v:,} ruptures with {k}' for k, v in viol.items()))
     say(f'  violations: {viol if viol else "none"}')
+    # (2026-12-31) coverage: a subsection of the subset in no rupture has no slip rate the inversion can fit (the walk
+    # check's stress test once kept Raukumara 25 out of every rupture)
+    is_len = np.zeros(len(buf), bool)
+    is_len[off] = True
+    cnt = np.bincount(np.asarray(buf)[~is_len].astype(np.int64), minlength=W.n)[:W.n]
+    unc = np.where(W.ins & (cnt == 0))[0]
+    say(f'  subsections of the subset in no rupture: {len(unc):,}' + (f' ({", ".join(map(str, unc[:20].tolist()))}{"..." if len(unc) > 20 else ""})' if len(unc) else ''))
+    if len(unc):
+        flags.append(f'coverage ({name}): {len(unc):,} subsections of the subset in no rupture ({", ".join(map(str, unc[:20].tolist()))}{"..." if len(unc) > 20 else ""})')
     return nruns, nf, ks
 
 
@@ -432,8 +441,14 @@ def check_switches(ref, r, thr, plans=None, info=None, fs_only=None):
         okc = [(d, e) for d in ds for e in es if (j, e) in ref.cand.get((s, d), [])]
         if not okc:
             return 'landing not a candidate (distance, Kagan, jump path, pivot, turn, connection rule)', k, scores
-        if fs:   # least jumping from each start (2026-12-27): every crossing needs room on its landing
-            okc = [(d, e) for d, e in okc if ref.lj_room(j, e)]
+        # (2026-12-30) jump-only landings: a crossing within the tolerance on the traces or in 3D is a walk (no room
+        # needed; its stress test the walk check's, where there is one)
+        jl = getattr(ref, 'jump_land', False)
+
+        def is_walk(d, e):
+            return jl and (ref.jump_m(s, d, j, e) == 0 or (bool(ref.fs_exact) and ref.jump3_m(s, j) == 0))
+        if fs:   # least jumping from each start (2026-12-27): every crossing needs room on its landing (a jump's)
+            okc = [(d, e) for d, e in okc if is_walk(d, e) or ref.lj_room(j, e)]
             if not okc:
                 return 'least jumping from each start: no room on the landing', k, scores
         if getattr(ref, 'runlen', False) and not ref.reach_ok(prefix, ref.jumpm[(s, j)]):   # (2026-12-19; the 3D distance)
@@ -448,7 +463,13 @@ def check_switches(ref, r, thr, plans=None, info=None, fs_only=None):
         # the stress test per landing direction (under LANDING_RECEIVER 'minimum' the receivers depend on it): the
         # directions left are those that pass
         sce = {}
+        wc = getattr(ref, 'walk_check', 'off')
         for e in sorted({e for _, e in okw}):
+            if wc != 'off' and any(is_walk(d, e) for d, ee in okw if ee == e):   # (2026-12-30) a walk across a junction: the walk check's test
+                ok = ref.walk_stress(ref.run_of(j, e), prefix)
+                v = ref.score(ref.run_of(j, e), prefix) if ref.rule == 'cff' else ref.pair_score(ref.run_of(j, e), prefix)
+                sce[e] = (v if v is not None and v != -math.inf and v >= thr else thr) if ok else None
+                continue
             v = ref.pair_score(ref.run_of(j, e), prefix)     # min(model 1, model 2) (pass/fail), or the cff_01 score
             sce[e] = None if v is None or v == -math.inf else v
         known = [v for v in sce.values() if v is not None]
@@ -491,6 +512,18 @@ def check_switches(ref, r, thr, plans=None, info=None, fs_only=None):
             return 'width rule (single): a jump longer than the departure subsection\'s down-dip width', k, scores
     if ref.width_m is not None and not ref.width_single and cum > ref.meanwidth_m(r):   # 'total': the complete rupture
         return 'width rule (total): total jump past the rupture\'s mean down-dip width', len(rs) - 1, scores
+    if fs and getattr(ref, 'walk_check', 'off') != 'off':   # (2026-12-30) every step along a fault section passes the walk check
+        pos = 0
+        for k, x in enumerate(rs):
+            d = rdir[k]
+            for i in range(1, len(x)):
+                dirs = [rdir[q] for q, y in enumerate(rs[:k]) for _ in y] + [d] * i
+                saved = dict(ref.counts)
+                ok = ref.walk_step_ok(list(r[:pos + i]), dirs, x[i], d)
+                ref.counts = saved
+                if not ok:
+                    return 'walk check: a step along a fault section fails the turn or Kagan checks or the stress test', k, scores
+            pos += len(x)
     if fs and (fs_only is None or int(r[0]) in fs_only):   # (2026-12-27) the rupture as written among those the reference's search from its start keeps
         starts = [(int(r[0]), d0) for d0 in ([rdir[0]] if rdir[0] is not None else [0, 1])]
         found = False
@@ -1235,7 +1268,7 @@ def run_reference(st, log):
                     leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')),
                     plus_closest=bool(st.get('plus_closest')), from_start=st.get('from_start') or False,
                     fs_exact=st.get('fs_exact'), budget_by=st.get('budget_by', 'trace'), fs_pool=bool(st.get('fs_pool')),
-                    fs_pmax=bool(st.get('fs_pmax')))
+                    fs_pmax=bool(st.get('fs_pmax')), walk_check=st.get('walk_check', 'off'), jump_land=bool(st.get('jump_land')))
     if getattr(ref, 'pemp', False):   # the exposures per rupture: five from 2026-12-18 late (X_BEND_SS), as the build's log says
         ref.nx = (6 if 'X_CAP += -ln w' in log else 5) if 'X_BEND_SS' in log else len(ref.epar)   # (X_CAP a sixth under the dip-slip cap's first rule, 2026-12-22 morning: flagged)
     return ref, rl_log
@@ -1304,18 +1337,27 @@ def main():
     # least jumping from each start (2026-12-27, FROM_START, Build's -Dfromstart with -Dfsorder): the build log states it
     if st.get('from_start'):
         expect += ['least jumping from each start (-Dfromstart=true)',
-                   '(-Dfsorder=trace_or_3d:' if st['from_start'] == 'trace_or_3d' else f'(-Dfsorder={st["from_start"]})',
+                   '(-Dfsorder=trace_or_3d:' if st['from_start'] == 'trace_or_3d' else 'least jumping from each start (pareto): one search' if st['from_start'] == 'pareto' else f'(-Dfsorder={st["from_start"]})',
                    'no indirect paths (least jumping from each start; the touching rule and the detour rule off)',
                    'landing room: every crossing needs room on its landing']
-        if st['from_start'] not in ('trace', 'trace_or_3d'):
-            flags.append(f'FROM_START {st["from_start"]!r}: the reference has only \'trace\' and \'trace_or_3d\' (the parked orders: dev/trace_sys/proto_d)')
-        if st['from_start'] == 'trace_or_3d':   # (2026-12-28) its exact 3D distances, from the run's caches
+        if st['from_start'] not in ('trace', 'trace_or_3d', 'pareto'):
+            flags.append(f'FROM_START {st["from_start"]!r}: the reference has only \'trace\', \'trace_or_3d\' and \'pareto\' (the parked orders: dev/trace_sys/proto_d)')
+        if st['from_start'] in ('trace_or_3d', 'pareto'):   # (2026-12-28) its exact 3D distances, from the run's caches
             if not st.get('fs_exact') or not os.path.isfile(st['fs_exact']):
                 flags.append(f'FROM_START trace_or_3d: the exact 3D distances (settings.json\'s caches exact3) not found: {st.get("fs_exact")}')
             else:
                 expect.append('exact 3D distances (-Dfsexact):')
     elif 'least jumping from each start (-Dfromstart=true)' in log:
         flags.append('the build used least jumping from each start (-Dfromstart=true), which settings.json does not record (FROM_START)')
+    # (2026-12-30) the walk check and jump-only landings (WALK_CHECK, JUMP_ONLY_LANDINGS; Build's -Dwalkcheck, -Djumpland)
+    if st.get('walk_check', 'off') != 'off':
+        expect += [f'walk check (-Dwalkcheck={st["walk_check"]})', 'walk check: ']
+    elif '(-Dwalkcheck=' in log:
+        flags.append('the build checked walk steps (-Dwalkcheck), which settings.json does not record (WALK_CHECK)')
+    if st.get('jump_land'):
+        expect += ['landings from a jump (-Djumpland)', 'landings from a jump: ']
+    elif '(-Djumpland)' in log:
+        flags.append('the build compared landings from a jump only (-Djumpland), which settings.json does not record (JUMP_ONLY_LANDINGS)')
     # (2026-12-29) the jump budget and reach on the traces or in 3D (JUMP_BUDGET_BY, Build's -Dbudgetby): the build log states it
     if st.get('budget_by') == 'trace_or_3d':
         expect += ['both on the traces or in 3D (-Dbudgetby=trace_or_3d', 'on the traces or in 3D (-Dbudgetby=trace_or_3d):']
@@ -1455,7 +1497,7 @@ def main():
             flags.append(f'BUILD_PRUNE_P {st["pfloor"]!r}: the build log does not state pruning at it')
         mc = re.search(r'pruned at P <= \S+: (\d+) paths cut', log)
         if mc:
-            say(f'  pruned at P <= {st["pfloor"]:g}: {int(mc.group(1)):,} paths cut, ' + ('not written (still followed: least jumping from each start)' if st.get('from_start') else 'neither written nor extended'))
+            say(f'  pruned at P <= {st["pfloor"]:g}: {int(mc.group(1)):,} paths cut, ' + ('not written (still followed: least jumping from each start)' if st.get('from_start') and 'neither written nor extended by the writing search' not in log and st.get('from_start') != 'pareto' else 'neither written nor extended'))
     elif m is not None:
         flags.append('the build pruned at a P floor, which settings.json does not record')
     miss = [e for e in expect if e not in log]

@@ -294,7 +294,10 @@ public class Build {
   // taken first. Replaces least jumping and its routes, direct crossings and plus closest; the touching rule is off.
   // Under -Dpfloor a path at or below the floor is not written but still followed (it may set a least jumping), so every
   // rupture above the floor is built as without it (the whole model: 8 s without the floor; pruned there, a path below it
-  // would refuse nothing, and 13,066 more ruptures above 1e-8 were written, 16 of them above 1e-5)
+  // would refuse nothing, and 13,066 more ruptures above 1e-8 were written, 16 of them above 1e-5). Under 'trace_or_3d'
+  // (2026-12-30) the writing search sets no least and no most P (the other searches do), so there the floor cuts a path
+  // and all its extensions (a crossing at or below it is not queued, a walk stops at it), as without -Dfromstart: exact,
+  // as P only falls along a path
   static final boolean FROMSTART = Boolean.getBoolean("fromstart");
   // -Dfsorder (2026-12-27, the user's route order): how -Dfromstart compares the routes from a start to a landing
   // subsection. 'trace' (the default; 2026-12-23's, the user's choice 2026-12-27 for the benchmark): the least total jump
@@ -315,6 +318,15 @@ public class Build {
   static final String FSORDER = System.getProperty("fsorder", "trace");
   static final String FSEXACT = System.getProperty("fsexact");
   static final boolean FS3D = !FSORDER.equals("trace"), FSLEN = FSORDER.equals("trace_3d_length"), FSEITHER = FSORDER.equals("trace_or_3d");
+  // 'pareto' (2026-12-30, the user's): one search from each start, best-first by P at the landing (ties: the smaller trace
+  // total, then the smaller 3D total), an arrival at a landing L refused where one route followed before reaches L (by
+  // landing on it, or landing earlier on its fault section and walking on) with at least its P, no more trace jump and no
+  // more 3D jump (exact, 0 within TOL), and better on one of them. Exact: P only falls along a route, so every route that
+  // could refuse it is followed first; and the P floor too (a route at or below it can refuse none above it), so the
+  // search cuts there (a crossing at or below it not queued, a walk stopped at it). Each subsection keeps the front of the
+  // routes that reached it (paAdd; a label another holds dropped). Needs -Dfsexact. PA_ARR, PA_DROP: its arrivals, refused
+  static final boolean FSPARETO = FSORDER.equals("pareto");
+  static final AtomicLong PA_ARR = new AtomicLong(), PA_DROP = new AtomicLong();
   // -Dfspool (2026-12-29, the user's: pooled minima): under 'trace_or_3d', each least over the routes EITHER search follows
   // from the start: the least trace jump to a subsection over both searches' routes, and likewise the least 3D jump (each
   // search records both totals of every route it follows; its own drops still by its own total). So a route one search
@@ -343,6 +355,28 @@ public class Build {
   // search follows attains
   static final boolean FSPMAX = Boolean.getBoolean("fspmax");
   static final AtomicLong PM_ARR = new AtomicLong(), PM_DROP = new AtomicLong(), PM_POOL = new AtomicLong(), PM_KEPTP = new AtomicLong(), PM_UNB = new AtomicLong(), PM_LT_T = new AtomicLong(), PM_LT_X = new AtomicLong();
+  // -Dwalkcheck (2026-12-30, the user's; prototyped 2026-12-29 in dev/walkfirst): every step along a fault section passes
+  // the turn and Kagan checks against every subsection so far (globalOK) and the stress test on the next subsection's
+  // receivers, as a landing does: 'model1' (model 1 alone) or 'both' (both models; model 1 alone from a one-subsection
+  // rupture, which has no model 2); 'off' (the default) the walk free. With -Dfromstart. WC_*: the steps checked, those
+  // stopped by the turn or Kagan checks, without receivers (no stiffness), by the stress test
+  static final String WALKCHECK = System.getProperty("walkcheck", "off");
+  static final boolean WCHK = !WALKCHECK.equals("off");
+  static final AtomicLong WC_STEPS = new AtomicLong(), WC_TURN = new AtomicLong(), WC_NOSTIFF = new AtomicLong(), WC_STRESS = new AtomicLong(), WC_NEAR = new AtomicLong();
+  // (2026-12-31) -Dwalkcheck: a step along a fault section between subsections whose centroids lie within WC_NEAR_KM of each
+  // other skips the stress test (the turn and Kagan checks still apply): the stiffness's 2 km FILL_OVERLAP patches (Stiff.java,
+  // OpenSHA's) then overlap each other's centres, and the score is the stress drop inside the source's patch (Raukumara 25's
+  // 0.93 km subsections: -75.9 MPa per m of slip either way, so that the fault section could not rupture at all). wcNear[s]:
+  // the step between s and s + 1 (the same fault section).
+  static final double WC_NEAR_KM = 1.0;
+  static boolean[] wcNear;
+  // -Djumpland (2026-12-30, the user's: landings are landings from a jump): a crossing within the tolerance on the traces
+  // or in 3D (a junction) is a walk: followed at once (after the departure's other crossings are queued), never compared
+  // by least jumping or the most P, and without landing room (MIN_PER_FAULT and no return still hold); its stress test the
+  // walk's under -Dwalkcheck, else a landing's. The leasts and the most P are then set along the start's own walk too.
+  // With -Dfromstart; not with -Dsurvey. JL_WALKS: the walks across junctions followed
+  static final boolean JUMPLAND = Boolean.getBoolean("jumpland");
+  static final AtomicLong JL_WALKS = new AtomicLong();
   // -Dsurvey=FILE (2026-12-29, the user's: the survey of odd decisions, scripts/checks/survey.py): under -Dfsorder=
   // trace_or_3d, the writing search's decisions, gzipped; the build itself unchanged. A header (int 0x53525631, int
   // version 2, int the subsections, int SVNEAR: TOL in metres), then per start (start subsection x direction) a block:
@@ -535,6 +569,9 @@ public class Build {
       Sx[i] = new double[]{Double.parseDouble(t[6]),Double.parseDouble(t[7]),Double.parseDouble(t[8])};
       Ex[i] = new double[]{Double.parseDouble(t[9]),Double.parseDouble(t[10]),Double.parseDouble(t[11])}; }
     for (int i=0;i<n;i++) { prevS[i] = (i>0 && parent[i-1]==parent[i]) ? i-1 : -1; nextS[i] = (i<n-1 && parent[i+1]==parent[i]) ? i+1 : -1; }
+    wcNear = new boolean[n];   // (-Dwalkcheck: the steps along a fault section not stress-tested)
+    for (int i=0;i<n;i++) if (nextS[i] >= 0) { double dx = C[i][0]-C[i+1][0], dy = C[i][1]-C[i+1][1], dz = C[i][2]-C[i+1][2];
+      wcNear[i] = Math.sqrt(dx*dx+dy*dy+dz*dz) < WC_NEAR_KM; }
     parentSize = new int[n]; { Map<Integer,Integer> ps = new HashMap<>(); for (int i=0;i<n;i++) ps.merge(parent[i],1,Integer::sum);
       for (int i=0;i<n;i++) parentSize[i] = ps.get(parent[i]); }
     inSubset = new boolean[n]; Arrays.fill(inSubset, true);
@@ -550,8 +587,14 @@ public class Build {
       if (rows != n) throw new IllegalStateException("geom.csv: "+rows+" rows for "+n+" subsections"); }
     // candidate switches: near.csv's pairs (in its order) within DIST on the traces (2026-12-18), or (-Dbudgetby=trace_or_3d,
     // 2026-12-29) on the traces or in 3D (-Dfsexact's exact distance); dm the 3D distance ('closest' ranks by it)
+    if (!WALKCHECK.equals("off") && !WALKCHECK.equals("both") && !WALKCHECK.equals("model1")) throw new IllegalArgumentException("-Dwalkcheck: off, both or model1");
+    if ((WCHK || JUMPLAND) && !FROMSTART) throw new IllegalArgumentException("-Dwalkcheck and -Djumpland: with -Dfromstart");
+    if (JUMPLAND && SURVEY != null) throw new IllegalArgumentException("-Djumpland: not with -Dsurvey (its records cannot show a walk across a junction)");
+    if (WCHK) System.out.println("walk check (-Dwalkcheck="+WALKCHECK+"): every step along a fault section passes the turn and Kagan checks against every subsection so far and the stress test on the next subsection ("+(WALKCHECK.equals("both") ? "both models; model 1 alone from a one-subsection rupture" : "model 1")+"; not a step between subsections whose centroids lie within "+WC_NEAR_KM+" km, half the stiffness's 2 km patch)");
+    if (JUMPLAND) System.out.println("landings from a jump (-Djumpland): a crossing within "+Math.round(TOL*1000)+" m on the traces or in 3D is a walk, never compared, without landing room ("+(WCHK ? "the walk's stress test" : "a landing's stress test")+")");
     if (!BUDGET3D && !BUDGETBY.equals("trace")) throw new IllegalArgumentException("-Dbudgetby must be trace or trace_or_3d: "+BUDGETBY);
-    if (BUDGET3D && !(FROMSTART && FSEITHER && FSEXACT != null)) throw new IllegalArgumentException("-Dbudgetby=trace_or_3d: with -Dfromstart, -Dfsorder=trace_or_3d and -Dfsexact (only there is the 3D jump tracked)");
+    if (BUDGET3D && !(FROMSTART && (FSEITHER || FSPARETO) && FSEXACT != null)) throw new IllegalArgumentException("-Dbudgetby=trace_or_3d: with -Dfromstart, -Dfsorder=trace_or_3d or pareto, and -Dfsexact (only there is the 3D jump tracked)");
+    if (FROMSTART && FSPARETO && FSEXACT == null) throw new IllegalArgumentException("-Dfsorder=pareto: with -Dfsexact (the 3D jump)");
     if (FROMSTART && FS3D && FSEXACT != null) EXM = readFsExact();
     List<List<int[]>> nb = new ArrayList<>(); for (int i=0;i<n;i++) nb.add(new ArrayList<>());
     long distM = Math.round(DIST*1000), n3only = 0;
@@ -657,19 +700,23 @@ public class Build {
     if (PLUSCLOSEST) System.out.println("plus closest (-Dplusclosest=true): each plan also keeps, per neighbouring fault, the closest crossing that passes");
     if (FROMSTART && !(PEMP && CONNECTION.equals("bestpair") && NOINDIRECT)) throw new IllegalArgumentException("-Dfromstart: under 'bestpair', with the empirical probability and no indirect paths");
     if (FROMSTART && (LEASTJUMP || LJDIRECT || PLUSCLOSEST)) throw new IllegalArgumentException("-Dfromstart replaces -Dleastjump, -Dljdirect and -Dplusclosest");
-    if (FROMSTART && !(FSORDER.equals("trace_3d_length") || FSORDER.equals("trace_3d") || FSORDER.equals("trace") || FSEITHER)) throw new IllegalArgumentException("-Dfsorder "+FSORDER+": trace, trace_or_3d, trace_3d_length or trace_3d");
+    if (FROMSTART && !(FSORDER.equals("trace_3d_length") || FSORDER.equals("trace_3d") || FSORDER.equals("trace") || FSEITHER || FSPARETO)) throw new IllegalArgumentException("-Dfsorder "+FSORDER+": trace, trace_or_3d, pareto, trace_3d_length or trace_3d");
+    if (FSPARETO && (FSPOOL || FSPMAX)) throw new IllegalArgumentException("-Dfsorder=pareto: not with -Dfspool or -Dfspmax (trace_or_3d's)");
     if (FROMSTART && FS3D && FSEXACT == null) throw new IllegalArgumentException("-Dfromstart with -Dfsorder="+FSORDER+" needs -Dfsexact: the exact 3D distances of every near.csv pair");
     if (FSPOOL && !(FROMSTART && FSEITHER)) throw new IllegalArgumentException("-Dfspool: with -Dfromstart and -Dfsorder=trace_or_3d (the two searches it pools)");
     if (SURVEY != null && !(FROMSTART && FSEITHER)) throw new IllegalArgumentException("-Dsurvey: with -Dfromstart and -Dfsorder=trace_or_3d (the writing search's decisions)");
     if (FSPMAX && !FSPOOL) throw new IllegalArgumentException("-Dfspmax: with -Dfspool");
     if (FSPMAX) System.out.println("the most P (-Dfspmax): a landing also kept where its P is at least the most of any route from the start to it that the trace, 3D and P searches follow (a fourth search, best-first by P); the P search's routes count toward the leasts too");
-    if (FROMSTART && !FSEITHER) System.out.println("least jumping from each start: routes to a landing compared by "+"the total jump on the traces"+(FS3D ? ", then the total 3D jump (exact, 0 within TOL)" : "")+(FSLEN ? ", then the on-fault distance" : "")+" (-Dfsorder="+FSORDER+")");
+    if (FROMSTART && FSPARETO) System.out.println("least jumping from each start (pareto): one search, best-first by P at the landing; a landing refused where one route from the same start reaches its subsection (landing on it, or earlier on its fault section and walking on) with at least its P, no more total jump on the traces and no more in 3D (exact, 0 within TOL), and better on one");
+    else if (FROMSTART && !FSEITHER) System.out.println("least jumping from each start: routes to a landing compared by "+"the total jump on the traces"+(FS3D ? ", then the total 3D jump (exact, 0 within TOL)" : "")+(FSLEN ? ", then the on-fault distance" : "")+" (-Dfsorder="+FSORDER+")");
     if (FROMSTART && FSEITHER) System.out.println("least jumping from each start: a landing kept where its total jump on the traces is at most the least there, or its total 3D jump (exact, 0 within TOL) at most the least there, "+(FSPOOL ? (FSPMAX ? "each least over the routes the trace, 3D and P searches from the start follow" : "each least over the routes either of two searches from the start follows")+" (-Dfspool: pooled minima; each search's drops by its own total)" : "each least from its own search from the start")+(FSPMAX ? " (-Dfsorder=trace_or_3d: four searches per start under -Dfspmax, the trace, 3D and P searches, then the writing search)" : " (-Dfsorder=trace_or_3d: three searches per start, the third writing)"));
-    if (FROMSTART) System.out.println("least jumping from each start (-Dfromstart=true): no plans; every crossing that passes is a candidate, and a landing is kept only where no kept rupture from the same start reaches its subsection with less jumping (landing on it, or earlier on its fault section and walking on)");
+    if (FROMSTART) System.out.println("least jumping from each start (-Dfromstart=true): no plans; every crossing that passes is a candidate, and a landing is kept only where no kept rupture from the same start reaches its subsection " + (FSPARETO ? "with at least its P and no more jumping, better on one (pareto, below)" : "with less jumping") + " (landing on it, or earlier on its fault section and walking on)");
     if (LANDROOM && !FROMSTART) System.out.println("landing room (-Dlandroom=true): a plan chooses only landing directions with room (min("+MINPER+", the fault section's size) subsections ahead, in the subset)");
-    if (FROMSTART) System.out.println("landing room: every crossing needs room on its landing (min("+MINPER+", the fault section's size) subsections ahead, in the subset), as under -Dlandroom");
+    if (FROMSTART) System.out.println("landing room: every crossing needs room on its landing (min("+MINPER+", the fault section's size) subsections ahead, in the subset), as under -Dlandroom" + (JUMPLAND ? "; under -Djumpland every jump (a walk across a junction needs none)" : ""));
     if (LJDIRECT) System.out.println("direct crossings (-Dljdirect=true): the detour rule counts every crossing that passes in the plan of a fault the rupture has left (with room), not only the plan's own, each as a planned jump's coverage");
-    if (PFLOOR > 0 && FROMSTART) System.out.println("pruning: a path is not written once its P is at or below "+PFLOOR+" (-Dpfloor), but still followed under -Dfromstart: it may set a least jumping");
+    if (PFLOOR > 0 && FROMSTART && FSPARETO) System.out.println("pruning: a path is neither written nor extended once its P is at or below "+PFLOOR+" (-Dpfloor; under -Dfsorder=pareto exact: a route at or below it refuses none above it)");
+    else if (PFLOOR > 0 && FROMSTART && FSEITHER) System.out.println("pruning: a path is not written once its P is at or below "+PFLOOR+" (-Dpfloor); under -Dfromstart it is still followed by the searches that set the leasts and the most P (it may set one), and neither written nor extended by the writing search");
+    else if (PFLOOR > 0 && FROMSTART) System.out.println("pruning: a path is not written once its P is at or below "+PFLOOR+" (-Dpfloor), but still followed under -Dfromstart: it may set a least jumping");
     else if (PFLOOR > 0) System.out.println("pruning: a path is neither written nor extended once its P is at or below "+PFLOOR
         +" (-Dpfloor; P only falls along a path, so every rupture above it is built as without)");
     // stiffness
@@ -764,7 +811,8 @@ public class Build {
       if (LEASTJUMP) System.out.printf("least jumping: %d planned walks (a fault entered x a walk that passes, per direction with room); %d jump landings left out at a departure (a planned walk reaches them); %d planned jumps dropped (the plan's walks or shorter jumps reach their landing with less jumping); %d route crossings checked (a walk from a route's fault onto a landing with stiffness), %d of them refused (against the rupture and the route so far: the running length, the whole-rupture checks, the detour rule or the stress test)%n", sw[9], sw[8], sw[10], sw[11], sw[12]);
       if (PLUSCLOSEST) System.out.printf("plus closest: %d closest crossings planned beside bestpair's (a fault entered x a neighbouring fault whose closest passing crossing is not bestpair's)%n", sw[14]);
       if (LJDIRECT) System.out.printf("direct crossings: %d counted for the detour rule (a fault entered x a crossing that passes there, with room, that its plan did not take and that its coverage did not already reach with as little jumping)%n", sw[13]); }
-    if (FROMSTART && !FSEITHER) { long ar = 0, dr = 0; synchronized (walkers) { for (Walker w : walkers) { ar += w.fsArr; dr += w.fsDrop; } }
+    if (FROMSTART && FSPARETO) System.out.printf("least jumping from each start (pareto): %d arrivals taken from the queues, %d of them refused (one route reached the landing with at least its P and no more jumping, better on one)%n", PA_ARR.get(), PA_DROP.get());
+    else if (FROMSTART && !FSEITHER) { long ar = 0, dr = 0; synchronized (walkers) { for (Walker w : walkers) { ar += w.fsArr; dr += w.fsDrop; } }
       System.out.printf("least jumping from each start: %d arrivals taken from the queues, %d of them dropped (a kept rupture from the start reached the landing with less jumping)%n", ar, dr); }
     if (FROMSTART && FSEITHER) { long[] ar = new long[3], dr = new long[3]; long kt = 0, k3 = 0, du = 0;
       synchronized (walkers) { for (Walker w : walkers) { for (int k=0;k<3;k++) { ar[k] += w.fsArrP[k]; dr[k] += w.fsDropP[k]; } kt += w.fsKeptT; k3 += w.fsKept3; du += w.fsDropU; } }
@@ -774,8 +822,10 @@ public class Build {
         System.out.printf("pooled minima (-Dfspool): the least trace jump lowered by the %s search's routes at %d subsections, the least 3D jump by the %s search's at %d (over every start); leasts that no route the writing search follows attains: %d on the traces, %d in 3D%n", FSPMAX ? "3D or P" : "3D", pt, FSPMAX ? "trace or P" : "trace", px, ut, ux); }
       if (FSPMAX) System.out.printf("the most P (-Dfspmax): the P search %d arrivals, %d dropped; its most P raised by the trace or 3D search's routes at %d subsections, and its routes lowered the least trace jump below both other searches' at %d subsections and the least 3D jump at %d (over every start); the writing search kept %d arrivals by P alone; most P that no route the writing search follows attains: %d%n",
           PM_ARR.get(), PM_DROP.get(), PM_POOL.get(), PM_LT_T.get(), PM_LT_X.get(), PM_KEPTP.get(), PM_UNB.get()); }
+    if (WCHK) System.out.printf("walk check: %d steps checked, %d stopped by the turn or Kagan checks, %d without receivers, %d by the stress test; %d not stress-tested (centroids within %s km)%n", WC_STEPS.get(), WC_TURN.get(), WC_NOSTIFF.get(), WC_STRESS.get(), WC_NEAR.get(), WC_NEAR_KM);
+    if (JUMPLAND) System.out.printf("landings from a jump: %d walks across junctions followed%n", JL_WALKS.get());
     if (PFLOOR > 0) { long pr = 0; synchronized (walkers) { for (Walker w : walkers) pr += w.pruned; }
-      System.out.printf("pruned at P <= %s: %d paths cut there, %s%n", PFLOOR, pr, FROMSTART ? "not written (still followed: -Dfromstart)" : "neither written nor extended"); }
+      System.out.printf("pruned at P <= %s: %d paths cut there, %s%n", PFLOOR, pr, FROMSTART && !FSEITHER && !FSPARETO ? "not written (still followed: -Dfromstart)" : "neither written nor extended"); }
     long peak = 0;   // (2026-12-15) the heap's use: each pool's peak, summed (an upper bound on the whole heap's peak)
     for (java.lang.management.MemoryPoolMXBean b : java.lang.management.ManagementFactory.getMemoryPoolMXBeans())
       if (b.getType() == java.lang.management.MemoryType.HEAP) peak += b.getPeakUsage().getUsed();
@@ -1366,6 +1416,8 @@ public class Build {
         if (FSEITHER) { fsMT = new long[n]; fsMX = new long[n]; fsTE = new int[n]; Arrays.fill(fsMT, Long.MAX_VALUE); Arrays.fill(fsMX, Long.MAX_VALUE); }
         if (FSPOOL) { fsPT = new long[n]; fsPX = new long[n]; Arrays.fill(fsPT, Long.MAX_VALUE); Arrays.fill(fsPX, Long.MAX_VALUE); }
         if (FSPMAX) { pmCur = new double[n]; pmAll = new double[n]; Arrays.fill(pmCur, -1); Arrays.fill(pmAll, -1); pmCurL = new int[n]; pmAllL = new int[n]; } }
+      if (FSPARETO) { if (paN == null) { paN = new int[n]; paP = new double[n][]; paT = new long[n][]; paX = new long[n][]; }
+        fsPass = 4; fsRun(); fsPass = -1; return; }   // (pareto: pass 4, the one search)
       if (!FSEITHER) { fsPass = -1; fsRun(); return; }
       // (-Dfspmax: pass 3, the P search, after the trace and 3D searches and before the writing search)
       for (fsPass = 0; fsPass < 3; fsPass++) { if (fsPass == 2 && FSPMAX) { fsPass = 3; fsRun(); fsPass = 2; } if (fsPass == 2 && FSPOOL) fsPool(); if (fsPass == 2 && SVOUT != null) svBegin(); fsRun(); }
@@ -1379,11 +1431,12 @@ public class Build {
         if (fsPT[x] < fsMT[x]) { fsMT[x] = fsPT[x]; fsPoolT++; }
         if (fsPX[x] < fsMX[x]) { fsMX[x] = fsPX[x]; fsPoolX++; } } }
     void fsRun() {
-      PriorityQueue<Arr> pq = new PriorityQueue<>(fsPass == 1 ? FS_BY3D : fsPass == 3 ? FS_BYP : FS_BYKEY);
+      PriorityQueue<Arr> pq = new PriorityQueue<>(fsPass == 1 ? FS_BY3D : fsPass == 3 || fsPass == 4 ? FS_BYP : FS_BYKEY);
       fsK3 = 0; fsKL = FSLEN ? LENM[path[0]] : 0;
       fsWalk(pq, false);                                     // the start's fault section
       while (!pq.isEmpty()) { Arr a = pq.poll(); int L = a.path[a.path.length-1];
         if (fsPass == 3) { PM_ARR.incrementAndGet(); if (pmCur[L] > a.pk) { PM_DROP.incrementAndGet(); continue; } }   // (-Dfspmax: a route to the landing with more P followed before)
+        else if (fsPass == 4) { PA_ARR.incrementAndGet(); if (paBeaten(L, a.pk, a.cum, a.k3)) { PA_DROP.incrementAndGet(); continue; } }   // (pareto: one route followed before beats it)
         else if (fsPass < 0) { fsArr++;
           if (fsLess(fsM[L], fsM3[L], fsML[L], a.cum, a.k3, a.kl)) { fsDrop++; continue; } }   // a kept rupture from the start reached the landing with a smaller key
         else { fsArrP[fsPass]++;
@@ -1413,6 +1466,7 @@ public class Build {
       for (int k=0;k<nTouched;k++) { int x = fsTouched[k];
         if (fsPass == 0) { fsMT[x] = fsM[x]; if (FSPOOL) fsPX[x] = fsM3[x]; fsTE[nTE++] = x; }   // (trace_or_3d: the passes' minima kept for pass 2; -Dfspool: the other total's too)
         else if (fsPass == 1) { if (fsMT[x] == Long.MAX_VALUE) fsTE[nTE++] = x; fsMX[x] = fsM[x]; if (FSPOOL) fsPT[x] = fsM3[x]; }
+        else if (fsPass == 4) paN[x] = 0;   // (pareto: the fronts reset per start)
         else if (fsPass == 3) { if (fsMT[x] == Long.MAX_VALUE && fsMX[x] == Long.MAX_VALUE) fsTE[nTE++] = x;   // (-Dfspmax: the P search's totals, pooled into the leasts by fsPool; PM_LT_*: below both other searches')
           if (fsM[x] < Math.min(fsMT[x], fsPT[x])) PM_LT_T.incrementAndGet(); if (fsM3[x] < Math.min(fsMX[x], fsPX[x])) PM_LT_X.incrementAndGet();
           fsPT[x] = Math.min(fsPT[x], fsM[x]); fsPX[x] = Math.min(fsPX[x], fsM3[x]); }
@@ -1422,40 +1476,83 @@ public class Build {
     // subsection, the floor, the least jumping (landed), the rupture written, and every crossing that passes queued
     void fsWalk(PriorityQueue<Arr> pq, boolean landed) {
       int len1 = len, s = path[len-1], d = pdir[len-1], clen = 1; long kl = fsKL;   // (kl: the on-fault distance to s, the key's third part)
+      landed |= JUMPLAND;   // (-Djumpland: the start's own walk sets the leasts and the most P too)
       while (true) {
         if (nEmit.get() > maxEmit || ((nEmit.get() & 0xFFFF) == 0 && System.currentTimeMillis() > deadline)) break;
+        if ((fsPass == 2 || fsPass == 4) && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; break; }   // (-Dpfloor, the writing search or pareto's: the path and the rest of the walk cut)
         if (landed && fsPass < 0 && fsLess(cumM, fsK3, kl, fsM[s], fsM3[s], fsML[s])) { if (fsM[s] == Long.MAX_VALUE) fsTouched[nTouched++] = s; fsM3[s] = fsK3; fsM[s] = cumM; fsML[s] = kl; }
         else if (landed && (fsPass == 0 || fsPass == 1)) { long kv = fsPass == 0 ? cumM : fsK3;   // (trace_or_3d's passes 0 and 1: the trace or the 3D jump alone)
           if (kv < fsM[s]) { if (fsM[s] == Long.MAX_VALUE) fsTouched[nTouched++] = s; fsM[s] = kv; }
           if (FSPOOL) { long ov = fsPass == 0 ? fsK3 : cumM; if (ov < fsM3[s]) fsM3[s] = ov; } }   // (-Dfspool: the other total too, over every route followed)
         else if (landed && fsPass == 2 && FSPOOL) { if (fsM[s] == Long.MAX_VALUE) fsTouched[nTouched++] = s;   // (-Dfspool: the writing search's least totals, for fsUnbT, fsUnbX)
           if (cumM < fsM[s]) fsM[s] = cumM; if (fsK3 < fsM3[s]) fsM3[s] = fsK3; }
+        else if (landed && fsPass == 4) paAdd(s, pAt[len-1], cumM, fsK3);   // (pareto: this route at s, on s's front)
         else if (landed && fsPass == 3) { if (fsM[s] == Long.MAX_VALUE) fsTouched[nTouched++] = s;   // (-Dfspmax: the P search's least totals, for the leasts)
           fsM[s] = Math.min(fsM[s], cumM); fsM3[s] = Math.min(fsM3[s], fsK3); }
         if (FSPMAX && landed && fsPass >= 0) { double pv = pAt[len-1]; if (pv > pmCur[s]) { if (pmCur[s] < 0) pmCurL[nPmCur++] = s; pmCur[s] = pv; } }   // (-Dfspmax: each search's most P here)
         if (clen >= Math.min(MINPER, parentSize[s])) { if (len >= 2 && fsPass != 0 && fsPass != 1 && fsPass != 3) { if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) pruned++; else { emit(); if (SVOUT != null) svEmit(clen); } } fsCross(pq, s, d, kl); }   // (-Dpfloor: not written, still followed; trace_or_3d: written in pass 2 only)
         int nx = d==0 ? nextS[s] : prevS[s]; if (nx < 0 || !inSubset[nx]) break;
+        if (WCHK && !walkOK(nx, d)) break;   // (-Dwalkcheck: the step itself checked)
         pdir[len] = d; push(nx); expStep(s, 0, bendA(turn(s, d, nx, d), s, nx), 0); s = nx; clen++; if (FSLEN) kl += LENM[nx]; }
       len = len1; }
+    // pareto's fronts: per subsection the routes that reached it (P there, trace and 3D totals), none holding another's
+    // label (at least its P, no more jumping either way); paN[x] of them, x in fsTouched while any
+    int[] paN; double[][] paP; long[][] paT, paX;
+    boolean paBeaten(int L, double p, long t, long x) {   // does one route on L's front beat (p, t, x)?
+      for (int k=0;k<paN[L];k++) { double q = paP[L][k]; long u = paT[L][k], v = paX[L][k];
+        if (q >= p && u <= t && v <= x && (q > p || u < t || v < x)) return true; }
+      return false; }
+    void paAdd(int s, double p, long t, long x) {   // the route (p, t, x) at s onto s's front
+      int m = paN[s];
+      if (m == 0) { fsTouched[nTouched++] = s; if (paP[s] == null) { paP[s] = new double[4]; paT[s] = new long[4]; paX[s] = new long[4]; } }
+      for (int k=0;k<m;k++) if (paP[s][k] >= p && paT[s][k] <= t && paX[s][k] <= x) return;   // (held by one already there)
+      int w = 0;
+      for (int k=0;k<m;k++) if (!(p >= paP[s][k] && t <= paT[s][k] && x <= paX[s][k])) { paP[s][w] = paP[s][k]; paT[s][w] = paT[s][k]; paX[s][w] = paX[s][k]; w++; }   // (those it holds dropped)
+      if (w == paP[s].length) { paP[s] = Arrays.copyOf(paP[s], 2*w); paT[s] = Arrays.copyOf(paT[s], 2*w); paX[s] = Arrays.copyOf(paX[s], 2*w); }
+      paP[s][w] = p; paT[s][w] = t; paX[s][w] = x; paN[s] = w + 1; }
+    // -Dwalkcheck's stress test of receivers r after path[0..plen): model 1, and under 'both' model 2 where there is one
+    boolean walkStress(int[] r, int plen) {
+      if (RULE == 2) return FASTC01 ? passFast(r, plen) : passBest(r, plen);
+      if (!(gate(sums(r, plen, T, S), T, S, pool, false) >= THR)) return false;
+      if (WALKCHECK.equals("model1") || plen <= 1) return true;
+      return gate(sums(r, plen-1, T2, S2), T2, S2, pool, false) >= THR; }
+    // -Dwalkcheck: does the step onto nx (direction d) from path[0..len) pass the turn and Kagan checks and the stress test?
+    boolean walkOK(int nx, int d) {
+      WC_STEPS.incrementAndGet();
+      if (!globalOK(nx, d, len)) { WC_TURN.incrementAndGet(); return false; }
+      if (!RUNOK[nx][d]) { WC_NOSTIFF.incrementAndGet(); return false; }
+      if (wcNear[Math.min(path[len-1], nx)]) { WC_NEAR.incrementAndGet(); return true; }   // (centroids within WC_NEAR_KM: no stress test)
+      nTests.incrementAndGet();
+      if (!walkStress(RUN[nx][d], len)) { WC_STRESS.incrementAndGet(); return false; }
+      return true; }
     // every crossing from s (direction d; the rupture path[0..len)) that passes the build's checks, queued with its
     // jumping, path and exposures (the stress test once per departure and receivers: both directions share it where their
     // receivers are the same)
     void fsCross(PriorityQueue<Arr> pq, int s, int d, long kl) {
-      fsStampV++; int[] cl = cand[s][d];
+      fsStampV++; int[] cl = cand[s][d]; int[] wq = null; int nw = 0;   // (wq: -Djumpland's walks across junctions)
       for (int q=0; q<cl.length; q+=3) { int j = cl[q], e = cl[q+1]; long dm = candM[s][d][q/3];
-        if (visitedParent[parent[j]] || !RUNOK[j][e] || !ljRoom(j, e)) continue;
+        boolean walk = JUMPLAND && (dm == 0 || (candX != null && candX[s][d][q/3] == 0));   // (-Djumpland: within the tolerance, a walk)
+        if (visitedParent[parent[j]] || !RUNOK[j][e] || (!walk && !ljRoom(j, e))) continue;
         if ((over(s, dm) && !(BUDGET3D && fsK3 + candX[s][d][q/3] <= CUMJUMP_M)) || !reachOK(s, d, q) || !globalOK(j, e, len)) continue;   // (-Dbudgetby=trace_or_3d: over on the traces and in 3D)
         boolean ok;
         if (fsStamp[2*j+e] == fsStampV) ok = fsRes[2*j+e];
         else if (fsStamp[2*j+1-e] == fsStampV && RUN[j][e] == RUN[j][1-e]) ok = fsRes[2*j+1-e];
-        else { nTests.incrementAndGet(); ok = passes(RUN[j][e], len); }
+        else { nTests.incrementAndGet(); ok = walk && WCHK ? walkStress(RUN[j][e], len) : passes(RUN[j][e], len); }
         fsStamp[2*j+e] = fsStampV; fsRes[2*j+e] = ok;
         if (!ok) continue;
         nPass.incrementAndGet();
+        if (walk) { if (wq == null) wq = new int[cl.length/3]; wq[nw++] = q; continue; }
         cumM += dm; pdir[len] = e; push(j); expStep(s, dm, bendA(turn(s, d, j, e), s, j), candG[s][d][q/3]);
+        if ((fsPass == 2 || fsPass == 4) && PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; len--; cumM -= dm; continue; }   // (-Dpfloor, the writing search or pareto's: not queued)
         byte[] ds = new byte[len]; for (int k=0;k<len;k++) ds[k] = (byte)pdir[k];
         pq.add(new Arr(cumM, FS3D ? fsK3 + candX[s][d][q/3] : 0, FSLEN ? kl + LENM[j] : 0, fsSeq++, Arrays.copyOf(path, len), ds, Arrays.copyOf(cumAt, len), Arrays.copyOfRange(xAt, (len-1)*NX, len*NX), svCur, pAt[len-1]));
-        len--; cumM -= dm; } }
+        len--; cumM -= dm; }
+      for (int k=0;k<nw;k++) { int q = wq[k], j = cl[q], e = cl[q+1]; long dm = candM[s][d][q/3], k3 = fsK3, kl0 = fsKL;   // (-Djumpland: each walk across a junction, followed now as a walk landed)
+        JL_WALKS.incrementAndGet();
+        cumM += dm; pdir[len] = e; push(j); expStep(s, dm, bendA(turn(s, d, j, e), s, j), candG[s][d][q/3]); visitedParent[parent[j]] = true;
+        if (FS3D) fsK3 = k3 + candX[s][d][q/3]; if (FSLEN) fsKL = kl + LENM[j];
+        fsWalk(pq, true);
+        visitedParent[parent[j]] = false; fsK3 = k3; fsKL = kl0; len--; cumM -= dm; } }
     void emit() {
       nEmit.incrementAndGet();
       int[] srt = Arrays.copyOf(path, len); Arrays.sort(srt);
