@@ -34,7 +34,9 @@ Writes RUN_DIR/checkup_report.txt (flags first) and prints it. Parts:
    every such prefix of a rupture must be in the set too. After the P floor, a prefix need not be: the path written is
    the one with the least total jump, but P is the highest over a set's paths, so a prefix of the path written can be
    below the floor while its rupture is above it (found 2026-12-20). Such a prefix is looked for in build_full/ (if
-   kept), where it must be, with P at or below the floor; without build_full/ it is counted, not flagged.
+   kept), where it must be, with P at or below the floor; without build_full/ it is counted, not flagged. (2026-12-31:
+   under the empirical P the path written is the most probable, so each such prefix has at least its rupture's P and is
+   above the floor; and Build now prunes at the floor itself, which sets nothing aside.)
 4. Margins: the Coulomb scores' distance above the threshold (in MPa); the odds that Build's 64-bit dedupe hash dropped a rupture
    (a collision); the size of the set.
 5. The exported rupture set, rupture_set/ (2026-12-08; what the Gibbs sampler reads): the files an NZSHM22 rupture set
@@ -1672,7 +1674,7 @@ def main():
                 else:
                     below += 1
             floor_say = (f'  prefixes not in the floored set: {len(keys):,}, {below:,} of them in the full build with P at or below the '
-                         f'floor {floor["p_floor"]:g} (the path written is the one with the least total jump; its P, the set\'s, '
+                         f'floor {floor["p_floor"]:g} (the path written the one with the least total jump, as before 2026-12-31; its P, the set\'s, '
                          f'the highest over its paths); looked for in build_full/ in {time.time() - t1:.0f} s')
         else:
             floor_say = (f'  prefixes not in the floored set: {len(floor_prefix):,}, not looked for (the full build not kept): '

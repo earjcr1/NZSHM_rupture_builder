@@ -737,9 +737,12 @@ public class Build {
     if (FROMSTART && FS3D) setupFsExact();
     // build
     ConcurrentHashMap<String, Boolean> dummy = null;
-    // each set of subsections is stored once, by the path that builds it with the smallest total jump distance (the
-    // highest P; 2026-12-09: the first path to arrive depended on the order of exploration and on thread timing). Paths are
-    // written to a temporary file when their set is new or improves on its best so far, then one pass keeps each set's best.
+    // each set of subsections is stored once, by the path that builds it with the smallest total jump distance (2026-12-09:
+    // the first path to arrive depended on the order of exploration and on thread timing); with the empirical P
+    // (2026-12-31, the user's choice), by the path with the highest P, at equal P the smaller exposures (X_SS first), the
+    // path whose P and exposures the set gets: its total jump, which h(x) takes, is then that path's, and does not depend
+    // on -Dpfloor (the least-jump path could be one cut at the floor). Paths are written to a temporary file when their set
+    // is new or improves on its best so far, then one pass keeps each set's best.
     // the table's starting size, 2^seenlog2 slots (default 2^24; it doubles when half full, holding both copies while it
     // copies): -Dseenlog2=28 sizes it once for ~130M ruptures, so a 100 km budget's build needs no doubling (2026-12-19)
     int seenLog2 = Integer.getInteger("seenlog2", 24);
@@ -786,8 +789,8 @@ public class Build {
         // posterior's rows: most of the 100 km build's 6.2 hours was this pass)
         final double[] em = new double[NE]; if (expo) for (int k=0;k<NE;k++) em[k] = emedian(k);
         while (true) { long key; try { key = in.readLong(); } catch (EOFException e) { break; }
-          long cm = in.readLong(); int L = in.readShort(); for (int q=0;q<L;q++) buf[q] = in.readShort(); nPaths++;
-          if (seen.take(key, cm)) {
+          long cm = in.readLong(); double pq = in.readDouble(); int L = in.readShort(); for (int q=0;q<L;q++) buf[q] = in.readShort(); nPaths++;
+          if (seen.take(key, cm, pq)) {
             nKept++; fin.writeShort(L); for (int q=0;q<L;q++) fin.writeShort(buf[q]);
             if (pout != null) { double pr = seen.pOf(key); pout.writeDouble(pr); pSum += pr; if (pr == 0) pZero++; }
             if (nout != null) { seen.nodesOf(key, fb); for (int k=0;k<PK;k++) { nout.writeFloat(fb[k]); nSum[k] += Math.pow(10, fb[k]); } }
@@ -803,7 +806,7 @@ public class Build {
       if (nKept != nUnique.get()) throw new IllegalStateException("best-path pass kept "+nKept+" of "+nUnique.get()+" ruptures"); }
     System.out.printf("starts done %d/%d; emitted %d, unique %d; jump tests %d, passed %d; %.0f s%n", Math.min(nextStart.get(),2*n), 2*n,
         nEmit.get(), nUnique.get(), nTests.get(), nPass.get(), (System.currentTimeMillis()-t0)/1000.0);
-    System.out.println("best paths: "+nImproved.get()+" ruptures found again by a path with a smaller total jump"+(out != null ? " ("+nPaths+" paths written, "+nKept+" kept)" : ""));
+    System.out.println("best paths: "+nImproved.get()+" ruptures found again by a path with "+(CONNECTION.equals("bestpair") && PEMP ? "more P (or as much and smaller exposures; the path stored is the one that gives the set its P)" : "a smaller total jump")+(out != null ? " ("+nPaths+" paths written, "+nKept+" kept)" : ""));
     if (CONNECTION.equals("bestpair")) { long[] sw = new long[15]; synchronized (walkers) { for (Walker w : walkers) for (int k=0;k<15;k++) sw[k] += w.sw[k]; }
       if (RUNLEN > 0) System.out.printf("running length: %d landing subsections left out at a departure (a rupture so far x a departure subsection x a landing subsection) as farther in 3D than the rupture's length %s%n", sw[7], RUNLEN == 1 ? "since its last jump" : "so far");
       System.out.printf("switch options in the walk ('bestpair' plans: a rupture so far x a departure subsection x a landing subsection and direction, within the setup's limits): %d considered, %d passed; rejected against the rupture so far by the turn limit (some subsection's direction) %d, the Kagan limit (some fault section's) %d, both %d; an earlier fault touched (no indirect paths) %d; the detour rule (where the others pass) %d. Each rejection stops every rupture that would grow through it%n",
@@ -1560,9 +1563,10 @@ public class Build {
       for (int v : srt) { h1 = (h1 ^ v) * 1099511628211L; h2 = Long.rotateLeft(h2 ^ (v * 0xC2B2AE3D27D4EB4FL), 31) * 0x165667B19E3779F9L; }
       long key = h1 ^ Long.rotateLeft(h2, 17); float[] f = null;
       if (relp && PCONS && PK > 1) { f = fv; for (int k=0;k<PK;k++) f[k] = (float)Math.log10(pK[(len-1)*PK+k]); }
-      int r = seen.offer(key, cumM, relp ? pAt[len-1] : 0, f, relp && PEMP ? xAt : null, (len-1)*NX);
+      double qE = relp ? pAt[len-1] : 0;   // (2026-12-31) written with the path: the best-path pass matches it
+      int r = seen.offer(key, cumM, qE, f, relp && PEMP ? xAt : null, (len-1)*NX);
       if (r == 1) nUnique.incrementAndGet(); else if (r == 2) nImproved.incrementAndGet();
-      if (r != 0 && out != null) synchronized (out) { try { out.writeLong(key); out.writeLong(cumM); out.writeShort(len); for (int q=0;q<len;q++) out.writeShort(path[q]); } catch (IOException e) { throw new UncheckedIOException(e); } }
+      if (r != 0 && out != null) synchronized (out) { try { out.writeLong(key); out.writeLong(cumM); out.writeDouble(qE); out.writeShort(len); for (int q=0;q<len;q++) out.writeShort(path[q]); } catch (IOException e) { throw new UncheckedIOException(e); } }
     }
     void explore(int s, int d, int clen) {   // clen: subsections on the current fault so far
       if (PFLOOR > 0 && pAt[len-1] <= PFLOOR) { pruned++; return; }   // -Dpfloor: this path and all its extensions at or below it
@@ -1793,7 +1797,8 @@ public class Build {
         cumM += dm; pdir[len] = e; push(j); visitedParent[parent[j]] = true; explore(j, e, 1); visitedParent[parent[j]] = false; len--; cumM -= dm; }
     }
   }
-  // open-addressing map from 64-bit hashes (0 reserved) to the smallest value offered (a set's smallest total jump), grows
+  // open-addressing map from 64-bit hashes (0 reserved) to the smallest value offered (a set's smallest total jump; with
+  // exposures, E > 0, the value of the path with the highest P, at equal P the smaller exposures: 2026-12-31), grows
   static class LongMin { long[] t, v; double[] p; int size; final int K, E; int[] id; float[][] nd = new float[64][]; double[][] xd = new double[64][]; static final int CH = 1<<20;
     LongMin(int cap, int K, int E) { t = new long[cap]; v = new long[cap]; p = new double[cap]; this.K = K; this.E = E; if (K > 1 || E > 0) id = new int[cap]; }
     // E > 0 (the empirical probability's exposures): each set's E doubles, of the path with the highest P (at equal P the
@@ -1815,12 +1820,16 @@ public class Build {
     // and p: each set's highest relative P over the paths offered
     synchronized int offer(long h, long x, double q, float[] f, double[] xv, int xo) { if (h == 0) h = 1; if (size*2 > t.length) grow();
       int i = slot(h); if (t[i] == 0) { t[i] = h; v[i] = x; p[i] = q; if (f != null || xv != null) { id[i] = size; if (f != null) put(size, f); if (xv != null) putX(size, xv, xo); } size++; return 1; }
-      if (q > p[i]) { p[i] = q; if (f != null) put(id[i], f); if (xv != null) putX(id[i], xv, xo); }
-      else if (q == p[i]) { if (f != null && larger(f, id[i])) put(id[i], f); if (xv != null && smallerX(xv, xo, id[i])) putX(id[i], xv, xo); }
+      if (xv != null) {   // (2026-12-31) the path stored: the one whose P and exposures the set keeps
+        if (q > p[i] || (q == p[i] && smallerX(xv, xo, id[i]))) { p[i] = q; putX(id[i], xv, xo); v[i] = x; return 2; }
+        return 0; }
+      if (q > p[i]) { p[i] = q; if (f != null) put(id[i], f); }
+      else if (q == p[i]) { if (f != null && larger(f, id[i])) put(id[i], f); }
       if (x < v[i]) { v[i] = x; return 2; } return 0; }
     synchronized double pOf(long h) { if (h == 0) h = 1; return p[slot(h)]; }
-    // the best-path pass: true the first time h comes with its smallest value (then marked taken)
-    synchronized boolean take(long h, long x) { if (h == 0) h = 1; int i = slot(h); if (t[i] == 0 || v[i] != x) return false; v[i] = Long.MIN_VALUE; return true; }
+    // the best-path pass: true the first time h comes with its smallest value (with exposures: its best path's value and P;
+    // a path of the same total jump but less P, written before the best arrived, is not it), then marked taken
+    synchronized boolean take(long h, long x, double q) { if (h == 0) h = 1; int i = slot(h); if (t[i] == 0 || v[i] != x || (E > 0 && q != p[i])) return false; v[i] = Long.MIN_VALUE; return true; }
     void grow() { long[] o = t, ov = v; double[] op = p; int[] oi = id; t = new long[o.length*2]; v = new long[o.length*2]; p = new double[o.length*2];
       if (oi != null) id = new int[o.length*2];
       for (int k=0;k<o.length;k++) if (o[k] != 0) { int i = slot(o[k]); t[i] = o[k]; v[i] = ov[k]; p[i] = op[k]; if (oi != null) id[i] = oi[k]; } } }

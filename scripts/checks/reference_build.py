@@ -31,6 +31,8 @@ import numpy as np
 from common import Work, read_csv_rows, angle, cff01_score, dc_axes, friction_weights, pooled_median, shear_unclamp_medians
 
 sys.setrecursionlimit(100000)
+PATH_P_TOL = 1e-6   # (2026-12-31) the stored path under the empirical P: within this of a set's highest P, relative (Build's
+                    # P agrees with the reference's to it; differential.py)
 
 
 class Plan(dict):
@@ -348,6 +350,8 @@ class Reference:
         self.seen = set()
         self.out = []
         self.best = {}   # set of subsections -> (its smallest total jump, metres, and the paths that have it); Build stores one of those
+        self.bestp = {}  # (2026-12-31) the empirical P: set of subsections -> (its highest P, {path: P} for its paths within
+                         # PATH_P_TOL of it); Build stores one of those (it tabulates ln f, so near-ties may go either way)
         self.pmax = {}   # set of subsections -> its relative Coulomb P ('bestpair'): the highest over the paths that build it
         self.only = None   # pmax_of: the walk kept within these subsections
         self.only_run = None   # pmax_of: per fault, its subsections in them
@@ -982,6 +986,12 @@ class Reference:
             b = self.pbest.get(key)
             if b is None or m > b[0] or (m == b[0] and tuple(pc) < b[1]):
                 self.pbest[key] = (m, tuple(pc))
+            t = tuple(int(x) for x in path); bp = self.bestp.get(key)
+            if bp is None or m > bp[0]:
+                near = {} if bp is None else {u: v for u, v in bp[1].items() if v >= m * (1 - PATH_P_TOL)}
+                near[t] = m; self.bestp[key] = (m, near)
+            elif m >= bp[0] * (1 - PATH_P_TOL):
+                bp[1][t] = m
         c = cum   # Build keys a path by its total jump in metres
         if key not in self.seen:
             self.seen.add(key)
@@ -1021,8 +1031,8 @@ class Reference:
         key = tuple(sorted(int(x) for x in subs))
         if self.from_start:
             return self.fs_pmax_of(key)
-        saved = (self.seen, self.out, self.best, self.pmax, self.pbest, dict(self.counts))
-        self.seen, self.out, self.best, self.pmax, self.pbest, self.only = set(), [], {}, {}, {}, set(key)
+        saved = (self.seen, self.out, self.best, self.bestp, self.pmax, self.pbest, dict(self.counts))
+        self.seen, self.out, self.best, self.bestp, self.pmax, self.pbest, self.only = set(), [], {}, {}, {}, {}, set(key)
         self.only_run = {}
         for x in key:
             self.only_run.setdefault(self.W.parent[x], set()).add(x)
@@ -1035,7 +1045,7 @@ class Reference:
             self.last_pexp = self.pbest[key][1] if key in self.pbest and self.pemp else None
             return self.pmax.get(key)
         finally:
-            self.seen, self.out, self.best, self.pmax, self.pbest, self.counts = saved
+            self.seen, self.out, self.best, self.bestp, self.pmax, self.pbest, self.counts = saved
             self.only = self.only_run = None
 
     # ---- least jumping from each start (2026-12-27; Build's -Dfromstart, -Dfsorder=trace) ----

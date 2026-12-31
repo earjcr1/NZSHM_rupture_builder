@@ -4,6 +4,8 @@ leaves out every rupture with P h <= x, h <= 1, so none of those set aside could
 is kept). The 100 km build's 83.9 million ruptures do not fit in memory for the thinning and the checkup (about 270 bytes
 each); with the floor at 1e-7, 5.65 million do (validated on the 75 km benchmark: the same kept set and the same ruptures
 left out at 1e-5, dev/budget100/val75_floor).
+(2026-12-31) Build now prunes at this floor (the notebook's P floor, its lowest cutoff), so this sets none aside: it
+checks and records the counts.
 
 Streams ruptures_all.bin in chunks and ruptures_all_pexp.bin through a memory map, writes the kept ruptures' files (the
 build's order and format: ruptures_all.bin, ruptures_all_relp.bin, ruptures_all_pexp.bin) beside them, then moves the

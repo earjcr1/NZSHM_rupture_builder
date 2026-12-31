@@ -83,365 +83,62 @@ TEST_PLAM = (3.0, 9.0, 20.0, 6.0)
 # dsb (2026-12-18 late): the weight on dip-slip bends charged, Build's arg after the length scales (None: not passed, 1);
 # 0.3 in one case so that the two weights swapped would show
 # (name, subset, changes from DEFAULT)
+# (2026-12-31, the user's) the cases thinned to the notebook's settings: the empirical P with its posterior, bends within
+# the mapping error free and a dip-slip cap; least jumping from each start by the Pareto rule, the budget and the reach on
+# the traces or in 3D, the walk check (model 1 or both) and landings from a jump only; the cff stress test on the landing
+# subsection from 1 m of slip; upper-edge jump points; global checks; no friction taper. The cases for the settings
+# retired then (the relative and conserved P and their plans, least jumping by plans, the trace and trace-or-3D orders,
+# pooled minima, the most P, the free walk, the budget on the traces alone, 'minimum' receivers, 'area' slip, cff_01 and
+# shear-or-unclamping, edge midpoints, running lengths, no global checks, the taper, the survey) are in git history
+# before the thinning. LIVE: the benchmark's settings (TOTAL_JUMP_KM 100, reach 100 km, Kagan 90, threshold 0, floor
+# 1e-7, the notebook's P floor: its lowest cutoff, 2026-12-31; 1e-8 before); the other cases vary one or a few of the
+# notebook's numbers from it, as the retired cases did
+LIVE = dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7,
+            selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)
+
+
+def _live(**kw):
+    return dict(LIVE, **kw)
+
+
+# (name, subset, changes from DEFAULT)
 CASES = [
-    ('default', 'wellington', {}),
-    ('thr 0.01', 'wellington', dict(thr=0.01)),
-    ('thr 0.03', 'wellington', dict(thr=0.03)),
-    ('kagan 90', 'wellington', dict(kagan=90.0)),
-    ('kagan 60, thr 0.01', 'wellington', dict(kagan=60.0, thr=0.01)),
-    ('turn 90', 'wellington', dict(turn=90.0)),
-    ('turn 60, thr 0.01', 'wellington', dict(turn=60.0, thr=0.01)),
-    # the jump tests' points (2026-12-20): the rule before (edge midpoints at mid-depth, path limit the turn) and the
-    # jump vector's limit moved apart from the turn's
-    ('edge midpoints', 'wellington', dict(jpts='edge_midpoints')),
-    ('edge midpoints, turn 90, thr 0.01', 'wellington', dict(jpts='edge_midpoints', turn=90.0, thr=0.01)),
-    ('maxpath 135', 'wellington', dict(maxpath=135.0)),
-    ('maxpath 60, turn 100, thr 0.01', 'wellington', dict(maxpath=60.0, turn=100.0, thr=0.01)),
-    ('tol 1.0, maxpath 45, thr 0.01', 'wellington', dict(tol=1.0, maxpath=45.0, thr=0.01)),
-    ('lower NI edge midpoints, empirical, posterior, selectall (dist 50, cumjump 50, kagan 90, thr 0)', 'lowerNI', dict(jpts='edge_midpoints', prob='empirical', post=1, selectall=1, dist=50.0, cumjump=50.0, kagan=90.0, thr=0)),
-    ('kaikoura edge midpoints, empirical, posterior, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(jpts='edge_midpoints', prob='empirical', post=1, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    ('minper 1', 'wellington', dict(minper=1)),
-    ('minper 3', 'wellington', dict(minper=3)),
-    ('global 0', 'wellington', dict(glob=0)),
-    ('global 0, kagan 90', 'wellington', dict(glob=0, kagan=90.0)),
-    ('noindirect 0', 'wellington', dict(noindirect=0)),
-    ('tol 0', 'wellington', dict(tol=0.0)),
-    ('tol 1.0, thr 0.01', 'wellington', dict(tol=1.0, thr=0.01)),
-    ('dist 8', 'wellington', dict(dist=8.0)),
-    ('mumax 0.8', 'wellington', dict(mumax=0.8)),
-    ('closest', 'wellington', dict(connection='closest')),
-    ('closest, thr 0.01', 'wellington', dict(connection='closest', thr=0.01)),
-    ('all', 'wellington', dict(connection='all')),
-    ('beststress, thr 0.01', 'wellington', dict(connection='beststress', thr=0.01)),
-    ('cumjump 5, thr 0.01', 'wellington', dict(cumjump=5.0, thr=0.01)),
-    ('cumjump 1.5, thr 0.01', 'wellington', dict(cumjump=1.5, thr=0.01)),
-    ('cumjump 0.01, thr 0.01', 'wellington', dict(cumjump=0.01, thr=0.01)),   # jumps whose traces touch only (within tol: 0 km)
-    ('cumjump 5, closest, thr 0.01', 'wellington', dict(cumjump=5.0, connection='closest', thr=0.01)),
-    ('cumjump 5, all', 'wellington', dict(cumjump=5.0, connection='all')),
-    ('cumjump 5, beststress, thr 0.01', 'wellington', dict(cumjump=5.0, connection='beststress', thr=0.01)),
-    ('taper 0.8', 'wellington', dict(taper=0.8)),
-    ('taper 0.8, thr 0.01', 'wellington', dict(taper=0.8, thr=0.01)),
-    ('taper 0.5, mumax 0.8, thr 0.03', 'wellington', dict(taper=0.5, mumax=0.8, thr=0.03)),
-    ('taper 0.8, closest, thr 0', 'wellington', dict(taper=0.8, connection='closest', thr=0.0)),
-    # the shear-or-unclamping test (2026-12-08; thr its threshold too): thresholds, each connection rule
-    ('shear-or-unclamping, thr 0', 'wellington', dict(rule='shear_or_unclamping', thr=0.0)),
-    ('shear-or-unclamping', 'wellington', dict(rule='shear_or_unclamping')),
-    ('shear-or-unclamping, thr 0.03', 'wellington', dict(rule='shear_or_unclamping', thr=0.03)),
-    ('shear-or-unclamping, thr 0.05, closest', 'wellington', dict(rule='shear_or_unclamping', thr=0.05, connection='closest')),
-    ('shear-or-unclamping, thr 0.05, beststress', 'wellington', dict(rule='shear_or_unclamping', thr=0.05, connection='beststress')),
-    ('shear-or-unclamping, all', 'wellington', dict(rule='shear_or_unclamping', connection='all')),   # (thr 0 + all + minper 1 runs out of memory)
-    ('closest, thr 0, minper 1', 'wellington', dict(connection='closest', thr=0.0, minper=1)),
-    # LANDING_RECEIVER 'minimum' (2026-12-08): the landing fault's first minper subsections pooled as the receiver; scores
-    # per direction. minper 1 is 'subsection' itself; each connection rule, both stress tests, both jump limits
-    ('minimum', 'wellington', dict(landing='minimum')),
-    ('minimum, thr 0.01', 'wellington', dict(landing='minimum', thr=0.01)),
-    ('minimum, minper 3, thr 0.01', 'wellington', dict(landing='minimum', minper=3, thr=0.01)),
-    ('minimum, minper 1', 'wellington', dict(landing='minimum', minper=1)),
-    ('minimum, closest, thr 0.01', 'wellington', dict(landing='minimum', connection='closest', thr=0.01)),
-    ('minimum, all', 'wellington', dict(landing='minimum', connection='all')),
-    ('minimum, beststress, thr 0.01', 'wellington', dict(landing='minimum', connection='beststress', thr=0.01)),
-    ('minimum, cumjump 5, thr 0.01', 'wellington', dict(landing='minimum', cumjump=5.0, thr=0.01)),
-    ('minimum, taper 0.8, thr 0', 'wellington', dict(landing='minimum', taper=0.8, thr=0.0)),
-    ('minimum, shear-or-unclamping, thr 0.03', 'wellington', dict(landing='minimum', rule='shear_or_unclamping', thr=0.03)),
-    ('minimum, shear-or-unclamping, thr 0.05, beststress', 'wellington', dict(landing='minimum', rule='shear_or_unclamping', thr=0.05, connection='beststress')),
-    # the conserved probability (2026-12-15, Build's args 28-31; 'bestpair'): each rupture's P within 1e-9 (Java's and
-    # Python's sin, cos, exp, log10 and pow may differ in the last bit)
-    ('conserved', 'wellington', dict(prob='conserved')),
-    ('conserved, thr 0.01', 'wellington', dict(prob='conserved', thr=0.01)),
-    ('conserved, minper 1, thr 0.01', 'wellington', dict(prob='conserved', minper=1, thr=0.01)),
-    ('conserved, cumjump 5, kagan 90, thr 0.01', 'wellington', dict(prob='conserved', cumjump=5.0, kagan=90.0, thr=0.01)),
-    ('conserved, minimum, taper 0.8, thr 0', 'wellington', dict(prob='conserved', landing='minimum', taper=0.8, thr=0.0)),
-    ('lower NI conserved (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(prob='conserved', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
-    ('kaikoura conserved (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0)', 'kaikoura', dict(prob='conserved', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0)),
-    # (selectall, the notebook's: plan entries beyond the budget, which the options must leave out; Kaikoura: the one
-    # landing fault found with both directions passing at a step, which must count as one option)
-    ('conserved, selectall, cumjump 5, thr 0.01', 'wellington', dict(prob='conserved', selectall=1, cumjump=5.0, thr=0.01)),
-    ('kaikoura conserved, selectall (dist 21, cumjump 10, taper 0.8, kagan 90, thr 0)', 'kaikoura', dict(prob='conserved', selectall=1, dist=21.0, cumjump=10.0, taper=0.8, kagan=90.0, thr=0)),
-    # parameter nodes (2026-12-15): each rupture's P (the nodes' weighted mean) within 1e-9, and its best path's P at each
-    # node (_pnodes.bin, float32 log10) within 1e-6 relative
-    ('conserved, 4 nodes', 'wellington', dict(prob='conserved', pnodes=1)),
-    ('conserved, 4 nodes, selectall, cumjump 5, thr 0.01', 'wellington', dict(prob='conserved', pnodes=1, selectall=1, cumjump=5.0, thr=0.01)),
-    ('lower NI conserved, 4 nodes (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='conserved', pnodes=1, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('kaikoura conserved, 4 nodes, selectall (dist 21, cumjump 10, kagan 90, thr 0)', 'kaikoura', dict(prob='conserved', pnodes=1, selectall=1, dist=21.0, cumjump=10.0, kagan=90.0, thr=0)),
-    # the empirical probability (2026-12-16; 'bestpair'): each rupture's P within 1e-9 (one value per length scale) or 1e-6
-    # (the posterior: Build tabulates ln f), and the exposures written for it (_pexp.bin) giving that P (and, with one
-    # value each, the reference's own within 1e-9). Kaikoura: oblique rakes, strike-slip and dip-slip faults together
-    ('empirical', 'wellington', dict(prob='empirical')),
-    ('empirical, posterior', 'wellington', dict(prob='empirical', post=1)),
-    ('empirical, minper 1, thr 0.01', 'wellington', dict(prob='empirical', minper=1, thr=0.01)),
-    ('empirical, selectall, cumjump 5, kagan 90, thr 0.01', 'wellington', dict(prob='empirical', selectall=1, cumjump=5.0, kagan=90.0, thr=0.01)),
-    ('empirical, minimum, taper 0.8, thr 0', 'wellington', dict(prob='empirical', landing='minimum', taper=0.8, thr=0.0)),
-    ('lower NI empirical, posterior (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, selectall (dist 21, cumjump 10, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', selectall=1, dist=21.0, cumjump=10.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # dip-slip bends as a mixture (2026-12-18 late): charged with weight dsb, passing (w A) with 1 - dsb
-    ('empirical, dip-slip bends 0.3 charged', 'wellington', dict(prob='empirical', dsb=0.3)),
-    ('empirical, dip-slip bends passing (0 charged), selectall, cumjump 5, kagan 90', 'wellington', dict(prob='empirical', dsb=0.0, selectall=1, cumjump=5.0, kagan=90.0, thr=0.01)),
-    ('lower NI empirical, posterior, dip-slip bends 50/50 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, dsb=0.5, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, dip-slip bends 50/50, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, dsb=0.5, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # pruning at a P floor (2026-12-21, Build's -Dpfloor): against the reference pruned alike, and (prune_exact) against the
-    # same Build without it. Floors that cut a quarter to two thirds of each region's ruptures
-    ('empirical, pruned at 0.01', 'wellington', dict(prob='empirical', pfloor=0.01)),
-    ('empirical, pruned at 0.3, minper 1, thr 0.01', 'wellington', dict(prob='empirical', pfloor=0.3, minper=1, thr=0.01)),
-    ('empirical, posterior, pruned at 0.05, selectall, cumjump 5, kagan 90', 'wellington', dict(prob='empirical', post=1, pfloor=0.05, selectall=1, cumjump=5.0, kagan=90.0, thr=0.01)),
-    ('empirical, dip-slip bends 0.3 charged, pruned at 0.01, edge midpoints', 'wellington', dict(prob='empirical', dsb=0.3, pfloor=0.01, jpts='edge_midpoints')),
-    ('lower NI empirical, posterior, pruned at 1e-3 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, pfloor=1e-3, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, dip-slip bends 50/50, pruned at 1e-3, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, dsb=0.5, pfloor=1e-3, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # bends within the mapping error not charged (2026-12-21, Build's -Dbendtol=mapping): alone, with the posterior, pruned
-    # (the free turns change which paths fall below the floor), with dip-slip bends as a mixture, and on the 100 km Kaikoura reach
-    ('empirical, bends within the mapping error free', 'wellington', dict(prob='empirical', bendtol='mapping')),
-    ('empirical, posterior, bends within the mapping error free, pruned at 0.05, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, bendtol='mapping', pfloor=0.05, minper=1, thr=0.01)),
-    ('empirical, bends within the mapping error free, dip-slip bends 0.3 charged, edge midpoints', 'wellington', dict(prob='empirical', bendtol='mapping', dsb=0.3, jpts='edge_midpoints')),
-    ('lower NI empirical, posterior, bends within the mapping error free, pruned at 1e-3 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, bendtol='mapping', pfloor=1e-3, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # the dip-slip cap (2026-12-21; this rule 2026-12-22, Build's -Ddscap): caps well inside the candidates' reach, so that
-    # many candidates are left out, oblique ones farther out than rake-90 ones; with the posterior, pruning (prune_exact
-    # too), free bends, dip-slip bends as a mixture (X_BEND_SS compared), edge midpoints, and the 15 km of the notebook on
-    # the 100 km Kaikoura reach
-    ('empirical, dip-slip cap 5', 'wellington', dict(prob='empirical', dscap=5.0)),
-    # the strike-slip share cos^2(rake) (2026-12-22, Build's -Dwshare=cos2: the rule before the component share), with
-    # and without the cap
-    ('empirical, posterior, strike-slip share cos^2', 'wellington', dict(prob='empirical', post=1, wshare='cos2')),
-    ('kaikoura empirical, posterior, strike-slip share cos^2, dip-slip cap 15, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, wshare='cos2', dscap=15.0, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    ('empirical, posterior, dip-slip cap 3, pruned at 0.01, bends within the mapping error free, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, dscap=3.0, pfloor=0.01, bendtol='mapping', minper=1, thr=0.01)),
-    ('empirical, dip-slip cap 5, dip-slip bends 0.3 charged, edge midpoints, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', dscap=5.0, dsb=0.3, jpts='edge_midpoints', selectall=1, cumjump=8.0, kagan=90.0, thr=0.01)),
-    # (2026-12-22) caps at which near.csv's quick estimate, more than sqrt 2 km long, would decide wrongly: Wharekauhau
-    # (rake 90) to Aotea - Evans Bay, near.csv 24.41 km, exact 22.72 km, the traces 28.4 km apart; and the other way (w
-    # 0.27): (1 - w) exact 16.66 km, (1 - w)(near.csv's - sqrt 2) 16.86 km
-    ('empirical, dip-slip cap 22.85, dist 30, cumjump 30, thr 0.01', 'wellington', dict(prob='empirical', dscap=22.85, dist=30.0, cumjump=30.0, thr=0.01)),
-    ('empirical, dip-slip cap 16.75, dist 30, cumjump 30, thr 0.01', 'wellington', dict(prob='empirical', dscap=16.75, dist=30.0, cumjump=30.0, thr=0.01)),
-    ('lower NI empirical, posterior, dip-slip cap 8 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, dscap=8.0, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, dip-slip cap 6, selectall (dist 21, cumjump 10, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', dscap=6.0, selectall=1, dist=21.0, cumjump=10.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # least jumping (2026-12-22, Build's -Dleastjump=true): each probability; with the posterior, the dip-slip cap, free
-    # bends and pruning; selectall and a small budget; minper 3 and a tighter turn limit (room, the routes' MINPER and
-    # turns); without the global checks; on all three subsets, and the 15 km cap on the 100 km Kaikoura reach; (2026-12-22
-    # eve) the West Coast, its trace systems dense (the George stepover, the Alpine section boundaries, Kelly, Hope, Maimai),
-    # with the posterior: there, with one value per length scale, Java's and Python's turns of the nearly straight Alpine
-    # subsections (acos near 1) lie up to 8.5e-7 deg apart, P 4.3e-8 relative, over that check's 1e-9
-    ('least jumping', 'wellington', dict(leastjump=1)),
-    ('conserved, least jumping', 'wellington', dict(prob='conserved', leastjump=1)),
-    ('empirical, least jumping', 'wellington', dict(prob='empirical', leastjump=1)),
-    ('empirical, posterior, least jumping, dip-slip cap 15, bends within the mapping error free, pruned at 0.01, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, leastjump=1, dscap=15.0, bendtol='mapping', pfloor=0.01, minper=1, thr=0.01)),
-    ('empirical, least jumping, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', leastjump=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01)),
-    ('empirical, least jumping, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', leastjump=1, minper=3, turn=110.0, thr=0.01)),
-    ('least jumping, no global checks', 'wellington', dict(leastjump=1, glob=0)),
-    ('west coast empirical, posterior, least jumping, dip-slip cap 15, bends within the mapping error free (dist 21, cumjump 21, kagan 90, thr 0)', 'westcoast', dict(prob='empirical', post=1, leastjump=1, dscap=15.0, bendtol='mapping', dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('west coast empirical, posterior, least jumping, minper 3 (dist 21, cumjump 21, kagan 90, thr 0)', 'westcoast', dict(prob='empirical', post=1, leastjump=1, minper=3, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('lower NI empirical, posterior, least jumping (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, leastjump=1, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, least jumping, selectall (dist 21, cumjump 10, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', leastjump=1, selectall=1, dist=21.0, cumjump=10.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, least jumping, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, leastjump=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # landing room and direct crossings (2026-12-22 late, Build's -Dlandroom, -Dljdirect; hardcoded with least jumping in
-    # the notebook): room alone (minper 3: more landings without room); direct crossings without room and with it; as the
-    # least-jumping cases above, on all four subsets
-    ('room', 'wellington', dict(landroom=1)),
-    ('empirical, room, minper 3, thr 0.01', 'wellington', dict(prob='empirical', landroom=1, minper=3, thr=0.01)),
-    ('least jumping, direct crossings (no room)', 'wellington', dict(leastjump=1, ljdirect=1)),
-    ('least jumping, room, direct crossings', 'wellington', dict(leastjump=1, landroom=1, ljdirect=1)),
-    ('empirical, posterior, least jumping, room, direct crossings, dip-slip cap 15, bends within the mapping error free', 'wellington', dict(prob='empirical', post=1, leastjump=1, landroom=1, ljdirect=1, dscap=15.0, bendtol='mapping')),
-    ('empirical, least jumping, room, direct crossings, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', leastjump=1, landroom=1, ljdirect=1, minper=3, turn=110.0, thr=0.01)),
-    ('conserved, least jumping, room, direct crossings', 'wellington', dict(prob='conserved', leastjump=1, landroom=1, ljdirect=1)),
-    ('west coast empirical, posterior, least jumping, room, direct crossings, dip-slip cap 15, bends within the mapping error free (dist 21, cumjump 21, kagan 90, thr 0)', 'westcoast', dict(prob='empirical', post=1, leastjump=1, landroom=1, ljdirect=1, dscap=15.0, bendtol='mapping', dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('lower NI empirical, posterior, least jumping, room, direct crossings (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, leastjump=1, landroom=1, ljdirect=1, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, least jumping, room, direct crossings, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, leastjump=1, landroom=1, ljdirect=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # plus closest (2026-12-23): with least jumping, room and direct crossings; without least jumping
-    ('empirical, closest, least jumping, room, direct crossings', 'wellington', dict(prob='empirical', plusclosest=1, leastjump=1, landroom=1, ljdirect=1)),
-    ('empirical, closest, room', 'wellington', dict(prob='empirical', plusclosest=1, landroom=1)),
-    ('empirical, posterior, closest, least jumping, room, direct crossings, minper 3, thr 0.01', 'wellington', dict(prob='empirical', post=1, plusclosest=1, leastjump=1, landroom=1, ljdirect=1, minper=3, thr=0.01)),
-    ('west coast empirical, posterior, closest, least jumping, room, direct crossings, dip-slip cap 15, bends within the mapping error free (dist 21, cumjump 21, kagan 90, thr 0)', 'westcoast', dict(prob='empirical', post=1, plusclosest=1, leastjump=1, landroom=1, ljdirect=1, dscap=15.0, bendtol='mapping', dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('lower NI empirical, posterior, closest, least jumping, room, direct crossings (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, plusclosest=1, leastjump=1, landroom=1, ljdirect=1, dist=21.0, cumjump=21.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, closest, least jumping, room, direct crossings, dip-slip cap 15, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, plusclosest=1, leastjump=1, landroom=1, ljdirect=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # least jumping from each start (2026-12-27, Build's -Dfromstart; the benchmark's): alone; with the posterior, the
-    # dip-slip cap, free bends, pruned (not written, still followed: prune_exact); selectall and a small budget; minper 3
-    # and a tighter turn; no global checks; and at the benchmark's settings on four regions
-    ('empirical, from each start, room', 'wellington', dict(prob='empirical', fromstart=1, landroom=1)),
-    ('empirical, posterior, from each start, dip-slip cap 15, bends within the mapping error free, pruned at 0.01, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, fromstart=1, landroom=1, dscap=15.0, bendtol='mapping', pfloor=0.01, minper=1, thr=0.01)),
-    ('empirical, from each start, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', fromstart=1, landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01)),
-    ('empirical, from each start, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, landroom=1, minper=3, turn=110.0, thr=0.01)),
-    ('empirical, from each start, no global checks', 'wellington', dict(prob='empirical', fromstart=1, landroom=1, glob=0)),
-    ('benchmark: from each start (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'wellington', dict(prob='empirical', post=1, fromstart=1, landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0)),
-    ('west coast benchmark: from each start (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'westcoast', dict(prob='empirical', post=1, fromstart=1, landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0)),
-    ('lower NI benchmark: from each start (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, from each start, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # (2026-12-28) least jumping from each start, trace or 3D (Build's -Dfsorder=trace_or_3d, the user's): D's nine cases again
-    ('empirical, from each start, trace or 3D, room', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1)),
-    ('empirical, posterior, from each start, trace or 3D, dip-slip cap 15, bends within the mapping error free, pruned at 0.01, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=0.01, minper=1, thr=0.01)),
-    ('empirical, from each start, trace or 3D, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01)),
-    ('empirical, from each start, trace or 3D, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, minper=3, turn=110.0, thr=0.01)),
-    ('empirical, from each start, trace or 3D, no global checks', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, glob=0)),
-    ('benchmark settings: from each start, trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0)),
-    ('west coast benchmark settings: from each start, trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0)),
-    ('lower NI benchmark settings: from each start, trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, from each start, trace or 3D, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0)),
-    # (2026-12-29) the jump budget and the candidates' reach on the traces or in 3D (Build's -Dbudgetby=trace_or_3d, the
-    # user's): the reach binding (dist 15, no budget; dist 8), the budget binding (cumjump 8, 12; 30 on the west coast,
-    # where Alpine dips), and the benchmark's settings on four regions
-    ('empirical, from each start, trace or 3D, budget and reach trace or 3D, room', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, budgetby='trace_or_3d')),
-    ('empirical, from each start, trace or 3D, budget and reach trace or 3D, dist 8, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, dist=8.0, thr=0.01, budgetby='trace_or_3d')),
-    ('empirical, from each start, trace or 3D, budget and reach trace or 3D, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01, budgetby='trace_or_3d')),
-    ('empirical, from each start, trace or 3D, budget and reach trace or 3D, selectall, dist 15, cumjump 12, minper 1', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, cumjump=12.0, minper=1, thr=0.01, budgetby='trace_or_3d')),
-    ('west coast empirical, posterior, from each start, trace or 3D, budget and reach trace or 3D, selectall, dist 30, cumjump 30, kagan 90, pruned at 1e-6', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, dist=30.0, cumjump=30.0, kagan=90.0, thr=0, pfloor=1e-6, budgetby='trace_or_3d')),
-    ('benchmark settings: from each start, trace or 3D, budget and reach trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
-    ('west coast benchmark settings: from each start, trace or 3D, budget and reach trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
-    ('lower NI benchmark settings: from each start, trace or 3D, budget and reach trace or 3D (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
-    ('kaikoura empirical, posterior, from each start, trace or 3D, budget and reach trace or 3D, dip-slip cap 15, bends within the mapping error free, pruned at 1e-4, selectall (dist 100, cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
-    # (2026-12-29) pooled minima (Build's -Dfspool, the user's): each least over both searches' routes. The trace-or-3D
-    # cases again, and the benchmark's settings (budget and reach on the traces or in 3D) on four regions
-    ('pooled minima: empirical, from each start, trace or 3D, room', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, fspool=1)),
-    ('pooled minima: empirical, posterior, from each start, trace or 3D, dip-slip cap 15, bends within the mapping error free, pruned at 0.01, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=0.01, minper=1, thr=0.01, fspool=1)),
-    ('pooled minima: empirical, from each start, trace or 3D, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01, fspool=1)),
-    ('pooled minima: empirical, from each start, trace or 3D, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, minper=3, turn=110.0, thr=0.01, fspool=1)),
-    ('pooled minima: empirical, from each start, trace or 3D, budget and reach trace or 3D, dist 8, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, dist=8.0, thr=0.01, budgetby='trace_or_3d', fspool=1)),
-    ('pooled minima: benchmark settings (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0, budget and reach trace or 3D)', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1)),
-    ('pooled minima: west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1)),
-    ('pooled minima: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1)),
-    ('pooled minima: kaikoura benchmark settings, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1)),
-    # (2026-12-30) the most P (Build's -Dfspmax, the user's): the pooled cases again with it
-    ('most P: empirical, from each start, trace or 3D, room', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, fspool=1, fspmax=1)),
-    ('most P: empirical, posterior, from each start, trace or 3D, dip-slip cap 15, bends within the mapping error free, pruned at 0.01, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=0.01, minper=1, thr=0.01, fspool=1, fspmax=1)),
-    ('most P: empirical, from each start, trace or 3D, selectall, cumjump 8, kagan 90', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01, fspool=1, fspmax=1)),
-    ('most P: empirical, from each start, trace or 3D, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, minper=3, turn=110.0, thr=0.01, fspool=1, fspmax=1)),
-    ('most P: empirical, from each start, trace or 3D, budget and reach trace or 3D, dist 8, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, dist=8.0, thr=0.01, budgetby='trace_or_3d', fspool=1, fspmax=1)),
-    ('most P: benchmark settings (posterior, dip-slip cap 15, free bends, pruned at 1e-8, selectall, dist 100, cumjump 100, kagan 90, thr 0, budget and reach trace or 3D)', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1)),
-    ('most P: west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1)),
-    ('most P: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1)),
-    ('most P: kaikoura benchmark settings, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1)),
-    # (2026-12-29) the survey's records (Build's -Dsurvey, survey.py): the ruptures they rebuild are the build's
-    # (2026-12-30, the user's) the walk check (Build's -Dwalkcheck: each step along a fault section passes the turn and
-    # Kagan checks and the stress test, model 1 or both models) and landings from a jump (-Djumpland: a crossing within the
-    # tolerance on the traces or in 3D is a walk, never compared, without landing room; the start's walk sets the leasts
-    # and the most P), alone and together, with and without the most P; 'model1' and both together at the benchmark's
-    # settings on every region
-    ('walk check model1: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1')),
-    ('walk check both: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='both')),
-    ('landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, jumpland=1)),
-    ('walk check model1, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
-    ('walk check both, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='both', jumpland=1)),
-    ('walk check model1, landings from a jump: benchmark settings without the most P', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, walkcheck='model1', jumpland=1)),
-    ('walk check model1, landings from a jump: empirical, from each start, trace or 3D, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, minper=3, turn=110.0, thr=0.01, fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
-    ('walk check both, landings from a jump: empirical, from each start, trace or 3D, selectall, cumjump 8, kagan 90, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01, fspool=1, fspmax=1, walkcheck='both', jumpland=1)),
-    ('walk check both, landings from a jump: empirical, from each start, trace, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace', landroom=1, thr=0.01, walkcheck='both', jumpland=1)),
-    ('landings from a jump: empirical, from each start, trace or 3D, own minima, minper 1', 'wellington', dict(prob='empirical', fromstart=1, fsorder='trace_or_3d', landroom=1, minper=1, jumpland=1)),
-    ('walk check model1, landings from a jump: west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
-    ('walk check model1, landings from a jump: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
-    ('walk check model1, landings from a jump: lower NI benchmark settings without the most P', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, walkcheck='model1', jumpland=1)),
-    ('walk check model1, landings from a jump: kaikoura benchmark settings, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
-    # (2026-12-30, the user's) Pareto (Build's -Dfsorder=pareto): one search from each start, best-first by P, a landing
-    # refused where one route followed before beats it (at least its P, no more trace or 3D jump, better on one); alone,
-    # with the walk check and landings from a jump (the user's configuration, on every region), and the trace_or_3d cases'
-    # variations
-    ('Pareto: empirical, from each start, room', 'wellington', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1)),
-    ('Pareto: empirical, posterior, dip-slip cap 15, bends within the mapping error free, pruned at 0.01, minper 1, thr 0.01', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=0.01, minper=1, thr=0.01)),
-    ('Pareto: empirical, selectall, cumjump 8, kagan 90, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1, selectall=1, cumjump=8.0, kagan=90.0, thr=0.01)),
-    ('Pareto: empirical, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1, minper=3, turn=110.0, thr=0.01)),
-    ('Pareto: empirical, budget and reach trace or 3D, dist 8, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1, dist=8.0, thr=0.01, budgetby='trace_or_3d')),
-    ('Pareto: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d')),
-    ('Pareto, walk check model1: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1')),
-    ('Pareto, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', jumpland=1)),
-    ('Pareto, walk check model1, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
-    ('Pareto, walk check both, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='both', jumpland=1)),
-    ('Pareto, walk check model1, landings from a jump: empirical, minper 3, turn 110, thr 0.01', 'wellington', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1, minper=3, turn=110.0, thr=0.01, walkcheck='model1', jumpland=1)),
-    ('Pareto, walk check model1, landings from a jump: west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
-    ('Pareto, walk check model1, landings from a jump: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-8, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check both, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='both', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
     ('Pareto, walk check model1, landings from a jump: kaikoura benchmark settings, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
-    # (2026-12-31) Raukumara (the 15 fault sections within 30 km of Raukumara 25, whose two 0.93 km subsections' 2 km patches
-    # overlap each other's centres: the walk check's step between them is not stress-tested)
-    ('walk check model1, landings from a jump: raukumara benchmark settings, pruned at 1e-4', 'raukumara', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', fspool=1, fspmax=1, walkcheck='model1', jumpland=1)),
     ('Pareto, walk check model1, landings from a jump: raukumara benchmark settings, pruned at 1e-4', 'raukumara', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
-    ('Pareto, walk check both: raukumara benchmark settings, pruned at 1e-4', 'raukumara', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='both')),
-    ('Pareto, walk check model1, landings from a jump: raukumara, minper 1, thr 0.01', 'raukumara', dict(prob='empirical', fromstart=1, fsorder='pareto', landroom=1, minper=1, thr=0.01, walkcheck='model1', jumpland=1)),
-    ('survey records: pooled minima, benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-8, cumjump=100.0, fspool=1, survey=1)),
-    ('survey records: most P, benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-8, cumjump=100.0, fspool=1, fspmax=1, survey=1)),
-    ('survey records: most P, lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-8, cumjump=100.0, fspool=1, fspmax=1, survey=1)),
-    ('survey records: own minima, west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-8, cumjump=100.0, survey=1)),
-    ('survey records: pooled minima, kaikoura, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='trace_or_3d', landroom=1, dscap=15.0, bendtol='mapping', selectall=1, dist=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', pfloor=1e-4, cumjump=50.0, fspool=1, survey=1)),
-    ('lower NI default', 'lowerNI', {}),
-    ('lower NI thr 0.01', 'lowerNI', dict(thr=0.01)),
-    ('lower NI kagan 90, thr 0.03', 'lowerNI', dict(kagan=90.0, thr=0.03)),
-    ('lower NI closest', 'lowerNI', dict(connection='closest')),
-    ('lower NI dist 21, cumjump 21, thr 0.01', 'lowerNI', dict(dist=21.0, cumjump=21.0, thr=0.01)),
-    ('lower NI dist 21, cumjump 8, thr 0.01', 'lowerNI', dict(dist=21.0, cumjump=8.0, thr=0.01)),
-    ('lower NI notebook (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
-    ('lower NI shear-or-unclamping, thr 0.03 (dist 21, cumjump 21, kagan 90)', 'lowerNI', dict(dist=21.0, cumjump=21.0, kagan=90.0, rule='shear_or_unclamping', thr=0.03)),
-    ('lower NI minimum (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(landing='minimum', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
-    ('lower NI minimum, shear-or-unclamping, thr 0.03 (dist 21, cumjump 21, kagan 90)', 'lowerNI', dict(landing='minimum', dist=21.0, cumjump=21.0, kagan=90.0, rule='shear_or_unclamping', thr=0.03)),
-    # Kaikoura (2026-12-08): Papatea -> Fidget and Leader: South -> Central are the 387k set's only landings with both
-    # directions open and different receivers under 'minimum' (Papatea -> Fidget the one where the directions' outcomes differ)
-    ('kaikoura notebook (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0)', 'kaikoura', dict(dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0)),
-    ('kaikoura minimum (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0)', 'kaikoura', dict(landing='minimum', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0)),
-    ('kaikoura minimum, thr 0.01', 'kaikoura', dict(landing='minimum', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
-    ('kaikoura minimum, beststress, thr 0.01', 'kaikoura', dict(landing='minimum', connection='beststress', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
-    ('kaikoura minimum, shear-or-unclamping, thr 0.03', 'kaikoura', dict(landing='minimum', rule='shear_or_unclamping', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.03)),
-    ('kaikoura minimum, shear-or-unclamping, thr 0', 'kaikoura', dict(landing='minimum', rule='shear_or_unclamping', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0)),
-    # cff_01 (2026-12-10): dCFF at the most favourable friction of the sweep, the same in both models
-    ('cff_01, thr 0', 'wellington', dict(rule='cff_01', thr=0.0)),
-    ('cff_01, thr 0.03', 'wellington', dict(rule='cff_01', thr=0.03)),
-    ('cff_01, minper 1, thr 0', 'wellington', dict(rule='cff_01', minper=1, thr=0.0)),           # one-subsection faults: no model 2
-    ('cff_01, closest, minper 1, thr 0', 'wellington', dict(rule='cff_01', connection='closest', minper=1, thr=0.0)),   # pass/fail only
-    ('cff_01, mumax 0.8, thr 0.01', 'wellington', dict(rule='cff_01', mumax=0.8, thr=0.01)),
-    ('cff_01, closest, thr 0', 'wellington', dict(rule='cff_01', connection='closest', thr=0.0)),
-    ('cff_01, beststress, thr 0.01', 'wellington', dict(rule='cff_01', connection='beststress', thr=0.01)),
-    ('cff_01, minimum, thr 0', 'wellington', dict(rule='cff_01', landing='minimum', thr=0.0)),
-    ('lower NI cff_01 (dist 21, cumjump 21, kagan 90, thr 0)', 'lowerNI', dict(rule='cff_01', dist=21.0, cumjump=21.0, kagan=90.0, thr=0.0)),
-    ('kaikoura cff_01, selectall (dist 100, cumjump 50, thr 0)', 'kaikoura', dict(rule='cff_01', selectall=1, dist=100.0, cumjump=50.0, taper=0.8, kagan=90.0, thr=0.0)),
-    ('kaikoura cff_01, minimum (dist 21, cumjump 21, thr 0)', 'kaikoura', dict(rule='cff_01', landing='minimum', dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.0)),
-    ('kaikoura cff_01, selectall (dist 100, cumjump 50, thr 0.1)', 'kaikoura', dict(rule='cff_01', selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0.1)),
-    # selectall (-Dselectall=true; 2026-12-10: a fixed rule of the notebook)
-    ('selectall, cumjump 5, thr 0.01', 'wellington', dict(selectall=1, cumjump=5.0, thr=0.01)),
-    ('selectall, cumjump 1.5, thr 0.01', 'wellington', dict(selectall=1, cumjump=1.5, thr=0.01)),
-    ('selectall, cumjump 5, beststress, thr 0.01', 'wellington', dict(selectall=1, cumjump=5.0, connection='beststress', thr=0.01)),
-    # larger radii (2026-12-18, the width rule's cases without it): the trace distances depart most from the 3D ones there
-    ('dist 30, thr 0.01', 'wellington', dict(dist=30.0, thr=0.01)),
-    ('dist 30, closest, thr 0.01', 'wellington', dict(dist=30.0, connection='closest', thr=0.01)),
-    ('dist 30, beststress, thr 0.01', 'wellington', dict(dist=30.0, connection='beststress', thr=0.01)),
-    ('dist 30, all, thr 0.03', 'wellington', dict(dist=30.0, connection='all', thr=0.03)),
-    ('selectall, cumjump 12, dist 30, thr 0.01', 'wellington', dict(selectall=1, cumjump=12.0, dist=30.0, thr=0.01)),
-    ('selectall, beststress, cumjump 30, dist 30, thr 0.01', 'wellington', dict(selectall=1, connection='beststress', cumjump=30.0, dist=30.0, thr=0.01)),
-    ('cff_01, selectall, dist 50, kagan 90, thr 0.1', 'wellington', dict(rule='cff_01', selectall=1, dist=50.0, kagan=90.0, thr=0.1)),
-    ('lower NI cff_01, selectall (cumjump 30, dist 50, kagan 90, thr 0)', 'lowerNI', dict(rule='cff_01', selectall=1, cumjump=30.0, dist=50.0, kagan=90.0, thr=0.0)),
-    ('kaikoura closest (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(connection='closest', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
-    ('kaikoura beststress (dist 50, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(connection='beststress', dist=50.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
-    ('lower NI empirical, posterior, selectall (dist 50, cumjump 50, kagan 90, thr 0)', 'lowerNI', dict(prob='empirical', post=1, selectall=1, dist=50.0, cumjump=50.0, kagan=90.0, thr=0)),
-    ('lower NI selectall (dist 21, cumjump 21, taper 0.8, kagan 90, thr 0.01)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=21.0, taper=0.8, kagan=90.0, thr=0.01)),
-    # the running-length rule (2026-12-19): a jump no farther in 3D than the rupture's along-strike length so far
-    ('running length, selectall, cumjump 30, thr 0.01', 'wellington', dict(runlen=1, selectall=1, cumjump=30.0, thr=0.01)),
-    ('running length, cumjump 12, thr 0.01', 'wellington', dict(runlen=1, cumjump=12.0, thr=0.01)),
-    ('running length, minper 1, selectall, cumjump 30, thr 0.01', 'wellington', dict(runlen=1, minper=1, selectall=1, cumjump=30.0, thr=0.01)),
-    ('running length, beststress, selectall, cumjump 30, thr 0.01', 'wellington', dict(runlen=1, connection='beststress', selectall=1, cumjump=30.0, thr=0.01)),
-    ('running length, closest, cumjump 30, thr 0.01', 'wellington', dict(runlen=1, connection='closest', cumjump=30.0, thr=0.01)),
-    ('running length, all, cumjump 20', 'wellington', dict(runlen=1, connection='all', cumjump=20.0)),
-    ('running length, empirical, selectall, cumjump 30, kagan 90, thr 0.01', 'wellington', dict(runlen=1, prob='empirical', selectall=1, cumjump=30.0, kagan=90.0, thr=0.01)),
-    ('lower NI empirical, posterior, selectall, running length (cumjump 50, kagan 90, thr 0)', 'lowerNI', dict(runlen=1, prob='empirical', post=1, selectall=1, cumjump=50.0, kagan=90.0, thr=0)),
-    ('kaikoura empirical, posterior, selectall, running length (cumjump 50, kagan 90, thr 0)', 'kaikoura', dict(runlen=1, prob='empirical', post=1, selectall=1, cumjump=50.0, kagan=90.0, thr=0)),
-    ('running length (whole rupture), selectall, cumjump 30, thr 0.01', 'wellington', dict(runlen=2, selectall=1, cumjump=30.0, thr=0.01)),
-    ('running length (whole rupture), closest, cumjump 30, thr 0.01', 'wellington', dict(runlen=2, connection='closest', cumjump=30.0, thr=0.01)),
-    ('lower NI empirical, posterior, selectall, running length (whole rupture, cumjump 50, kagan 90, thr 0)', 'lowerNI', dict(runlen=2, prob='empirical', post=1, selectall=1, cumjump=50.0, kagan=90.0, thr=0)),
-    ('lower NI selectall, cumjump 8 (dist 21, shear-or-unclamping, thr 0)', 'lowerNI', dict(selectall=1, dist=21.0, cumjump=8.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
-    ('kaikoura notebook 2026-12-10 (selectall, dist 100, cumjump 50, shear-or-unclamping, thr 0)', 'kaikoura', dict(selectall=1, dist=100.0, cumjump=50.0, taper=0.8, kagan=90.0, rule='shear_or_unclamping', thr=0.0)),
-    # the stress test's slip (2026-12-21, -Dslip=area): each model's sources by the average slip of a rupture of their
-    # area. At thr 0 the test's outcomes are the unit slip's, and only the ranking across departures can differ; each
-    # connection rule and stress test, the taper, 'minimum', and the notebook's settings
-    ('slip area', 'wellington', dict(slip='area')),
-    ('slip area, thr 0', 'wellington', dict(slip='area', thr=0.0)),
-    ('slip area, thr 0.001', 'wellington', dict(slip='area', thr=0.001)),
-    ('slip area, taper 0.8, thr 0.001', 'wellington', dict(slip='area', taper=0.8, thr=0.001)),
-    ('slip area, taper 0.8, thr 0.03', 'wellington', dict(slip='area', taper=0.8, thr=0.03)),
-    ('slip area, beststress, thr 0.001', 'wellington', dict(slip='area', connection='beststress', thr=0.001)),
-    ('slip area, closest, thr 0.03', 'wellington', dict(slip='area', connection='closest', thr=0.03)),
-    ('slip area, all, thr 0.03', 'wellington', dict(slip='area', connection='all', thr=0.03)),
-    ('slip area, shear-or-unclamping, thr 0.03', 'wellington', dict(slip='area', rule='shear_or_unclamping', thr=0.03)),
-    ('slip area, cff_01, thr 0.03', 'wellington', dict(slip='area', rule='cff_01', thr=0.03)),
-    ('slip area, minimum, thr 0.001', 'wellington', dict(slip='area', landing='minimum', thr=0.001)),
-    ('slip area, empirical, posterior, selectall, cumjump 30, dist 30, kagan 90, taper 0.8, thr 0.001', 'wellington',
-     dict(slip='area', prob='empirical', post=1, selectall=1, cumjump=30.0, dist=30.0, kagan=90.0, taper=0.8, thr=0.001)),
-    ('slip area, edge midpoints, thr 0.001', 'wellington', dict(slip='area', jpts='edge_midpoints', thr=0.001)),
-    ('lower NI slip area, empirical, posterior, selectall (dist 50, cumjump 50, kagan 90, thr 0.001)', 'lowerNI',
-     dict(slip='area', prob='empirical', post=1, selectall=1, dist=50.0, cumjump=50.0, kagan=90.0, thr=0.001)),
-    ('kaikoura slip area, empirical, posterior, selectall (dist 100, cumjump 50, kagan 90, taper 0.8, thr 0.001)', 'kaikoura',
-     dict(slip='area', prob='empirical', post=1, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, taper=0.8, thr=0.001)),
-    ('kaikoura slip area, minimum (dist 21, cumjump 21, kagan 90, thr 0.01)', 'kaikoura',
-     dict(slip='area', landing='minimum', dist=21.0, cumjump=21.0, kagan=90.0, thr=0.01)),
+    # (2026-12-31) the benchmark's settings varied: the stress threshold, the minimum per fault, the turn, Kagan and jump-path
+    # limits, the budget and the reach (a small budget; a reach below the budget), the mapping tolerance, the floor, the
+    # dip-slip cap (tight; and 22.85 and 16.75 km, where near.csv's quick estimate would decide wrongly: Wharekauhau), the
+    # walk check with both models; in each region
+    ('benchmark rules: thr 0.01, minper 3, turn 110', 'wellington', _live(thr=0.01, minper=3, turn=110.0)),
+    ('benchmark rules: pruned at 0.01, minper 1, thr 0.01', 'wellington', _live(pfloor=0.01, minper=1, thr=0.01)),
+    ('benchmark rules, walk check both: pruned at 0.01, minper 1, thr 0.01', 'wellington', _live(walkcheck='both', pfloor=0.01, minper=1, thr=0.01)),
+    ('benchmark rules, walk check both: cumjump 8, thr 0.01', 'wellington', _live(walkcheck='both', cumjump=8.0, thr=0.01, pfloor=None)),
+    ('benchmark rules: cumjump 1.5, thr 0.01', 'wellington', _live(cumjump=1.5, thr=0.01, pfloor=None)),
+    ('benchmark rules: dist 21, cumjump 21, thr 0.01', 'wellington', _live(dist=21.0, cumjump=21.0, thr=0.01, pfloor=None)),
+    ('benchmark rules: dist 8, cumjump 30, thr 0.01', 'wellington', _live(dist=8.0, cumjump=30.0, thr=0.01, pfloor=None)),
+    ('benchmark rules: kagan 60, thr 0.01', 'wellington', _live(kagan=60.0, thr=0.01)),
+    ('benchmark rules: kagan 180, thr 0.01', 'wellington', _live(kagan=180.0, thr=0.01)),
+    ('benchmark rules: turn 90, thr 0.01', 'wellington', _live(turn=90.0, thr=0.01)),
+    ('benchmark rules: maxpath 60, turn 100, thr 0.01', 'wellington', _live(maxpath=60.0, turn=100.0, thr=0.01)),
+    ('benchmark rules: maxpath 135, thr 0.01', 'wellington', _live(maxpath=135.0, thr=0.01)),
+    ('benchmark rules: tol 1.0, maxpath 45, thr 0.01', 'wellington', _live(tol=1.0, maxpath=45.0, thr=0.01, pfloor=None)),
+    ('benchmark rules: tol 0, thr 0.01', 'wellington', _live(tol=0.0, thr=0.01)),
+    ('benchmark rules: thr 0.1', 'wellington', _live(thr=0.1, pfloor=None)),
+    ('benchmark rules: dip-slip cap 3, pruned at 0.01, minper 1, thr 0.01', 'wellington', _live(dscap=3.0, pfloor=0.01, minper=1, thr=0.01)),
+    ('benchmark rules: dip-slip cap 22.85, dist 30, cumjump 30, thr 0.01', 'wellington', _live(dscap=22.85, dist=30.0, cumjump=30.0, thr=0.01, pfloor=None)),
+    ('benchmark rules: dip-slip cap 16.75, dist 30, cumjump 30, thr 0.01', 'wellington', _live(dscap=16.75, dist=30.0, cumjump=30.0, thr=0.01, pfloor=None)),
+    ('kaikoura benchmark rules (dist 21, cumjump 10)', 'kaikoura', _live(dist=21.0, cumjump=10.0, pfloor=None)),
+    ('kaikoura benchmark rules, walk check both: cumjump 50, pruned at 1e-4, thr 0.01', 'kaikoura', _live(walkcheck='both', cumjump=50.0, pfloor=1e-4, thr=0.01)),
+    ('lower NI benchmark rules (dist 21, cumjump 21, thr 0.01)', 'lowerNI', _live(dist=21.0, cumjump=21.0, thr=0.01)),
+    ('lower NI benchmark rules: dip-slip cap 8 (dist 21, cumjump 21)', 'lowerNI', _live(dscap=8.0, dist=21.0, cumjump=21.0)),
+    ('lower NI benchmark rules, walk check both: pruned at 1e-4, thr 0.01', 'lowerNI', _live(walkcheck='both', pfloor=1e-4, thr=0.01)),
+    ('west coast benchmark rules: minper 3, thr 0.01 (dist 21, cumjump 21)', 'westcoast', _live(minper=3, thr=0.01, dist=21.0, cumjump=21.0, pfloor=None)),
+    ('west coast benchmark rules, walk check both: thr 0.01', 'westcoast', _live(walkcheck='both', thr=0.01, pfloor=None)),
+    ('raukumara benchmark rules: minper 1, thr 0.01', 'raukumara', _live(minper=1, thr=0.01, pfloor=None)),
 ]
 
 
@@ -668,12 +365,14 @@ def compare(java, ref):
                 if nbad2:
                     problems.append(f'empirical exposures: {nbad2} of {len(jr)} ruptures\' differ from the reference\'s best path\'s')
     # the stored path (2026-12-09): each set is stored by a path with its smallest total jump, as the reference walks them
-    # (the unused order-of-travel lines here before checked nothing)
-    best = getattr(ref, 'best', None)
+    # (the unused order-of-travel lines here before checked nothing); under the empirical P (2026-12-31), by a path with
+    # its highest P (within the reference's PATH_P_TOL of it: Build tabulates ln f)
+    emp = ref.connection == 'bestpair' and getattr(ref, 'pemp', False)
+    best = getattr(ref, 'bestp', None) if emp else getattr(ref, 'best', None)
     if best is not None and a == b:
         wrong = sum(1 for x in jr if tuple(int(v) for v in x) not in best[tuple(sorted(x))][1])
         if wrong:
-            problems.append(f'stored path: {wrong} ruptures not stored by a smallest-total-jump path')
+            problems.append(f'stored path: {wrong} ruptures not stored by a {"highest-P" if emp else "smallest-total-jump"} path')
     return problems, rc
 
 
@@ -706,7 +405,9 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
 def prune_exact(pruned, full, floor):
     """(2026-12-21) Build with -Dpfloor against the same Build without it: the ruptures must be exactly those with P above
     the floor, each with the same P and exposures (to the bit). Returns the problems and the number of ruptures whose
-    stored path differs (allowed: a set's least-jump path may be one cut at the floor, another of its paths then stored)."""
+    stored path differs (allowed: paths of the same P and exposures, a rupture walked either way, are stored by whichever
+    was written first; before 2026-12-31, when the path stored was the least-jump one, that path could be one cut at the
+    floor)."""
     import numpy as np
     (pr, pc), (fr, fc) = pruned, full
     problems = []
@@ -731,22 +432,6 @@ def prune_exact(pruned, full, floor):
     elif len(want) == len(fr):
         problems.append('pruning: nothing at or below the floor (the case tests nothing)')
     return problems, moved
-
-
-def survey_check(tmp, ruptures, jout, parent):
-    """(2026-12-29) Build's -Dsurvey records (survey.py) against the build itself: the ruptures they rebuild are its set
-    (each stored path's ends and length, the emitted and unique counts), each arrival kept meets a criterion and each
-    refused neither (under the most P, its P against the most P there too), its log's counts."""
-    import survey
-    path = os.path.join(tmp, 'survey.bin.gz')
-    if not os.path.isfile(path):
-        return ['survey: no records']
-    R = survey.read_records(path)
-    rb = survey.rebuild(R, parent)
-    fails, _ = survey.validate(R, rb, parent, survey.log_counts(jout), {'java.bin': survey.bin_of(ruptures, rb['z'])},
-                               lambda *_: None, equal=('java.bin',))
-    os.remove(path)
-    return ['survey: ' + f for f in fails]
 
 
 def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=None, ref_cache=None, stop_on_fail=False,
@@ -779,8 +464,6 @@ def run_cases(work, classes, jar, cases, log=print, stiff_cache=None, stiff_dir=
                 problems, rc = ['Build failed: ' + jout.strip().splitlines()[-1] if jout.strip() else 'Build failed'], {}
             else:
                 problems, rc = compare(java, ref)
-            if java is not None and cfg['survey']:   # (2026-12-29) -Dsurvey's records against this build
-                problems += survey_check(tmp, java[0], jout, Work(work, sf, stiff_dir).parent)
             pnote = ''
             if java is not None and cfg['pfloor']:   # (2026-12-21) and against the same Build without the floor
                 full, fout = java_build(work, sf, dict(cfg, pfloor=None), classes, jar, threads=threads, tmp=tmp, stiff_dir=stiff_dir, timeout=timeout)

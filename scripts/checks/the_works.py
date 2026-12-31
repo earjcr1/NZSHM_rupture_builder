@@ -5,15 +5,12 @@ part checks and when to run it.
 
 RUN_DIR: a built run (its settings name the caches and the fault sections). Parts, in order:
   geometry      test_geometry.py: exact geometry primitives; OpenSHA's edges, distances and pre-filter; Kagan angles
-  differential  differential.py: Build against the reference builder on small regions, ~100 settings (--quick: Wellington only)
-  mutation      mutation.py: deliberately broken Builds must each fail a differential case (~1 h; not with --quick)
+  differential  differential.py: Build against the reference builder on small regions, 32 settings of the notebook's rules
+                (--quick: Wellington only)
+  mutation      mutation.py: deliberately broken Builds must each fail a differential case (not with --quick)
   checkup       checkup.py RUN_DIR: the run's every rupture shape-checked, rules re-derived at every switch of a sample
                 (least jumping from each start: the search from every start of the sample; the notebook's and --quick:
                 those of 50 start subsections)
-  survey        survey.py RUN_DIR: odd decisions of least jumping from each start by trace or 3D, ranked for a person to
-                judge (fails only where Build's records of them disagree with the run; --quick: no reasons from the
-                reference for one-way ruptures). Not run (passes) on a run without Build's records: since 2026-12-31 the
-                notebook's Pareto rule and landings from a jump only make none
   audit         audit.py RUN_DIR: far sources and margins (--quick: margins only)
   principles    principles.py RUN_DIR: shared inputs and conventions, invariance of the stresses and of the geometry
                 caches and Build, known answers, spec against code (--quick: without part 3, Build's invariance)
@@ -59,7 +56,6 @@ def main():
          (['--quick'] if a.quick else [])),
         ('mutation', None if a.quick else [PY, 'mutation.py', st['work'], '--stiff', st['stiff']]),
         ('checkup', [PY, 'checkup.py', run] + (['--fs-starts', '50'] if a.quick else [])),
-        ('survey', [PY, 'survey.py', run] + (['--reasons', '0'] if a.quick else [])),
         ('audit', [PY, 'audit.py', run] + (['--skip-far'] if a.quick else [])),
         ('principles', [PY, 'principles.py', run] + (['--skip-build'] if a.quick else [])),
     ]
