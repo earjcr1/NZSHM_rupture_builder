@@ -443,12 +443,12 @@ def check_switches(ref, r, thr, plans=None, info=None, fs_only=None):
         okc = [(d, e) for d in ds for e in es if (j, e) in ref.cand.get((s, d), [])]
         if not okc:
             return 'landing not a candidate (distance, Kagan, jump path, pivot, turn, connection rule)', k, scores
-        # (2026-12-30) jump-only landings: a crossing within the tolerance on the traces or in 3D is a walk (no room
-        # needed; its stress test the walk check's, where there is one)
+        # (2026-12-30) jump-only landings: a crossing within the tolerance on the traces is a walk (no room needed; its
+        # stress test the walk check's, where there is one); 2027-01-01, the user's: not one within it in 3D only
         jl = getattr(ref, 'jump_land', False)
 
         def is_walk(d, e):
-            return jl and (ref.jump_m(s, d, j, e) == 0 or (bool(ref.fs_exact) and ref.jump3_m(s, j) == 0))
+            return jl and ref.jump_m(s, d, j, e) == 0
         if fs:   # least jumping from each start (2026-12-27): every crossing needs room on its landing (a jump's)
             okc = [(d, e) for d, e in okc if is_walk(d, e) or ref.lj_room(j, e)]
             if not okc:

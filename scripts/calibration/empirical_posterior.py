@@ -18,8 +18,8 @@ LAM_BEND is fitted to strike-slip bends alone; the notebook's DS_BEND_CHARGED c,
 for the whole model, the bend factor c f_BEND(sum A) + (1 - c) f_BEND(sum w A); 0.5 tried 2026-12-18 late). An oblique subsection's decay rates per km are its shares' weighted means
 of the strike-slip and dip-slip rates (2026-12-16, the user's choice); a jump's gap share takes LAM_GAP whatever the
 mechanism (2026-12-19, the user's choice; there are no dip-slip gap data, and from 2026-12-17 to 12-19 LAM_DS took a
-dip-slip jump's whole distance), its step share LAM_SS or LAM_DS by the strike-slip share. Mechanism changes are left to the Kagan
-limit. A path's P is
+dip-slip jump's whole distance), its step share LAM_SS or LAM_DS by the strike-slip share. Mechanism changes are not charged (and, from
+2027-01-01, not limited: MAX_KAGAN_DEG 180). A path's P is
 exp(-X_SS / LAM_SS - X_GAP / LAM_GAP - X_DS / LAM_DS - X_BEND / LAM_BEND), its exposures summed over its steps; its mean
 over the posterior below, f_SS(X_SS) f_GAP(X_GAP) f_DS(X_DS) f_BEND(X_BEND), f(X) = E[exp(-X / lambda)], exactly.
 

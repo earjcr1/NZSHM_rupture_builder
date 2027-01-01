@@ -233,9 +233,10 @@ class Reference:
         if walk_check != 'off' and not from_start:
             raise ValueError('walk_check: with from_start')
         self.walk_check = walk_check
-        # (2026-12-30, the user's: landings from a jump; Build's -Djumpland) a crossing within the tolerance on the traces or
-        # in 3D is a walk: followed at once, never compared, without landing room (its stress test the walk's under
-        # walk_check); the leasts and the most P are then set along the start's own walk too
+        # (2026-12-30, the user's: landings from a jump; Build's -Djumpland) a crossing within the tolerance on the traces
+        # is a walk (2027-01-01, the user's: not one within it in 3D only, where faults meet at depth: a landing, its 3D
+        # jump 0): followed at once, never compared, without landing room (its stress test the walk's under walk_check);
+        # the leasts and the most P are then set along the start's own walk too
         if jump_land and not from_start:
             raise ValueError('jump_land: with from_start')
         self.jump_land = bool(jump_land)
@@ -1052,12 +1053,12 @@ class Reference:
     def fs_crossings(self, path, dirs, vis, x, d, cum, pc, cum3=0):
         """Every crossing the rupture path (its last subsection x, direction d, where a switch is allowed) may take, as
         Build's fsCross: [(j, e, jump m on the traces, the exposures after it, the exact 3D jump m (trace_or_3d; else 0),
-        a walk (jump_land: within the tolerance on the traces or in 3D))]. The stress test once per receivers at this
+        a walk (jump_land: within the tolerance on the traces; 2027-01-01, not in 3D only))]. The stress test once per receivers at this
         departure (both directions share it where their receivers are the same), counted as Build counts it."""
         W, out, tested = self.W, [], {}
         cx = self.candx[(x, d)] if self.fs_exact else [0] * len(self.cand[(x, d)])
         for (j, e), dm, d3, x3 in zip(self.cand[(x, d)], self.candm[(x, d)], self.cand3[(x, d)], cx):
-            wk = self.jump_land and (dm == 0 or (bool(self.fs_exact) and x3 == 0))
+            wk = self.jump_land and dm == 0   # (2027-01-01, the user's: a contact in 3D only is a landing; before, a walk too)
             if W.parent[j] in vis or not self.run_ok(j, e) or (not wk and not self.lj_room(j, e)):
                 continue
             if not self.fits(cum, dm, x, cum3 + x3 if self.budget3d else None) or not self.reach_ok(path, d3) \

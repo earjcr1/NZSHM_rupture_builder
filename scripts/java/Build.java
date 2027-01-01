@@ -371,7 +371,8 @@ public class Build {
   static final double WC_NEAR_KM = 1.0;
   static boolean[] wcNear;
   // -Djumpland (2026-12-30, the user's: landings are landings from a jump): a crossing within the tolerance on the traces
-  // or in 3D (a junction) is a walk: followed at once (after the departure's other crossings are queued), never compared
+  // (a junction) is a walk (2027-01-01, the user's: not one within it in 3D only, where faults meet at depth: that is a
+  // jump, a landing compared, with room and the landing's stress test, its 3D distance still 0; before, a walk too): followed at once (after the departure's other crossings are queued), never compared
   // by least jumping or the most P, and without landing room (MIN_PER_FAULT and no return still hold); its stress test the
   // walk's under -Dwalkcheck, else a landing's. The leasts and the most P are then set along the start's own walk too.
   // With -Dfromstart; not with -Dsurvey. JL_WALKS: the walks across junctions followed
@@ -591,7 +592,7 @@ public class Build {
     if ((WCHK || JUMPLAND) && !FROMSTART) throw new IllegalArgumentException("-Dwalkcheck and -Djumpland: with -Dfromstart");
     if (JUMPLAND && SURVEY != null) throw new IllegalArgumentException("-Djumpland: not with -Dsurvey (its records cannot show a walk across a junction)");
     if (WCHK) System.out.println("walk check (-Dwalkcheck="+WALKCHECK+"): every step along a fault section passes the turn and Kagan checks against every subsection so far and the stress test on the next subsection ("+(WALKCHECK.equals("both") ? "both models; model 1 alone from a one-subsection rupture" : "model 1")+"; not a step between subsections whose centroids lie within "+WC_NEAR_KM+" km, half the stiffness's 2 km patch)");
-    if (JUMPLAND) System.out.println("landings from a jump (-Djumpland): a crossing within "+Math.round(TOL*1000)+" m on the traces or in 3D is a walk, never compared, without landing room ("+(WCHK ? "the walk's stress test" : "a landing's stress test")+")");
+    if (JUMPLAND) System.out.println("landings from a jump (-Djumpland): a crossing within "+Math.round(TOL*1000)+" m on the traces is a walk (not one within it in 3D only: a landing), never compared, without landing room ("+(WCHK ? "the walk's stress test" : "a landing's stress test")+")");
     if (!BUDGET3D && !BUDGETBY.equals("trace")) throw new IllegalArgumentException("-Dbudgetby must be trace or trace_or_3d: "+BUDGETBY);
     if (BUDGET3D && !(FROMSTART && (FSEITHER || FSPARETO) && FSEXACT != null)) throw new IllegalArgumentException("-Dbudgetby=trace_or_3d: with -Dfromstart, -Dfsorder=trace_or_3d or pareto, and -Dfsexact (only there is the 3D jump tracked)");
     if (FROMSTART && FSPARETO && FSEXACT == null) throw new IllegalArgumentException("-Dfsorder=pareto: with -Dfsexact (the 3D jump)");
@@ -1534,7 +1535,7 @@ public class Build {
     void fsCross(PriorityQueue<Arr> pq, int s, int d, long kl) {
       fsStampV++; int[] cl = cand[s][d]; int[] wq = null; int nw = 0;   // (wq: -Djumpland's walks across junctions)
       for (int q=0; q<cl.length; q+=3) { int j = cl[q], e = cl[q+1]; long dm = candM[s][d][q/3];
-        boolean walk = JUMPLAND && (dm == 0 || (candX != null && candX[s][d][q/3] == 0));   // (-Djumpland: within the tolerance, a walk)
+        boolean walk = JUMPLAND && dm == 0;   // (-Djumpland: within the tolerance on the traces, a walk; 2027-01-01: not in 3D only)
         if (visitedParent[parent[j]] || !RUNOK[j][e] || (!walk && !ljRoom(j, e))) continue;
         if ((over(s, dm) && !(BUDGET3D && fsK3 + candX[s][d][q/3] <= CUMJUMP_M)) || !reachOK(s, d, q) || !globalOK(j, e, len)) continue;   // (-Dbudgetby=trace_or_3d: over on the traces and in 3D)
         boolean ok;

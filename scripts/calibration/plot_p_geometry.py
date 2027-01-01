@@ -208,11 +208,10 @@ def geometry(out):
     # 8. mechanism change
     ax = axs[7]; panel(ax, '8. Change of mechanism')
     trace(ax, [0, 5], [3, 3], rup='all'); trace(ax, [6.5, 10], [1, 4.5], mech='N', side=1); travel(ax, 1, 3.6)
-    jump(ax, (5, 3), (7.8, 2.4), MUTED)
-    ax.plot([6.0, 6.8], [2.35, 3.15], color='#B00000', lw=2.4, zorder=6); ax.plot([6.0, 6.8], [3.15, 2.35], color='#B00000', lw=2.4, zorder=6)
+    jump(ax, (5, 3), (7.8, 2.4), COL['lam_gap_km'])   # (2027-01-01) no Kagan limit: the switch is allowed, no longer crossed out
     label(ax, 2.5, 1.4, 'strike-slip', col=MUTED, ha='center', fontsize=9); label(ax, 9.9, 0.6, 'normal', col=MUTED, ha='right', fontsize=9)
-    caption(ax, [('not in P: no switch where the mechanisms', TXT, True), ('differ by more than 90° (Kagan angle, MAX_KAGAN_DEG)', TXT, True),
-                 ('Within it, the jump is charged by the departing', MUTED, False),
+    caption(ax, [('not in P, and not limited: the stress test', TXT, True), ('resolves shear in the landing\'s own rake', TXT, True),
+                 ('The jump is charged by the departing', MUTED, False),
                  ('subsection\'s w, and the turn as a bend: A / λ_BEND', MUTED, False)])
 
     # 9. a whole path

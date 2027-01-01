@@ -353,10 +353,11 @@ MUTANTS = [
     # room, its stress test, its fault left marked
     ('Landings from a jump: a walk across a junction queued and compared',
      'if (walk) { if (wq == null) wq = new int[cl.length/3]; wq[nw++] = q; continue; }', ''),
-    ('Landings from a jump: a walk only within the tolerance on the traces',
-     'boolean walk = JUMPLAND && (dm == 0 || (candX != null && candX[s][d][q/3] == 0));', 'boolean walk = JUMPLAND && dm == 0;'),
-    ('Landings from a jump: a walk only within the tolerance both on the traces and in 3D',
-     'boolean walk = JUMPLAND && (dm == 0 || (candX != null && candX[s][d][q/3] == 0));', 'boolean walk = JUMPLAND && dm == 0 && (candX == null || candX[s][d][q/3] == 0);'),
+    # (2027-01-01, the user's) a walk within the tolerance on the traces only: the mutant is the rule before (a contact in
+    # 3D only a walk too). The mutant 'a walk only within the tolerance both on the traces and in 3D' dropped: the 3D
+    # distance is never more than the traces' (every subsection reaches the surface), so it is the rule itself
+    ('Landings from a jump: a contact in 3D only a walk too',
+     'boolean walk = JUMPLAND && dm == 0;', 'boolean walk = JUMPLAND && (dm == 0 || (candX != null && candX[s][d][q/3] == 0));'),
     ('Landings from a jump: a walk across a junction needs room',
      'if (visitedParent[parent[j]] || !RUNOK[j][e] || (!walk && !ljRoom(j, e))) continue;', 'if (visitedParent[parent[j]] || !RUNOK[j][e] || !ljRoom(j, e)) continue;'),
     ('Landings from a jump: a walk across a junction tested as a landing',

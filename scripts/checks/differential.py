@@ -90,11 +90,11 @@ TEST_PLAM = (3.0, 9.0, 20.0, 6.0)
 # retired then (the relative and conserved P and their plans, least jumping by plans, the trace and trace-or-3D orders,
 # pooled minima, the most P, the free walk, the budget on the traces alone, 'minimum' receivers, 'area' slip, cff_01 and
 # shear-or-unclamping, edge midpoints, running lengths, no global checks, the taper, the survey) are in git history
-# before the thinning. LIVE: the benchmark's settings (TOTAL_JUMP_KM 100, reach 100 km, Kagan 90, threshold 0, floor
-# 1e-7, the notebook's P floor: its lowest cutoff, 2026-12-31; 1e-8 before); the other cases vary one or a few of the
+# before the thinning. LIVE: the benchmark's settings (TOTAL_JUMP_KM 100, reach 100 km, no Kagan limit (180; 2027-01-01, the
+# user's choice, 90 before), threshold 0, floor 1e-7, the notebook's P floor: its lowest cutoff, 2026-12-31; 1e-8 before); the other cases vary one or a few of the
 # notebook's numbers from it, as the retired cases did
 LIVE = dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7,
-            selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)
+            selectall=1, dist=100.0, cumjump=100.0, kagan=180.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)
 
 
 def _live(**kw):
@@ -103,14 +103,14 @@ def _live(**kw):
 
 # (name, subset, changes from DEFAULT)
 CASES = [
-    ('Pareto, walk check model1, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
-    ('Pareto, walk check both, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='both', jumpland=1)),
-    ('Pareto, walk check model1, landings from a jump: west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
-    ('Pareto, walk check model1, landings from a jump: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
-    ('Pareto, walk check model1, landings from a jump: kaikoura benchmark settings, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
-    ('Pareto, walk check model1, landings from a jump: raukumara benchmark settings, pruned at 1e-4', 'raukumara', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=100.0, kagan=90.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
-    # (2026-12-31) the benchmark's settings varied: the stress threshold, the minimum per fault, the turn, Kagan and jump-path
-    # limits, the budget and the reach (a small budget; a reach below the budget), the mapping tolerance, the floor, the
+    ('Pareto, walk check model1, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=180.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check both, landings from a jump: benchmark settings', 'wellington', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=180.0, thr=0, budgetby='trace_or_3d', walkcheck='both', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: west coast benchmark settings', 'westcoast', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=180.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: lower NI benchmark settings', 'lowerNI', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-7, selectall=1, dist=100.0, cumjump=100.0, kagan=180.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: kaikoura benchmark settings, cumjump 50, pruned at 1e-4', 'kaikoura', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=50.0, kagan=180.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    ('Pareto, walk check model1, landings from a jump: raukumara benchmark settings, pruned at 1e-4', 'raukumara', dict(prob='empirical', post=1, fromstart=1, fsorder='pareto', landroom=1, dscap=15.0, bendtol='mapping', pfloor=1e-4, selectall=1, dist=100.0, cumjump=100.0, kagan=180.0, thr=0, budgetby='trace_or_3d', walkcheck='model1', jumpland=1)),
+    # (2026-12-31) the benchmark's settings varied: the stress threshold, the minimum per fault, the turn, Kagan (hidden, off in LIVE:
+    # 60 and 90) and jump-path limits, the budget and the reach (a small budget; a reach below the budget), the mapping tolerance, the floor, the
     # dip-slip cap (tight; and 22.85 and 16.75 km, where near.csv's quick estimate would decide wrongly: Wharekauhau), the
     # walk check with both models; in each region
     ('benchmark rules: thr 0.01, minper 3, turn 110', 'wellington', _live(thr=0.01, minper=3, turn=110.0)),
@@ -121,7 +121,7 @@ CASES = [
     ('benchmark rules: dist 21, cumjump 21, thr 0.01', 'wellington', _live(dist=21.0, cumjump=21.0, thr=0.01, pfloor=None)),
     ('benchmark rules: dist 8, cumjump 30, thr 0.01', 'wellington', _live(dist=8.0, cumjump=30.0, thr=0.01, pfloor=None)),
     ('benchmark rules: kagan 60, thr 0.01', 'wellington', _live(kagan=60.0, thr=0.01)),
-    ('benchmark rules: kagan 180, thr 0.01', 'wellington', _live(kagan=180.0, thr=0.01)),
+    ('benchmark rules: kagan 90, thr 0.01', 'wellington', _live(kagan=90.0, thr=0.01)),   # (2027-01-01) the hidden limit at its old value; 180 is LIVE's
     ('benchmark rules: turn 90, thr 0.01', 'wellington', _live(turn=90.0, thr=0.01)),
     ('benchmark rules: maxpath 60, turn 100, thr 0.01', 'wellington', _live(maxpath=60.0, turn=100.0, thr=0.01)),
     ('benchmark rules: maxpath 135, thr 0.01', 'wellington', _live(maxpath=135.0, thr=0.01)),

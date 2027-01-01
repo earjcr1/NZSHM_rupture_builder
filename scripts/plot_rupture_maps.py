@@ -12,7 +12,9 @@ jumps dotted, the faults around, and the coastline. A jump is drawn trace point 
 between the closest points of the two traces): from the departing subsection's leading trace end to the landing
 subsection's trailing one, the ends of Build's jump tests. Its label is the jump as the build counted it, the closest
 approach of the two traces (trace_dist.csv, 0 within MAPPING_TOL_KM), which a side-by-side step's line can exceed.
-The path is the direction whose gap exposure Build stored (ruptures_all_pexp.bin), else as stored.
+The path is the direction whose gap exposure Build stored (ruptures_all_pexp.bin), else as stored. (2027-01-01) A
+fault section visited for one subsection takes the direction of travel that passes Build's jump tests (before, its
+trace's order, which could draw a landing Build refuses, doubling back).
 
     python plot_rupture_maps.py RUN GEOMETRY_CACHE FAULT_SECTIONS COASTLINE [--tol 0.15] [--label TEXT]"""
 import os, sys, math, json, csv, time, argparse
@@ -68,6 +70,9 @@ class Run:
         self.run = run
         W = Work(geom); self.W = W; self.par = W.parent; self.tfirst, self.tlast = W.traces()
         self.td = W.trace_dists(tol)
+        st = json.load(open(os.path.join(run, 'settings.json'))) if os.path.exists(os.path.join(run, 'settings.json')) else {}
+        self.tol = tol; self.max_turn = float(st.get('knobs', {}).get('MAX_TURN_DEG', 135.0))   # for the jump tests (dirs)
+        self.max_path = float(st.get('fixed_rules', {}).get('MAX_JUMP_PATH_DEG') or self.max_turn)
         self.buf = read_bin(os.path.join(run, 'ruptures_all.bin')); self.so = offsets(self.buf); n = len(self.so) - 1
         self.P = np.fromfile(os.path.join(run, 'ruptures_all_relp.bin'), dtype='>f8').astype(float)
         fe = os.path.join(run, 'ruptures_all_pexp.bin')
@@ -112,23 +117,52 @@ class Run:
         c = float(v @ p) / (nv * np_)
         return c * c if c > 0 else 0.0
 
-    def direction(self, path, k, step):
-        s = path[k]; m = k + step; W = self.W
-        if 0 <= m < len(path) and self.par[path[m]] == self.par[s]:
-            o = path[m]
-            if step < 0:
-                return 0 if o == W.prev[s] else 1 if o == W.next[s] else 0
-            return 0 if o == W.next[s] else 1 if o == W.prev[s] else 0
-        return 0
+    def passes(self, s, d, j, e):
+        """Build's jump tests on the traces (JUMP_POINTS 'upper_edge_ends'): from s's leading end (travel d) to j's trailing
+        end (travel e), the jump vector within MAX_JUMP_PATH_DEG of the pre-jump direction and 90 deg of the post-jump
+        one (both skipped within the mapping tolerance), and the post-jump direction within MAX_TURN_DEG of the pre-jump."""
+        ends = (self.tfirst, self.tlast)
+        pre = ends[1 - d][s] - ends[d][s]; post = ends[1 - e][j] - ends[e][j]; jv = ends[e][j] - ends[1 - d][s]
+        ang = lambda a, b: math.degrees(math.acos(max(-1.0, min(1.0, float(a @ b) / (math.hypot(*a) * math.hypot(*b)))))) \
+            if math.hypot(*a) > 0 and math.hypot(*b) > 0 else 0.0
+        if ang(post, pre) > self.max_turn:
+            return False
+        return math.hypot(*jv) <= self.tol or (ang(jv, pre) <= self.max_path and ang(jv, post) <= 90)
+
+    def dirs(self, path):
+        """Each subsection's direction of travel along the path: 0 in its trace's order, 1 against. A run of two or more
+        subsections on a fault section gives it; (2027-01-01) a run of one does not, and takes the direction that passes
+        Build's jump tests from the subsection before and to the one after (where both or neither do, the one whose
+        trailing end is nearer the previous subsection's leading end). Before, a run of one took the trace's order."""
+        par, W, n = self.par, self.W, len(path)
+        out = [None] * n
+        for k, s in enumerate(path):
+            if k + 1 < n and par[path[k + 1]] == par[s]:
+                out[k] = 0 if path[k + 1] == W.next[s] else 1
+            elif k > 0 and par[path[k - 1]] == par[s]:
+                out[k] = 0 if path[k - 1] == W.prev[s] else 1
+        ends = (self.tfirst, self.tlast)
+        for k, s in enumerate(path):
+            if out[k] is not None:
+                continue
+            ok = [e for e in (0, 1)
+                  if (k == 0 or self.passes(path[k - 1], out[k - 1], s, e))
+                  and (k == n - 1 or any(self.passes(s, e, path[k + 1], f) for f in ((0, 1) if out[k + 1] is None else (out[k + 1],))))]
+            if len(ok) == 1 or k == 0:
+                out[k] = ok[0] if ok else 0
+            else:
+                lead = ends[1 - out[k - 1]][path[k - 1]]
+                out[k] = min(ok or (0, 1), key=lambda e: math.hypot(*(ends[e][s] - lead)))
+        return out
 
     def jump_ends(self, path):
         """{(s, j): the jump's two trace points (lon, lat)} (2026-12-21): the departing subsection's leading trace end and
         the landing subsection's trailing one, as gshare takes them (the ends of Build's jump tests, on the traces)."""
-        out = {}
+        out, D = {}, self.dirs(path)
         for k in range(len(path) - 1):
             s, j = path[k], path[k + 1]
             if self.par[s] != self.par[j]:
-                d, e = self.direction(path, k, -1), self.direction(path, k + 1, +1)
+                d, e = D[k], D[k + 1]
                 out[(s, j)] = ((self.trace[s][-1], self.trace[s][0])[d], (self.trace[j][0], self.trace[j][-1])[e])
         return out
 
@@ -136,12 +170,11 @@ class Run:
         """The stored path, or reversed if that is the one whose gap exposure Build stored; its switches (d km, g, s, j)."""
         path = self.path(i); first = None
         for cand in (path, path[::-1]):
-            sw = []
+            sw, D = [], self.dirs(cand)
             for k in range(len(cand) - 1):
                 s, j = cand[k], cand[k + 1]
                 if self.par[s] != self.par[j]:
-                    sw.append((self.td[(s, j)] / 1000., self.gshare(s, self.direction(cand, k, -1), j,
-                                                                    self.direction(cand, k + 1, +1)), s, j))
+                    sw.append((self.td[(s, j)] / 1000., self.gshare(s, D[k], j, D[k + 1]), s, j))
             first = first or (cand, sw)
             if self.E is None or abs(sum(d * g for d, g, _, _ in sw) - self.E[i, 3]) <= 0.01:
                 return cand, sw

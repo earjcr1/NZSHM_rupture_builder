@@ -53,8 +53,8 @@ re-derived from the caches in `common.py` and `reference_build.py`.
    under `'pareto'`, 2026-12-31, its one search by P with the fronts). Under the walk check (`WALK_CHECK`, 2026-12-30),
    every step along a fault section of the sampled rupture passes the turn and Kagan checks against the rupture so far
    and the stress test (model 1 or both, as settings.json says; not between centroids within 1 km), and under landings
-   from a jump only (`JUMP_ONLY_LANDINGS` in settings.json) a crossing within the mapping tolerance on the traces or in
-   3D is a walk: no landing room, the walk check's stress test.
+   from a jump only (`JUMP_ONLY_LANDINGS` in settings.json) a crossing within the mapping tolerance on the traces is a
+   walk: no landing room, the walk check's stress test (2027-01-01: one within it in 3D only is a landing).
    Conversely, every rupture that search keeps with P above the run's floor must be in the build's set, for each start
    sampled. That search (pure Python; one pass per start under `'pareto'`, three under `'trace_or_3d'`, four with the most P; about 15 CPU-seconds
    a start on the whole model without the most P, about ten times that with it) is most of the checkup's time: `--fs-starts N` (2026-12-29) runs it only for the sampled ruptures of N of
@@ -160,15 +160,15 @@ subsection from 1 m of slip; the jump points on the upper edges; the turn and Ka
 far. The reference does each the same way (`fs_search` with `fs_order='pareto'`, `walk_step_ok`, `walk_stress`,
 `jump_land`, `fits` with the 3D total, `fs_crossings`).
 
-The 32 cases (`LIVE` in `differential.py`, the benchmark's settings: budget and reach 100 km, turn 135°, Kagan 90°,
-threshold 0, minper 2, floor 1e-7 (the notebook's P floor), cap 15 km, the walk check on model 1):
+The 32 cases (`LIVE` in `differential.py`, the benchmark's settings: budget and reach 100 km, turn 135°, no Kagan limit
+(180°, off: 2027-01-01), threshold 0, minper 2, floor 1e-7 (the notebook's P floor), cap 15 km, the walk check on model 1):
 - the benchmark's settings on Wellington (on model 1, and both models), the West Coast (Alpine dips, dense trace
   systems), the lower North Island, Kaikoura (budget 50 km, floor 1e-4: Papatea -> Fidget and Leader: South -> Central)
   and Raukumara (floor 1e-4; `subset_raukumara.txt`, the 15 fault sections within 30 km of Raukumara 25, whose two
   0.93 km subsections' 2 km patches overlap each other's centres);
 - on Wellington, the benchmark's settings with one or a few of the notebook's numbers moved: the threshold (0.01, 0.1
   MPa), minper (1, 3), the turn limit (110°, 90°, 100° with a 60° jump-path limit), the jump-path limit (135°; 45° with
-  a 1 km mapping tolerance), the Kagan limit (60°, 180°), the budget (8, 1.5 km), the reach below the budget (21 and 21,
+  a 1 km mapping tolerance), the Kagan limit, hidden and off in the benchmark (60°, 90°), the budget (8, 1.5 km), the reach below the budget (21 and 21,
   8 and 30 km), the mapping tolerance (0), the floor (0.01), the cap (3 km; and 22.85 and 16.75 km, where near.csv's
   distance and the exact one lie either side of the cap by more than √2 km, Wharekauhau and Aotea - Evans Bay, which
   catch a Build that trusts OpenSHA's quick estimates near the cap), and both models in the walk check;
@@ -279,6 +279,18 @@ action needed), then the detail. Each script exits with status 1 if it flags any
 FAILED.
 
 ## Last results
+
+**2027-01-02, the walk-rule benchmark `j100_c0_t135_k180_m2_e150_bestpair_pejbs15_par_wc1_jl_b3d_dc1e-06_1798799943`**
+(the Kagan limit off, hidden at 180°; a crossing within the mapping tolerance in 3D only a landing, walks on the traces
+only; otherwise as `..._1798712813`; x = 1e-6: 1,212,878 built, 240,436 kept).
+- The notebook's checkup flagged nothing (2,716 s: the thinning's checks 2,330 s, the switches 369 s), coverage included.
+- Build's heap pools' peaks summed to 1.9 GB, of 17.2 GB; the walk took 8 s; 9,093,602 routes were cut at the floor;
+  53,822 ruptures were found again by a more probable path.
+- Against the Kagan-180 run `..._1798779748` (the same but for 3D-only contacts as walks; 1,239,137 built): 1,212,784
+  of its ruptures above the floor are built here too, 94 only here. At 1e-6, 240,425 kept in both, 3,483 only there
+  (ΣP 9.56, 556 M8+), 11 only here.
+- Before it, on the same code: the differential's 32 cases agree (1,295 s; the walk mutant now makes a 3D-only contact a
+  walk again, 105 mutants). The mutation tests are to be rerun.
 
 **2027-01-01, the benchmark with the P floor derived and the most probable path stored, `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_par_wc1_jl_b3d_dc1e-06_1798712813`**
 (the P floor the lowest cutoff, 1e-7, Build pruning there; `SEEN_LOG2` retired; each rupture stored by its most probable
