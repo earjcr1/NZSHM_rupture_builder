@@ -176,9 +176,9 @@ The [appendix](#appendix-the-empirical-probability-in-figures) draws each situat
   - At 1e-7, 409,372 are kept: 65,497 of them M8 or more (largest 8.43), median total jump 21.1 km, the largest 103.3 km, the longest 771 km. The cost is 0.05 (0.001%).
   - At 1e-5, 136,204 are kept: 9,480 of them M8 or more (largest 8.36), median total jump 11.2 km, the largest 47.2 km, the longest 652 km. The cost is 2.12 (0.034%).
 
-The figure shows the benchmark's kept set (x = 1e-6) against the 1,212,878 ruptures built and the NZSHM22 411k set. The run folder's `mfd_max_drop_costs.png` adds the thinnings at 1e-7 and 1e-5.
+The figure shows the benchmark's kept set (x = 1e-6, bars) and the thinnings at 1e-7 and 1e-5 (lines), against the 1,212,878 ruptures built and the NZSHM22 411k set.
 
-![Ruptures per magnitude bin: the 100 km build's ruptures above the P floor, after the thinning by cost at MAX_DROP_COST 1e-6, and the NZSHM22 411k set](figures/mfd_final.png)
+![Ruptures per magnitude bin: the 100 km build's ruptures above the P floor, after the thinning by cost at MAX_DROP_COST 1e-7, 1e-6 and 1e-5, and the NZSHM22 411k set](figures/mfd_max_drop_costs.png)
 
 Example ruptures from the kept set (the run folder's `examples.png`, `scripts/plot_examples.py`): the one with the most faults (13, from Hope: Conway to Alpine: Caswell, 68 subsections), the one with the most subsections (72, on 12 fault sections from Te Rapa 2 along the Hope fault to Alpine: Jacksons to Kaniere), ruptures at the 99th, 90th, 75th and 50th percentiles of faults per rupture (9, 7, 5 and 4), and a random three-fault and two-fault rupture (`EXAMPLE_SEED`). Numbers give the order of travel, red arrows the fault switches (between subsection centres), and the brackets below each map the subsections on each fault.
 
@@ -225,7 +225,7 @@ Requirements:
   - `scalars_all.npz`: per built rupture, the total jump `R_m` (on the traces), `M`, on-fault length and faults;
   - `thinning.log`;
 - `max_drop_cost_1e-07/` and `max_drop_cost_1e-05/`: the thinning by cost at `COMPARE_DROP_COSTS`, each with its own `ruptures.bin`, `thinning.npz` and `thinning.log`, beside links to the build's files;
-- `counts.png`, `mfd_max_drop_costs.png`, `mfd_final.png` (the final set alone against the 411k set: the figure above), `jump_hist_max_drop_costs.png`, `jump_hist_single_max_drop_costs.png` and `examples.png`;
+- `counts.png`, `mfd_max_drop_costs.png` (the figure above), `mfd_final.png` (the final set alone against the 411k set), `jump_hist_max_drop_costs.png`, `jump_hist_single_max_drop_costs.png` and `examples.png`;
 - `p_hist_max_drop_costs.png`, the whole build by P and what each thinning leaves out, with `p_hist.npz` (the whole build's histogram of log10 P and its sums of P);
 - `cost_hist_max_drop_costs.png`, the whole build by the cost of leaving each rupture out in each thinning, with `cost_hist.npz` (its histograms and sums, and each thinning's kept ruptures in its order with their largest J to one kept before);
 - `lowest_p.png`, `largest_jumps.png` and `largest_total_jumps.png`, maps of the final set's extreme ruptures;
