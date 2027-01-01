@@ -190,12 +190,12 @@ file's account of them and of their runs, are in the git history (before this th
 1,371 s.)
 
 **`mutation.py GEOMETRY_CACHE --stiff STIFFNESS_CACHE`: would the differential tests catch a bug?** Build is broken on
-purpose in 119 ways, one at a time, and each broken copy must fail at least one of the differential's 32 cases. A
+purpose in 106 ways, one at a time, and each broken copy must fail at least one of the differential's 32 cases. A
 mutant that survives marks a rule the tests don't reach. The mutants: the search from each start (where crossings
 start, the room on a landing, the budget, the whole-rupture checks, the stress results' cache, the landing's exposures,
 the faults marked, the touching rule); the budget and the reach on the traces or in 3D; the exact 3D distances; the
 bends within the mapping error; the dip-slip cap; the Coulomb test (its two models, the friction step, the fast median,
-the sign test); the path kept for a set (the most probable, matched in the best-path pass by its total jump and P); the junctions, jump paths, jump points, turn limits and global checks;
+the sign test); the path kept for a set (the most probable, matched in the best-path pass by its total jump and P); the jump points, turn limits and global checks;
 the duplicates; the jumps on the traces; the empirical P (the strike-slip share, bends and turns, the dip-slip and gap
 exposures, the gap share, the length scales, the table, the stored exposures); the walk check; landings from a jump;
 and the Pareto rule (its comparisons, its order, its fronts, its floor). `--only TEXT`: those whose names contain it.
@@ -215,7 +215,7 @@ not marked, and ties refused. The account of the runs before the thinning is in 
 path stored (2026-12-31 late), the two mutants of the smallest-total-jump rule (the first path to arrive, the largest
 total jump), whose code the empirical P no longer runs, were replaced by three of the new rule (the first path to
 arrive, the smallest total jump, the path matched by its total jump alone), and the exposures mutant moved to the
-empirical P's own branch: 119. Their full run on the 32 cases is still to be made (see Last results).
+empirical P's own branch: 119. Their run on the 32 cases (2027-01-01) caught 106. The 13 survivors are equivalent under the notebook's fixed rules and were left out, their reasons beside them in `mutation.py`; with each, the whole model at the differential's benchmark settings built the same rupture sets, P's and counts as without (`dev/surv/full_mut13.py`). They were: near.csv's distance alone, and the exact distance read only near the cap, for the dip-slip cap (near.csv is exact since the geometry cache code-ed31ac61); model 2 dropping the first subsection (the prefix cache serves model 2's sums, so the mutant as written changes nothing); the junction's departing edge and the jump path from the trailing edge (the mid-depth edges' branch, while JUMP_POINTS is 'upper_edge_ends'); a junction counted 0 on the traces, and the candidate radius by the 3D distance or exclusive (with every upper depth 0 a junction's trace ends are within the tolerance, and under 'trace_or_3d' a pair is a candidate exactly when its 3D distance is within the radius); and the five of the dip-slip bends as a mixture (DS_BEND_CHARGED is 1). Now 106, all caught.
 
 When you add a rule to Build, add a mutant for it here and a differential case that catches it. A rule that acts only
 at rare geometry needs a region that has it: Kaikoura (2026-12-08) for landings with both directions open, Raukumara
@@ -295,7 +295,10 @@ path, so its total jump, which h(x) takes, is that path's; otherwise as `..._179
 - Build's heap pools' peaks summed to 1.7 GB, of 17.2 GB (9.4 GB with the floor at 1e-8 and `SEEN_LOG2` 28); the walk
   took 5 s; 3,533,758 routes were cut at the floor; 46,643 ruptures were found again by a more probable path.
 - Before it: the differential's 32 cases, with `LIVE`'s floor at 1e-7 and the reference's stored path the most probable,
-  agree (1,371 s). The mutation tests' 119 mutants on the 32 cases: not yet run.
+  agree (1,371 s).
+- After it, the mutation tests' 119 mutants on the 32 cases: 106 caught, 13 survived (29,642 s; 209 to 4,972 s a mutant,
+  a survivor facing all 32 cases). All 13 are equivalent under the fixed rules (see the mutation tests above) and were left
+  out: 106 mutants, all caught.
 
 **2026-12-31, the Pareto benchmark `j100_c0_t135_k90_m2_e150_bestpair_pejbs15_par_wc1_jl_b3d_dc1e-06_1798664729`**
 (the Pareto rule from each start, landings from a jump only, the walk check on model 1; the budget and reach on the

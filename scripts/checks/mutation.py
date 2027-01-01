@@ -96,17 +96,23 @@ MUTANTS = [
      'if (v * d3 > DSCAP) { left++;', 'if (v * (1 - candG[s][d][q/3]) * d3 > DSCAP) { left++;'),
     ('Dip-slip cap: only rake-90 departures left out (the first rule\'s left-out set, without its factor)',
      'if (v * d3 > DSCAP) { left++;', 'if (v * d3 > DSCAP && WSS[s] < 1e-12) { left++;'),
-    ('Dip-slip cap: near.csv\'s distance alone (the exact one not read)',
-     'd3 = x; exact++;', 'exact++;'),
-    ('Dip-slip cap: the exact distance read only within sqrt 2 km over the cap (OpenSHA\'s quick estimates trusted)',
-     'if (x != null) { d3 = x;', 'if (x != null && v * (grid - DSBAND) <= DSCAP) { d3 = x;'),
+    # (2027-01-01) 'near.csv's distance alone (the exact one not read)' and 'the exact distance read only within sqrt 2
+    # km over the cap (OpenSHA's quick estimates trusted)' survived the 32 cases and are left out: equivalent, as
+    # near.csv is exact since the geometry cache code-ed31ac61 (in every case the exact distances the cap reads equal
+    # near.csv's, -0.000 to 0.000 km), so which of the two is read changes nothing; the whole model at the
+    # differential's benchmark settings (LIVE, pruned at 1e-7; the differential's own posterior, so 1,041,915 rupture
+    # sets) gave the same rupture sets, P's and counts with each as without (dev/surv/full_mut13.py)
     # the stress test's two source models (Coulomb) and its friction values
     ('Coulomb: model 2 keeps the last subsection',
      'int L2 = sums(r, plen-1, T2, S2);\n      return gate(L2',
      'int L2 = sums(r, plen, T2, S2);\n      return gate(L2'),
-    ('Coulomb: model 2 drops the first subsection, not the last',
-     'int L2 = sums(r, plen-1, T2, S2);\n      return gate(L2',
-     'int t0 = path[0]; path[0] = path[plen-1]; int L2 = sums(r, plen-1, T2, S2); path[0] = t0;\n      return gate(L2'),
+    # (2027-01-01) 'model 2 drops the first subsection, not the last' (path[0] swapped with path[plen-1] around model
+    # 2's sums) survived and is left out: it changes nothing as written, since sums() (CACHESUMS) serves model 2's sums,
+    # at plen-1 straight after model 1's, from the receivers' prefix cache, whose stamps the swap (not a push) leaves
+    # valid; a mutant that really dropped the first subsection would have to bypass the cache. 'Model 2 keeps the last
+    # subsection' (above) and 'Walk check: model 2 under model1' are caught; the whole model at the differential's
+    # benchmark settings (LIVE, pruned at 1e-7; the differential's own posterior, so 1,041,915 rupture sets) gave the
+    # same rupture sets, P's and counts with it as without (dev/surv/full_mut13.py)
     ('Coulomb: friction step 0.0125, not 0.01 (the fast median\'s values near the median)',
      'pool[k] = val(t, s, m); w[k] = wm;',
      'pool[k] = t - 0.0125*m*s; w[k] = wm;'),
@@ -147,12 +153,11 @@ MUTANTS = [
     ('Coulomb: model 1 must exceed THR by 1e-3',
      'if (!(gate(L1, T, S, pool, false) >= THR)) return false;',
      'if (!(gate(L1, T, S, pool, true) > THR + 1e-3)) return false;'),
-    ('Junction: departing edge index flipped',
-     'junction.contains(((long)s*n+j)*4 + (d==0 ? 1 : 0)*2 + (e==0 ? 0 : 1))',
-     'junction.contains(((long)s*n+j)*4 + (d==0 ? 0 : 1)*2 + (e==0 ? 0 : 1))'),
-    ('Jump path: from the trailing edge of the departure',
-     ': sub(trail(j,e), lead(s,d));',
-     ': sub(trail(j,e), trail(s,d));'),
+    # (2027-01-01) 'Junction: departing edge index flipped' and 'Jump path: from the trailing edge of the departure'
+    # survived and are left out: both change only the mid-depth edges' branch of the jump tests, which no case runs (the
+    # notebook allows only JUMP_POINTS 'upper_edge_ends'); the whole model at the differential's benchmark settings
+    # (LIVE, pruned at 1e-7; the differential's own posterior, so 1,041,915 rupture sets) gave the same rupture sets,
+    # P's and counts with each as without (dev/surv/full_mut13.py)
     ('Pivot limit 135, not 90',
      'nopivot = aF < 90;',
      'nopivot = aF < 135;'),
@@ -196,15 +201,15 @@ MUTANTS = [
     ('Jumps on the traces: the candidates\' jumps the 3D distance, 0 at a junction (as before 2026-12-18)',
      'm2.add(traceM(s, cl[q]));',
      'm2.add(cl[q+2] == 1 ? 0 : cl[q+3]);'),
-    ('Jumps on the traces: a junction counted 0 although its traces are apart',
-     'm2.add(traceM(s, cl[q]));',
-     'm2.add(cl[q+2] == 1 ? 0 : traceM(s, cl[q]));'),
-    ('Jumps on the traces: the candidate radius by the 3D distance',
-     'if (traceM(i, j) > distM) {',
-     'if (Math.round(Double.parseDouble(t[2])*1000) > distM) {'),
-    ('Jumps on the traces: the candidate radius exclusive (< DIST)',
-     'if (traceM(i, j) > distM) {',
-     'if (traceM(i, j) >= distM) {'),
+    # (2027-01-01) Three survived and are left out. 'A junction counted 0 although its traces are apart': under
+    # JUMP_POINTS 'upper_edge_ends' (which the notebook allows only with every upper depth 0) a candidate is a junction
+    # (kind 1) only where the two trace ends are within the mapping tolerance, so its distance on the traces is already
+    # 0. 'The candidate radius by the 3D distance' and 'the candidate radius exclusive (< DIST)': under JUMP_BUDGET_BY
+    # 'trace_or_3d' a pair beyond the radius on the traces is still a candidate when its exact 3D distance is within it,
+    # and no pair is farther apart in 3D than on the traces (test_geometry.py), so a pair is a candidate exactly when
+    # its 3D distance is within the radius, whatever the trace test; the whole model at the differential's benchmark
+    # settings (LIVE, pruned at 1e-7; the differential's own posterior, so 1,041,915 rupture sets) gave the same rupture
+    # sets, P's and counts with each as without (dev/surv/full_mut13.py)
     ('Jumps on the traces: the distance not taken as 0 within the mapping tolerance',
      'int m = km <= TOL ? 0 : (int)Math.round(km*1000);',
      'int m = (int)Math.round(km*1000);'),
@@ -301,21 +306,13 @@ MUTANTS = [
      'xAt[o+2] = xAt[b+2] + A;',
      'xAt[o+2] = xAt[b+2] + w * A;'),
     # dip-slip bends as a mixture (2026-12-18 late)
-    ('Empirical P: the strike-slip bend exposure unweighted (X_BEND_SS = X_BEND)',
-     'xAt[o+4] = xAt[b+4] + w * A;',
-     'xAt[o+4] = xAt[b+4] + A;'),
-    ('Empirical P: the dip-slip bend weights swapped (passing weighted EBC)',
-     'b = m + Math.log(EBC * Math.exp(b - m) + (1 - EBC) * Math.exp(b2 - m));',
-     'b = m + Math.log((1 - EBC) * Math.exp(b - m) + EBC * Math.exp(b2 - m));'),
-    ('Empirical P: the passing branch read at X_BEND, not X_BEND_SS',
-     'double b2 = lnf(2, x[o+4])',
-     'double b2 = lnf(2, x[o+2])'),
-    ('Empirical P: the exposures stored four per set (X_BEND_SS lost)',
-     'LongMin seen = new LongMin(1<<seenLog2, PCONS ? PK : 1, PEMP ? NX : 0);',
-     'LongMin seen = new LongMin(1<<seenLog2, PCONS ? PK : 1, PEMP ? NE : 0);'),
-    ('Empirical P: the dip-slip bend weight read from the wrong argument after a posterior',
-     'int ia = a[29].endsWith(".csv") ? 30 : 33;',
-     'int ia = a[29].endsWith(".csv") ? 31 : 33;'),
+    # (2027-01-01) The five mutants of the dip-slip bends as a mixture (X_BEND_SS unweighted, the weights swapped, the
+    # passing branch read at X_BEND, the exposures stored four per set, the weight read from the wrong argument)
+    # survived and are left out: the mixture runs only when DS_BEND_CHARGED < 1, and the notebook fixes it at 1 (every
+    # bend charged), so X_BEND_SS enters nothing (stored four per set, it is written as 0 in _pexp.bin, which nothing
+    # reads); the whole model at the differential's benchmark settings (LIVE, pruned at 1e-7; the differential's own
+    # posterior, so 1,041,915 rupture sets) gave the same rupture sets, P's and counts with each as without
+    # (dev/surv/full_mut13.py)
     ('Empirical P: a set\'s exposures its first path\'s, not its best path\'s',   # (2026-12-31: on the empirical P's own branch)
      'if (q > p[i] || (q == p[i] && smallerX(xv, xo, id[i]))) { p[i] = q; putX(id[i], xv, xo); v[i] = x; return 2; }',
      'if (q > p[i] || (q == p[i] && smallerX(xv, xo, id[i]))) { p[i] = q; v[i] = x; return 2; }'),
