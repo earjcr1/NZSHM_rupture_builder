@@ -6,7 +6,9 @@
 // comparison set).
 // Args: reference.zip ruptures.bin out.bin threads [compare 1|0]: the set is built from Build's ruptures.bin on the
 // reference's sections and scaling, exactly as ExportRupSet builds it; with compare 1 the reference is also the
-// comparison set for the unique-rupture counts.
+// comparison set for the unique-rupture counts. (2027-01-02) In place of ruptures.bin, an OpenSHA rupture set (.zip),
+// taken as it is (its own sections and magnitudes): for a further set in the report's histograms (Report.java
+// --extra-scalars).
 // out.bin (DataOutputStream): int nScalars, then per scalar UTF name, int n, n doubles; int nRows, then per row UTF key,
 // UTF primary column, UTF comparison column ("" if none).
 import java.io.*; import java.util.*; import java.util.concurrent.*; import java.util.concurrent.atomic.*;
@@ -24,7 +26,8 @@ public class RupScalars {
   record Key(long a, long b) {}
   public static void main(String[] a) throws Exception {
     FaultSystemRupSet ref = FaultSystemRupSet.load(new File(a[0]));
-    FaultSystemRupSet rs = ExportRupSet.build(ref, ExportRupSet.readBin(new File(a[1])));
+    FaultSystemRupSet rs = a[1].endsWith(".zip") ? FaultSystemRupSet.load(new File(a[1]))   // (2027-01-02) an OpenSHA rupture set as it is
+        : ExportRupSet.build(ref, ExportRupSet.readBin(new File(a[1])));
     int nth = Integer.parseInt(a[3]), n = rs.getNumRuptures();
     SectionDistanceAzimuthCalculator dac = new SectionDistanceAzimuthCalculator(rs.getFaultSectionDataList());
     HistScalar[] sc = RupHistogramPlots.RUP_SET_SCALARS;

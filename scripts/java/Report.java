@@ -11,6 +11,9 @@
 // --full-scalars FILE (RupScalars.java's output; not an OpenSHA option): the report's input is a random sample of a set
 // too large for memory; the histograms then use every rupture's values from FILE, the summary table's rows for the
 // primary set are FILE's (the whole set's), and the page says which parts come from the sample.
+// --extra-scalars FILE NAME (2027-01-02; RupScalars.java's output for another rupture set; not an OpenSHA option, and
+// repeatable): that set's values drawn in the histograms too (green, then orange), between the comparison set and
+// the primary; the rest of the report is unchanged.
 import java.awt.Color;
 import java.io.File;
 import java.io.IOException;
@@ -34,6 +37,8 @@ import org.opensha.sha.earthquake.faultSysSolution.reports.plots.RupHistogramPlo
 
 public class Report {
   static final Color MAIN = Color.RED, COMP = Color.BLUE;   // OpenSHA's colours for the primary and comparison sets
+  static final Color[] EXTRA_C = {new Color(0, 150, 0), new Color(230, 120, 0)};   // --extra-scalars sets, in order
+  static final List<String> EXTRA_NAMES = new ArrayList<>(); static final List<Map<String, double[]>> EXTRA = new ArrayList<>();
 
   static Map<String, double[]> FULL = null;     // --full-scalars: every rupture's values, by HistScalar name
   static List<String[]> FULL_ROWS = null;        // ... and the summary table's rows for the whole set
@@ -42,6 +47,11 @@ public class Report {
     List<String> al = new ArrayList<>(Arrays.asList(args));
     int fi = al.indexOf("--full-scalars");
     if (fi >= 0) { readFull(new File(al.get(fi+1))); al.remove(fi+1); al.remove(fi); }
+    for (int ei; (ei = al.indexOf("--extra-scalars")) >= 0; ) {
+      Map<String, double[]> keepF = FULL; List<String[]> keepR = FULL_ROWS;
+      readFull(new File(al.get(ei+1))); EXTRA.add(FULL); EXTRA_NAMES.add(al.get(ei+2)); FULL = keepF; FULL_ROWS = keepR;
+      al.remove(ei+2); al.remove(ei+1); al.remove(ei);
+    }
     String[] a = al.toArray(new String[0]);
     CommandLine cmd = new DefaultParser().parse(ReportPageGen.createOptions(), a);
     ReportPageGen gen = new ReportPageGen(cmd);
@@ -175,6 +185,11 @@ public class Report {
         MinMaxAveTracker track = new MinMaxAveTracker();
         for (double v : P) track.addValue(v);
         if (comp) for (double v : Cv) track.addValue(v);
+        List<double[]> Ev = new ArrayList<>(); List<String> En = new ArrayList<>(); List<Color> Ec = new ArrayList<>();   // --extra-scalars
+        for (int e = 0; e < EXTRA.size(); e++) if (EXTRA.get(e).containsKey(sc.name())) {
+          double[] v = EXTRA.get(e).get(sc.name()); Ev.add(v); En.add(EXTRA_NAMES.get(e)); Ec.add(EXTRA_C[e % EXTRA_C.length]);
+          for (double x : v) track.addValue(x);
+        }
         boolean logX = sc.isLogX();
         // histogram, as fractions of each set's ruptures
         List<Series> ss = new ArrayList<>();
@@ -183,6 +198,10 @@ public class Report {
           for (double x : v) h.add(bin(h, x, logX), 1d);
           scale(h, 1d/v.length);
           ss.add(new Series(label(j == 0 ? meta.comparison.name : meta.primary.name, v.length, "ruptures"), h, j == 0 ? COMP : MAIN));
+          if (j == 0 || !comp) for (int e = 0; e < Ev.size(); e++) {   // the extra sets, after the comparison (before the primary)
+            HistogramFunction he = sc.getHistogram(track); for (double x : Ev.get(e)) he.add(bin(he, x, logX), 1d);
+            scale(he, 1d/Ev.get(e).length); ss.add(new Series(label(En.get(e), Ev.get(e).length, "ruptures"), he, Ec.get(e)));
+          }
         }
         drawOverlay(res, pre, ss, sc.getName()+" Histogram", sc.getxAxisLabel(), "Fraction of ruptures", logX, ss.get(0).h);
         // cumulative fractions, on bins 50 times finer (as OpenSHA)
@@ -197,6 +216,12 @@ public class Report {
           for (int i = 0; i < fine.size(); i++) { run += fine.getY(i); cum.set(logX ? Math.pow(10, fine.getX(i)) : fine.getX(i), run/tot); }
           cum.setName(label(j == 0 ? meta.comparison.name : meta.primary.name, v.length, "ruptures"));
           funcs.add(cum); chars.add(new PlotCurveCharacterstics(PlotLineType.SOLID, 3f, j == 0 ? COMP : MAIN));
+          if (j == 0 || !comp) for (int e = 0; e < Ev.size(); e++) {
+            HistogramFunction fe = new HistogramFunction(fine.getMinX(), fine.size(), d); for (double x : Ev.get(e)) fe.add(bin(fe, x, logX), 1d);
+            DefaultXY_DataSet ce = new DefaultXY_DataSet(); double re = 0;
+            for (int i = 0; i < fe.size(); i++) { re += fe.getY(i); ce.set(logX ? Math.pow(10, fe.getX(i)) : fe.getX(i), re/Ev.get(e).length); }
+            ce.setName(label(En.get(e), Ev.get(e).length, "ruptures")); funcs.add(ce); chars.add(new PlotCurveCharacterstics(PlotLineType.SOLID, 3f, Ec.get(e)));
+          }
         }
         PlotSpec spec = new PlotSpec(funcs, chars, sc.getName()+" Cumulative Distribution", sc.getxAxisLabel(), "Cumulative Fraction");
         spec.setLegendVisible(true);

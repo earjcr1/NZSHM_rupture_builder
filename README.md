@@ -34,22 +34,24 @@ As of 2027-01-01, with the notebook's current settings. The 411k set's zip does 
 | Thinning | None (thinning factor 0): every rupture that passes the filters is kept. | By cost (`MAX_DROP_COST`, x = 1e-6), with P from observed steps, gaps and bends rather than stresses, times a jump-to-length penalty h(x) fitted to observed ruptures (`JUMP_TO_LENGTH_PENALTY`). In order of P, a rupture is left out when a more probable kept rupture has P × (1 − J) ≤ x with it (J their area-weighted Jaccard similarity), or when P ≤ x. See Thinning. |
 | Size | 411,270 ruptures, 226,511 of them M8 or more (largest M 8.54). | 1,212,878 ruptures built (100 km budget, dip-slip cap 15 km, routes at or below the P floor of 1e-7 not followed). The thinning by cost keeps 240,436, 27,981 of them M8 or more (largest M 8.40). |
 
-### The kept set against the 411k set, in OpenSHA's report
+OpenSHA's generator with the same settings, on the jar with three fixes, builds the **1,074k set** (`NZSHM22_RuptureSet-UnVwdHVyZUdlbmVyYXRpb25UYXNrOjEwMjY1MHpoQUJl.zip`, on the same fault model). The jar, `nzshm-opensha-all-b2754a2-fixes.jar`, is the release jar with (1) stiffness patches dipping toward `DipDir`, (2) patches oriented to grid north, and (3) exact closest distances between subsection surfaces in place of the 1 km grid and the quick estimate beyond 5 subsection lengths. (1) and (2) are Stiff's fixes (see [Stiffness](#stiffness)), and (3) is the distance rule of [The rules](#the-rules). The set has 1,074,722 ruptures, 769,246 of them M8 or more (largest M 8.70). The longest, 1,421 km, runs from the southwest end of the Alpine Fault (Resolution – Five Fingers) along the Alpine and Wairau faults, across Cook Strait and up the North Island (Ohariu, Wellington: Pahiatua, Mohaka, Whakatane) to Whakaari in the Bay of Plenty. Of its ruptures, 947,438 are not in the 411k set, and 283,986 of the 411k set's are not in it.
 
-OpenSHA's rupture-set report (`MAKE_REPORT`, the run folder's `report/`) draws the benchmark's kept set (red; x = 1e-6, see [The thinning by cost](#the-thinning-by-cost)) against the 411k set (blue), each as a fraction of its own ruptures:
+### The kept set against the 411k and 1,074k sets, in OpenSHA's report
+
+OpenSHA's rupture-set report (`MAKE_REPORT`, the run folder's `report/`) draws the benchmark's kept set (red; x = 1e-6, see [The thinning by cost](#the-thinning-by-cost)) against the 411k set (blue) and the 1,074k set (green), each as a fraction of its own ruptures:
 - Length is on-fault, without the jumps.
 - The report finds each rupture's jumps itself (OpenSHA's `RuptureConnectionSearch`): between consecutive fault sections, the least 3D distance between their subsections, on OpenSHA's grid. Build counts a jump on the traces, from the departing subsection to the landing one. So the report's jumps are mostly shorter than Build's; its largest is 66.7 km, Build's 69.0 km.
-- The 411k set stops at 15 km a jump.
+- The 411k and 1,074k sets stop at 15 km a jump.
 - The rake and azimuth changes are summed along each rupture. UCERF3's filters allowed 180° and 560°. The kept set's medians are 65° and 174°, and its largest values 410° and 661°.
 - The Biasi and Wesnousky (2016, 2017) probability is OpenSHA's version: the passing probabilities of the jumps it finds, multiplied. It is not Build's P, which fits its own q to their data from steps, gaps and bends on the traces. The first bin holds everything at or below 1e-5, zeros included. The kept set's median is 0.0091.
 - The slip-rate difference is between a rupture's fastest and slowest fault sections. The kept set's median is 3.0 mm/yr.
 
 | | |
 |---|---|
-| ![OpenSHA report: rupture length histogram, the benchmark's kept set against the 411k set](figures/report_hist_length.png) | ![OpenSHA report: rupture magnitude histogram, the benchmark's kept set against the 411k set](figures/report_hist_magnitude.png) |
-| ![OpenSHA report: maximum jump distance histogram, the benchmark's kept set against the 411k set](figures/report_hist_max_jump.png) | ![OpenSHA report: cumulative jump distance histogram, the benchmark's kept set against the 411k set](figures/report_hist_cum_jump.png) |
-| ![OpenSHA report: cumulative rake change histogram, the benchmark's kept set against the 411k set](figures/report_hist_cum_rake.png) | ![OpenSHA report: cumulative azimuth change histogram, the benchmark's kept set against the 411k set](figures/report_hist_cum_azimuth.png) |
-| ![OpenSHA report: Biasi and Wesnousky (2016, 2017) probability histogram, the benchmark's kept set against the 411k set](figures/report_hist_bw_prob.png) | ![OpenSHA report: maximum slip rate difference histogram, the benchmark's kept set against the 411k set](figures/report_hist_max_slip_rate_diff.png) |
+| ![OpenSHA report: rupture length histogram, the benchmark's kept set against the 411k and 1,074k sets](figures/report_hist_length.png) | ![OpenSHA report: rupture magnitude histogram, the benchmark's kept set against the 411k and 1,074k sets](figures/report_hist_magnitude.png) |
+| ![OpenSHA report: maximum jump distance histogram, the benchmark's kept set against the 411k and 1,074k sets](figures/report_hist_max_jump.png) | ![OpenSHA report: cumulative jump distance histogram, the benchmark's kept set against the 411k and 1,074k sets](figures/report_hist_cum_jump.png) |
+| ![OpenSHA report: cumulative rake change histogram, the benchmark's kept set against the 411k and 1,074k sets](figures/report_hist_cum_rake.png) | ![OpenSHA report: cumulative azimuth change histogram, the benchmark's kept set against the 411k and 1,074k sets](figures/report_hist_cum_azimuth.png) |
+| ![OpenSHA report: Biasi and Wesnousky (2016, 2017) probability histogram, the benchmark's kept set against the 411k and 1,074k sets](figures/report_hist_bw_prob.png) | ![OpenSHA report: maximum slip rate difference histogram, the benchmark's kept set against the 411k and 1,074k sets](figures/report_hist_max_slip_rate_diff.png) |
 
 ## The rules
 
@@ -172,13 +174,14 @@ The [appendix](#appendix-the-empirical-probability-in-figures) draws each situat
   - At 1e-7, 9 steps and 2,810 gaps are over 50 km, and 104 gaps over 75 km. The longest, Central Balleny to South Wedge 5, is 103.3 km on the traces and 99.1 km in 3D, within the budget.
 - **Long ruptures:** 27,981 are M8 or more. 3,237 are 500 km long or more, 339 of them 600 km or more. The longest, 721 km, is also the largest, M 8.40.
 - **Against the NZSHM22 411k set:** a few more at M5–6 (666 against 525), and more from M5.5 to M7.6 (at most 3.5 times per 0.1 bin, at M6.4). It has fewer from M7.7 on (27,981 against 226,511 at M8 or more). The largest kept magnitude is 8.40; the ruptures built reach 8.49 and the 411k set 8.54.
+- **Against the 1,074k set** (OpenSHA's generator with the fixed jar): as many up to M5.5 and more from there to M7.5 (up to 3.1 times per 0.1 bin, from M6.2 to M6.6). It has fewer from M7.5 on (27,981 against 769,246 at M8 or more), and the 1,074k set reaches M 8.70.
 - **The comparisons** (`max_drop_cost_1e-07/` and `max_drop_cost_1e-05/`):
   - At 1e-7, 409,372 are kept: 65,497 of them M8 or more (largest 8.43), median total jump 21.1 km, the largest 103.3 km, the longest 771 km. The cost is 0.05 (0.001%).
   - At 1e-5, 136,204 are kept: 9,480 of them M8 or more (largest 8.36), median total jump 11.2 km, the largest 47.2 km, the longest 652 km. The cost is 2.12 (0.034%).
 
-The figure shows the benchmark's kept set (x = 1e-6, bars) and the thinnings at 1e-7 and 1e-5 (lines), against the 1,212,878 ruptures built and the NZSHM22 411k set.
+The figure shows the benchmark's kept set (x = 1e-6, bars) and the thinnings at 1e-7 and 1e-5 (lines), against the 1,212,878 ruptures built, the NZSHM22 411k set and the 1,074k set (green line).
 
-![Ruptures per magnitude bin: the 100 km build's ruptures above the P floor, after the thinning by cost at MAX_DROP_COST 1e-7, 1e-6 and 1e-5, and the NZSHM22 411k set](figures/mfd_max_drop_costs.png)
+![Ruptures per magnitude bin: the 100 km build's ruptures above the P floor, after the thinning by cost at MAX_DROP_COST 1e-7, 1e-6 and 1e-5, the NZSHM22 411k set, and the 1,074k set from OpenSHA's generator with the fixed jar](figures/mfd_max_drop_costs.png)
 
 Example ruptures from the kept set (the run folder's `examples.png`, `scripts/plot_examples.py`): the one with the most faults (13, from Hope: Conway to Alpine: Caswell, 68 subsections), the one with the most subsections (72, on 12 fault sections from Te Rapa 2 along the Hope fault to Alpine: Jacksons to Kaniere), ruptures at the 99th, 90th, 75th and 50th percentiles of faults per rupture (9, 7, 5 and 4), and a random three-fault and two-fault rupture (`EXAMPLE_SEED`). Numbers give the order of travel, red arrows the fault switches (between subsection centres), and the brackets below each map the subsections on each fault.
 
