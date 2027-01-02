@@ -23,7 +23,10 @@ take the exact distance wherever this gives one, and require it within (1 - w) s
 
 Columns: i, j (near.csv's order, one row per pair), grid_km (near.csv), exact_km.
 
-    python exact_dist3.py FAULT_SECTIONS GEOMETRY_CACHE CAP_KM OUT.csv [component|cos2]
+whole (2027-01-02, the user's test, CAP_STRIKE_SLIP; Build's -Ddscapall): the cap on every jump's whole 3D distance,
+whatever the mechanism: (1 - w) taken as 1 for every subsection.
+
+    python exact_dist3.py FAULT_SECTIONS GEOMETRY_CACHE CAP_KM OUT.csv [component|cos2] [whole]
 """
 import os, sys, json, math
 import numpy as np, pandas as pd
@@ -50,7 +53,7 @@ def surface_sizes(SUB):
     return L, h
 
 
-def exact_dist3(fault_sections, geom_dir, cap_km, out, w_share='component'):
+def exact_dist3(fault_sections, geom_dir, cap_km, out, w_share='component', whole=False):
     F = json.load(open(fault_sections))['features']
     if not all(f['properties']['FaultID'] == i for i, f in enumerate(F)):
         raise ValueError('FaultID must equal the feature index')
@@ -66,6 +69,8 @@ def exact_dist3(fault_sections, geom_dir, cap_km, out, w_share='component'):
     if not (mech.id.values == np.arange(len(F))).all():
         raise ValueError('mech.csv: one row per subsection, ids 0 to n - 1')
     v = 1 - ss_share(mech.rake.values, w_share)   # each subsection's dip-slip share, departing
+    if whole:   # (2027-01-02) the cap on the whole jump, every mechanism
+        v = np.ones(len(v))
     L, h = surface_sizes(SUB)
     near = pd.read_csv(os.path.join(geom_dir, 'near.csv'))
     gk, ii, jj = near.dist_km.values, near.i.values, near.j.values
@@ -93,8 +98,10 @@ def exact_dist3(fault_sections, geom_dir, cap_km, out, w_share='component'):
                            f'so the cap could not rely on it outside the band')
     df.to_csv(out, index=False, float_format='%.4f')
     nq, q = int(near.quick.sum()), near.quick.values
-    print(f'exact 3D distances for the {len(df):,} pairs whose dip-slip part, (1 - w) times near.csv\'s distance (w {w_share}, '
-          f'either subsection\'s), is over {cap_km:g} km by at most (1 - w) times its bound: near.csv reads '
+    print((f'exact 3D distances for the {len(df):,} pairs whose near.csv distance (the cap on the whole jump, every mechanism) '
+           f'is over {cap_km:g} km by at most its bound: near.csv reads ' if whole else
+           f'exact 3D distances for the {len(df):,} pairs whose dip-slip part, (1 - w) times near.csv\'s distance (w {w_share}, '
+           f'either subsection\'s), is over {cap_km:g} km by at most (1 - w) times its bound: near.csv reads ') +
           f'{ex[~q].min() if (~q).any() else 0:.3f} to {ex[~q].max() if (~q).any() else 0:.3f} km longer on the '
           f'{len(df) - nq:,} fully calculated, {ex[q].min() if q.any() else 0:.3f} to {ex[q].max() if q.any() else 0:.3f} km '
           f'on the {nq:,} where its quick estimate was possible ({out})')
@@ -102,4 +109,4 @@ def exact_dist3(fault_sections, geom_dir, cap_km, out, w_share='component'):
 
 
 if __name__ == '__main__':
-    exact_dist3(sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4], *sys.argv[5:6])
+    exact_dist3(sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4], *sys.argv[5:6], whole='whole' in sys.argv[6:7])

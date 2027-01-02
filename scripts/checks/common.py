@@ -388,6 +388,8 @@ def run_settings(run_dir):
                 # (2026-12-22) the strike-slip share w: 'component' (fixed rule STRIKE_SLIP_SHARE), 'cos2' before it
                 w_share=f.get('STRIKE_SLIP_SHARE') or 'cos2',
                 ds_exact=os.path.join(run_dir, 'ds_cap_exact_dist3.csv') if k.get('DS_MAX_3D_KM') else None,
+                # (2027-01-02, the user's test) Build's -Ddscapall: the cap on every jump's whole 3D distance, every mechanism
+                ds_cap_all=bool(k.get('CAP_STRIKE_SLIP')),
                 minper=k['MIN_PER_FAULT'], tol=k['MAPPING_TOL_KM'], mumax=f['FRICTION_MAX'], connection=f['CONNECTION'],
                 glob=bool(f['GLOBAL_CHECKS']), noindirect=bool(f['NO_INDIRECT']), subset=r['SUBSET'],
                 # (2026-12-22) Build's -Dleastjump: least jumping, part of no indirect paths (a fixed rule)

@@ -158,6 +158,7 @@ def settings_key(raw):
     knobs['LENGTH_SCALE_PRIOR'] = raw['knobs'].get('LENGTH_SCALE_PRIOR') or ('log_uniform' if raw['knobs'].get('PROBABILITY') == 'empirical' else None)
     knobs['BEND_TOL'] = raw['knobs'].get('BEND_TOL')   # (2026-12-21) every turn charged before BEND_TOL
     knobs['DS_MAX_3D_KM'] = raw['knobs'].get('DS_MAX_3D_KM')   # (2026-12-21) no dip-slip cap before DS_MAX_3D_KM
+    knobs['CAP_STRIKE_SLIP'] = bool(raw['knobs'].get('CAP_STRIKE_SLIP'))   # (2027-01-02) the cap on the dip-slip part before CAP_STRIKE_SLIP
     return dict(knobs=knobs, fixed_rules=fixed, subset=sub, caches=raw.get('caches'))
 
 
@@ -1266,7 +1267,7 @@ def run_reference(st, log):
                     jumps_on_traces='jump distances on the fault traces (trace_dist.csv' in log,
                     gaps_any_mechanism='- w g d/lamGap' not in log,   # (2026-12-19) gaps charged lamGap whatever the mechanism
                     runlen=rl_log, jump_points=st['jump_points'], maxpath=st['maxpath'], bend_tol=st.get('bend_tol'),
-                    ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'],
+                    ds_cap=st.get('ds_cap'), ds_exact=st.get('ds_exact'), w_share=st['w_share'], ds_cap_all=bool(st.get('ds_cap_all')),
                     leastjump=bool(st.get('leastjump')), land_room=bool(st.get('land_room')), ljdirect=bool(st.get('ljdirect')),
                     plus_closest=bool(st.get('plus_closest')), from_start=st.get('from_start') or False,
                     fs_exact=st.get('fs_exact'), budget_by=st.get('budget_by', 'trace'), fs_pool=bool(st.get('fs_pool')),
@@ -1409,7 +1410,9 @@ def main():
     # the dip-slip cap (2026-12-21, DS_MAX_3D_KM, Build's -Ddscap; this rule 2026-12-22): the build log states it at that
     # distance; a run under the first rule (2026-12-22 morning: beyond the cap a jump passed as strike-slip at w times its
     # q) flagged, the reference no longer having it
-    if st.get('ds_cap'):
+    if st.get('ds_cap') and st.get('ds_cap_all'):   # (2027-01-02, the user's test, CAP_STRIKE_SLIP) the cap on every jump, whatever the mechanism
+        expect.append(f'dip-slip cap (-Ddscap={float(st["ds_cap"])!r}) on every jump (-Ddscapall): the closest 3D approach of its two subsections (steps and gaps alike), whatever the departing subsection\'s mechanism, at most {float(st["ds_cap"])!r} km')
+    elif st.get('ds_cap'):
         expect.append(f'dip-slip cap (-Ddscap={float(st["ds_cap"])!r}): a jump\'s dip-slip part, (1 - w) times the closest 3D approach of its two subsections (steps and gaps alike), at most {float(st["ds_cap"])!r} km')
         if 'cannot happen: q is its strike-slip q' in log:
             flags.append('the build used the dip-slip cap\'s first rule (2026-12-22 morning: beyond the cap a jump passed as strike-slip, q times w, X_CAP), which this checkup no longer re-derives')
@@ -1417,7 +1420,7 @@ def main():
             flags.append('the dip-slip cap: the run folder has no ds_cap_exact_dist3.csv')
         mc = re.search(r'of (\d+) candidate landings, (\d+) left out \((\d+) of them rake \+-90', log)
         if mc:
-            say(f'  the dip-slip cap at {float(st["ds_cap"]):g} km on (1 - w) times the 3D distance: of {int(mc.group(1)):,} candidate landings, '
+            say(f'  the dip-slip cap at {float(st["ds_cap"]):g} km on {"the whole 3D distance, every mechanism" if st.get("ds_cap_all") else "(1 - w) times the 3D distance"}: of {int(mc.group(1)):,} candidate landings, '
                 f'{int(mc.group(2)):,} left out ({int(mc.group(3)):,} of them rake 90)')
     elif 'dip-slip cap (-Ddscap=' in log:
         flags.append('the build capped dip-slip jumps (-Ddscap), which settings.json does not record (DS_MAX_3D_KM)')

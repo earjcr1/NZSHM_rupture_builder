@@ -6,8 +6,11 @@ thinning.npz method 'cost_cut'; since that afternoon the thinning by cost, 'gree
 other thinnings of the same build can be drawn beside it (others: their thinning.npz, each a line; the user's request,
 2026-12-18, for MAX_DROP_COST 1e-5 and 1e-4). M = log10(area) + 4.2 (scripts/thinning.py's scalars_all.npz); the
 reference set's magnitudes from its properties.csv. Bins at x.x0, as NZSHM22's. (2027-01-02, the user's request) Further
-OpenSHA rupture sets can be drawn too, each a green (then orange) line (refs: (zip, label) pairs; the 1,074k set that
-OpenSHA's Coulomb generator builds with NZSHM22's settings on the fixed jar, in the README's figure).
+OpenSHA rupture sets can be drawn too, each a red (then orange) line (refs: (zip, label) pairs; the 1,074k set that
+OpenSHA's Coulomb generator builds with NZSHM22's settings on the fixed jar, in the README's figure). (2027-01-02, the
+user's choice, revised the same day) The build and its thinnings in shades of blue (the build light blue, the kept set blue
+bars, the COMPARE_DROP_COSTS lines a medium and a dark blue; the build gray and the larger cutoff black before), the
+reference set a black line (red bars before), the further sets red lines (green before).
 
     python plot_mfd.py RUN_DIR REFERENCE_RUPSET.zip [OUT.png] [TITLE] [--others THINNING.npz ...] [--refs ZIP LABEL ...]
 """
@@ -34,8 +37,9 @@ def kept_sets(run_dir):
     return None, t['kept']
 
 
-REF_COLOURS = ['#009600', '#e67800']   # the further reference sets' lines (refs), in order: as Report.java's --extra-scalars
-OTHER_COLOURS = ['#002f6c', '#000000', '#7a3fa0']     # the other thinnings' lines, in order (the notebook: the smaller MAX_DROP_COST dark blue, the larger black)
+REF_COLOURS = ['#e40f0f', '#e67800']
+BUILT_COLOUR, REF_COLOUR = '#9ecae1', 'k'   # (2027-01-02) the build's line (gray before) and the reference set's (red bars before)   # the further reference sets' lines (refs), in order: as Report.java's --extra-scalars
+OTHER_COLOURS = ['#4292c6', '#08519c', '#7a3fa0']     # the other thinnings' lines, in order (the notebook: the smaller MAX_DROP_COST medium blue, the larger dark blue; 2027-01-02, dark blue and black before)
 
 
 def other_sets(others):
@@ -127,7 +131,7 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=1, others=None, refs=N
     fig, ax = plt.subplots(figsize=(10.5, 6.4), dpi=110)
     fig.subplots_adjust(left=0.09, right=0.97, bottom=0.12, top=0.9)
     y = n_all.astype(float); y[y == 0] = np.nan
-    ax.step(xb, np.r_[y, y[-1]], where='post', color='0.6', lw=1.6, label=build_label(run_dir, len(M)))
+    ax.step(xb, np.r_[y, y[-1]], where='post', color=BUILT_COLOUR, lw=1.8, label=build_label(run_dir, len(M)))
     x, w = xb[:-1] + MB / 2, MB * 0.86
     if jac is not None:
         yj = h(M[jac]).astype(float); yj[yj == 0] = np.nan
@@ -138,8 +142,8 @@ def plot_mfd(run_dir, ref_zip, out=None, title=None, ymin=1, others=None, refs=N
     for (rows, lab), c in zip(other_sets(others), OTHER_COLOURS):
         yo = h(M[rows]).astype(float); yo[yo == 0] = np.nan
         ax.step(xb, np.r_[yo, yo[-1]], where='post', color=c, lw=1.8, zorder=5, label=lab)
-    ax.bar(x[n_ref > 0], n_ref[n_ref > 0], width=w, color='#e40f0f', alpha=0.4, linewidth=0, zorder=2,
-           label=f'NZSHM22 rupture set: {len(Mref):,}')
+    yr = n_ref.astype(float); yr[yr == 0] = np.nan   # (2027-01-02) a line (bars before)
+    ax.step(xb, np.r_[yr, yr[-1]], where='post', color=REF_COLOUR, lw=1.8, zorder=5, label=f'NZSHM22 rupture set: {len(Mref):,}')
     nx_max = 0
     for (m, lab), c in zip(Mx, REF_COLOURS):
         yx = h(m).astype(float); nx_max = max(nx_max, np.nanmax(yx)); yx[yx == 0] = np.nan

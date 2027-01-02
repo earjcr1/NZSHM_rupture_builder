@@ -33,7 +33,7 @@ PA_COUNTS = ('pa_arr', 'pa_drop')   # (2026-12-30) Pareto's
 DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, kagan=180.0, glob=1, noindirect=1,
                tol=0.15, mumax=1.0, cumjump=None, taper=None, rule='cff', landing='subsection', selectall=0,
                prob='relative', pnodes=0, post=0, dsb=None, runlen=0, jpts='upper_edge_ends', maxpath=None, slip='unit',
-               pfloor=None, bendtol=None, dscap=None, wshare=None, leastjump=0, landroom=0, ljdirect=0, plusclosest=0,
+               pfloor=None, bendtol=None, dscap=None, dscapall=0, wshare=None, leastjump=0, landroom=0, ljdirect=0, plusclosest=0,
                fromstart=0, fsorder='trace', budgetby='trace', fspool=0, fspmax=0, survey=0, walkcheck='off', jumpland=0)
 # fspmax (2026-12-30): Build's -Dfspmax (the user's; with fspool): the most P, a fourth search from each start, best-first
 # by P at the landing; the writing search also keeps an arrival whose P is at least the most P at its landing over the
@@ -62,6 +62,8 @@ DEFAULT = dict(dist=15.0, thr=0.1, turn=135.0, connection='bestpair', minper=2, 
 # (1 - w) times its closest 3D approach (steps and gaps alike), at most this, the candidates over it left out and every
 # other's q as without the cap; with -Ddscapexact the exact 3D distances where near.csv's could not decide
 # (exact_dist3.py, written into the temporary folder per cap and share)
+# dscapall (2027-01-02, the user's test, CAP_STRIKE_SLIP): Build's -Ddscapall, the cap on every jump's whole 3D distance,
+# whatever the departing subsection's mechanism (strike-slip, dip-slip and oblique alike)
 # bendtol (2026-12-21): Build's -Dbendtol, 'mapping': a turn within the mapping error, atan(tol / L) of each of the two
 # subsections' chords L summed, not charged in the empirical P (None: every turn charged)
 # pfloor (2026-12-21): Build's -Dpfloor, a path neither written nor extended once its P is at or below it (the empirical
@@ -135,6 +137,10 @@ CASES = [
     ('kaikoura benchmark rules, walk check both: cumjump 50, pruned at 1e-4, thr 0.01', 'kaikoura', _live(walkcheck='both', cumjump=50.0, pfloor=1e-4, thr=0.01)),
     ('lower NI benchmark rules (dist 21, cumjump 21, thr 0.01)', 'lowerNI', _live(dist=21.0, cumjump=21.0, thr=0.01)),
     ('lower NI benchmark rules: dip-slip cap 8 (dist 21, cumjump 21)', 'lowerNI', _live(dscap=8.0, dist=21.0, cumjump=21.0)),
+    # (2027-01-02, the user's test, CAP_STRIKE_SLIP) the cap on every jump, whatever the mechanism
+    ('benchmark rules: cap 15 on every jump, thr 0.01', 'wellington', _live(dscapall=1, thr=0.01)),
+    ('benchmark rules: cap 8 on every jump, dist 30, cumjump 30, thr 0.01', 'wellington', _live(dscap=8.0, dscapall=1, dist=30.0, cumjump=30.0, thr=0.01, pfloor=None)),
+    ('lower NI benchmark rules: cap 8 on every jump (dist 21, cumjump 21)', 'lowerNI', _live(dscap=8.0, dscapall=1, dist=21.0, cumjump=21.0)),
     ('lower NI benchmark rules, walk check both: pruned at 1e-4, thr 0.01', 'lowerNI', _live(walkcheck='both', pfloor=1e-4, thr=0.01)),
     ('west coast benchmark rules: minper 3, thr 0.01 (dist 21, cumjump 21)', 'westcoast', _live(minper=3, thr=0.01, dist=21.0, cumjump=21.0, pfloor=None)),
     ('west coast benchmark rules, walk check both: thr 0.01', 'westcoast', _live(walkcheck='both', thr=0.01, pfloor=None)),
@@ -182,21 +188,21 @@ def fs_exact_file(work):
     return caches.exact3_file(work)   # (2026-12-29: the geometry cache's own)
 
 
-def ds_exact_file(work, tmp, cap, wshare=None):
+def ds_exact_file(work, tmp, cap, wshare=None, whole=False):
     """The exact 3D distances where near.csv's cannot decide the dip-slip cap (exact_dist3.py) of the geometry cache's
-    pairs, written once per cap and strike-slip share into tmp."""
+    pairs, written once per cap and strike-slip share (or the whole jump, whole) into tmp."""
     wshare = wshare or 'component'
-    f = os.path.join(tmp, f'ds_cap_exact_{cap!r}_{wshare}.csv')
+    f = os.path.join(tmp, f'ds_cap_exact_{cap!r}_{wshare}{"_whole" if whole else ""}.csv')
     if not os.path.exists(f):
         sys.path.insert(0, os.path.join(HERE, '..'))
         from exact_dist3 import exact_dist3
-        exact_dist3(json.load(open(os.path.join(work, 'cache.json')))['fault_sections'], work, float(cap), f, wshare)
+        exact_dist3(json.load(open(os.path.join(work, 'cache.json')))['fault_sections'], work, float(cap), f, wshare, whole=whole)
     return f
 
 
 def java_build(work, subset_file, cfg, classes, jar, threads=4, tmp=None, stiff_dir=None, timeout=None, mem='8g'):
     out = os.path.join(tmp, 'java.bin')
-    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + (['-Dleastjump=true'] if cfg['leastjump'] else []) + (['-Dlandroom=true'] if cfg['landroom'] else []) + (['-Dljdirect=true'] if cfg['ljdirect'] else []) + (['-Dplusclosest=true'] if cfg['plusclosest'] else []) + ((['-Dfromstart=true', f'-Dfsorder={cfg["fsorder"]}'] + ([f'-Dfsexact={fs_exact_file(work)}'] if cfg['fsorder'] in ('trace_or_3d', 'pareto') else []) + ([f'-Dbudgetby={cfg["budgetby"]}'] if cfg['budgetby'] != 'trace' else []) + (['-Dfspool=true'] if cfg['fspool'] else []) + (['-Dfspmax=true'] if cfg['fspmax'] else []) + ([f'-Dwalkcheck={cfg["walkcheck"]}'] if cfg['walkcheck'] != 'off' else []) + (['-Djumpland=true'] if cfg['jumpland'] else []) + ([f'-Dsurvey={os.path.join(tmp, "survey.bin.gz")}'] if cfg['survey'] else [])) if cfg['fromstart'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"])}'] if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
+    args = ['java', f'-Xmx{mem}', '-Xss64m'] + (['-Dselectall=true'] if cfg['selectall'] else []) + [f'-Djumppoints={cfg["jpts"]}'] + ([f'-Dmaxpath={cfg["maxpath"]}'] if cfg['maxpath'] is not None else []) + (['-Dslip=area', f'-Dareas={areas_file(work, tmp)}'] if cfg['slip'] == 'area' else []) + ([f'-Dpfloor={cfg["pfloor"]!r}'] if cfg['pfloor'] else []) + ([f'-Dbendtol={cfg["bendtol"]}'] if cfg['bendtol'] else []) + ([f'-Dwshare={cfg["wshare"]}'] if cfg['wshare'] else []) + (['-Dleastjump=true'] if cfg['leastjump'] else []) + (['-Dlandroom=true'] if cfg['landroom'] else []) + (['-Dljdirect=true'] if cfg['ljdirect'] else []) + (['-Dplusclosest=true'] if cfg['plusclosest'] else []) + ((['-Dfromstart=true', f'-Dfsorder={cfg["fsorder"]}'] + ([f'-Dfsexact={fs_exact_file(work)}'] if cfg['fsorder'] in ('trace_or_3d', 'pareto') else []) + ([f'-Dbudgetby={cfg["budgetby"]}'] if cfg['budgetby'] != 'trace' else []) + (['-Dfspool=true'] if cfg['fspool'] else []) + (['-Dfspmax=true'] if cfg['fspmax'] else []) + ([f'-Dwalkcheck={cfg["walkcheck"]}'] if cfg['walkcheck'] != 'off' else []) + (['-Djumpland=true'] if cfg['jumpland'] else []) + ([f'-Dsurvey={os.path.join(tmp, "survey.bin.gz")}'] if cfg['survey'] else [])) if cfg['fromstart'] else []) + ([f'-Ddscap={float(cfg["dscap"])!r}', f'-Ddscapexact={ds_exact_file(work, tmp, float(cfg["dscap"]), cfg["wshare"], bool(cfg["dscapall"]))}'] + (['-Ddscapall=true'] if cfg['dscapall'] else []) if cfg['dscap'] else []) + ['-cp', f'{classes}:{jar}', 'Build', work, subset_file, '1000000000',
             str(threads), '30', out, f'{cfg["mumax"]}', {1: 'running_length', 2: 'running_length_total'}.get(cfg['runlen'], f'{cfg["dist"]}'), f'{cfg["thr"]}', f'{cfg["turn"]}',
             cfg['connection'], str(cfg['minper']), f'{cfg["kagan"]}', str(cfg['glob']), str(cfg['noindirect']),
             f'{cfg["tol"]}', stiff_dir or work, f'{cfg["cumjump"] or 0}', f'{cfg["taper"] or 0}', cfg['rule']]
@@ -393,7 +399,8 @@ def reference(work, name, sub, ch, tmp, stiff_cache, stiff_dir=None):
         plam=TEST_PLAM if cfg['prob'] == 'empirical' and not cfg['post'] else None,
         ds_bend_charged=1.0 if cfg['dsb'] is None else cfg['dsb'], runlen=int(cfg['runlen']),
         jump_points=cfg['jpts'], maxpath=cfg['maxpath'], slip=cfg['slip'], pfloor=cfg['pfloor'], bend_tol=cfg['bendtol'],
-        ds_cap=cfg['dscap'], ds_exact=ds_exact_file(work, tmp, float(cfg['dscap']), cfg['wshare']) if cfg['dscap'] else None,
+        ds_cap=cfg['dscap'], ds_exact=ds_exact_file(work, tmp, float(cfg['dscap']), cfg['wshare'], bool(cfg['dscapall'])) if cfg['dscap'] else None,
+        ds_cap_all=bool(cfg['dscapall']),
         w_share=cfg['wshare'] or 'component', leastjump=bool(cfg['leastjump']),
         land_room=bool(cfg['landroom']), ljdirect=bool(cfg['ljdirect']), plus_closest=bool(cfg['plusclosest']),
         from_start=cfg['fsorder'] if cfg['fromstart'] else False,

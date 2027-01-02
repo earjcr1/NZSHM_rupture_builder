@@ -56,7 +56,7 @@ class Reference:
                  selectall=False, widths=None, width_mode='total', prob='relative', areas=None,
                  pm0=0.87, pdsig=8.75, pnodes=None, posterior=None, plam=None, jumps_on_traces=True, ds_bend_charged=1.0,
                  gaps_any_mechanism=True, runlen=False, jump_points='edge_midpoints', maxpath=None, slip='unit', pfloor=None,
-                 bend_tol=None, ds_cap=None, ds_exact=None, w_share='component', leastjump=False,
+                 bend_tol=None, ds_cap=None, ds_exact=None, w_share='component', leastjump=False, ds_cap_all=False,
                  land_room=False, ljdirect=False, plus_closest=False, from_start=False, fs_exact=None, budget_by='trace', fs_pool=False,
                  fs_pmax=False, walk_check='off', jump_land=False):
         W = self.W = Work(work, subset, stiff_dir)
@@ -502,8 +502,14 @@ class Reference:
         # ds_exact's exact one wherever it gives it and (1 - w) near.csv's is over the cap, required within (1 - w) sqrt 2
         # over it), steps and gaps alike, at most ds_cap km: the candidates over it left out before 'bestpair' chooses;
         # every other's q as without the cap.
+        # ds_cap_all (2027-01-02, the user's test, CAP_STRIKE_SLIP; Build's -Ddscapall): the cap on every jump's whole
+        # closest 3D approach, whatever the departing subsection's mechanism (strike-slip, dip-slip and oblique alike):
+        # (1 - w) taken as 1.
         # self.nx: the exposures per rupture
         self.ds_cap = float(ds_cap or 0)
+        self.ds_cap_all = bool(ds_cap_all)
+        if self.ds_cap_all and not self.ds_cap:
+            raise ValueError('ds_cap_all: only with ds_cap, the cap it applies to every jump')
         self.nx = 5
         if self.ds_cap:
             if not (self.ds_cap > 0 and math.isfinite(self.ds_cap)):
@@ -523,7 +529,7 @@ class Reference:
             self.counts['dscap_left'] = self.counts['dscap_left90'] = 0
             for key in list(self.cand):
                 s = key[0]
-                v = 1 - self.wss[s]   # the departing subsection's dip-slip share
+                v = 1.0 if self.ds_cap_all else 1 - self.wss[s]   # the departing subsection's dip-slip share (ds_cap_all: the whole jump)
                 keep = []
                 for q, ((j, e), d3m) in enumerate(zip(self.cand[key], self.cand3[key])):
                     grid = d3m / 1000.0

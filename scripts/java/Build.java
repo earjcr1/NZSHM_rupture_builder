@@ -164,6 +164,9 @@
 // the exact one wherever exact_dist3.py's csv (-Ddscapexact: i,j,grid_km,exact_km) gives it and (1 - w) near.csv's is over
 // the cap: there, every pair near.csv could put either side of it. Within (1 - w) sqrt(2) km over the cap it is required.
 // Only candidates are left out, so P, its exposures and -Dpfloor are as without the cap. -Ddscap 0 (the default): off
+// -Ddscapall (2027-01-02, the user's test, CAP_STRIKE_SLIP): the cap on every jump's whole closest 3D approach, whatever
+// the departing subsection's mechanism (strike-slip and oblique included), in place of its dip-slip part: (1 - w) taken
+// as 1 throughout. With -Ddscap only
 // TOL (2026-12-07, the user's choice 0.15 km): one mapping tolerance for both the junction test and NOINDIRECT: closer than this,
 // two surfaces or edges are taken as continuous (exact distances from exact_geometry.py, not OpenSHA's 1 km grid).
 // CONNECTION 'beststress' (option 4): at each jump, per landing fault, only the subsection with the highest model 1 pooled
@@ -240,6 +243,8 @@ public class Build {
   // the exact 3D distances where near.csv's could not decide
   static final double DSCAP = Double.parseDouble(System.getProperty("dscap", "0"));
   static final String DSEXACT = System.getProperty("dscapexact");
+  // -Ddscapall (2027-01-02, the user's test): the cap on every jump's whole 3D distance, whatever the mechanism (DIP-SLIP CAP above)
+  static final boolean DSCAPALL = Boolean.getBoolean("dscapall");
   // -Dleastjump (2026-12-22, the user's choice, "least jumping"; part of no indirect paths, under 'bestpair'): a rupture may
   // not land on a subsection with more jumping than another route would need to reach it. A walk is a crossing whose traces come within
   // TOL in map view (candM 0). A walk route from a landing on j in direction e walks j's fault from j, crossing onto other
@@ -684,6 +689,7 @@ public class Build {
       if (PPOST == null) System.out.println("probability: empirical: "+f+"; lamSS "+ELAM[0][0]+" km, lamDS "+ELAM[1][0]+" km, lamBend "+ELAM[2][0]+" deg, lamGap "+ELAM[3][0]+" km");
       else System.out.println("probability: empirical: "+f+"; its mean over the length scales' posterior ("+new File(PPOST).getName()+": "
           +ELAM[0].length+", "+ELAM[1].length+", "+ELAM[2].length+", "+ELAM[3].length+" rows; medians "+String.format("%.4g km, %.4g km, %.4g deg, %.4g km", emedian(0), emedian(1), emedian(2), emedian(3))+")"); }
+    if (DSCAPALL && DSCAP == 0) throw new IllegalArgumentException("-Ddscapall: only with -Ddscap, the cap it applies to every jump");
     if (DSCAP != 0) setupDsCap();   // (after the gap shares and the rakes' w, setupEmpirical's; before any plan)
     if (!BENDMAP && !BENDTOL.equals("none")) throw new IllegalArgumentException("-Dbendtol "+BENDTOL+": 'none' or 'mapping'");
     if (BENDMAP && !(PEMP && CONNECTION.equals("bestpair")))
@@ -962,7 +968,7 @@ public class Build {
         int i = Integer.parseInt(t[0]), j = Integer.parseInt(t[1]); double x = Double.parseDouble(t[3]);
         ex.put((long)i*n+j, x); ex.put((long)j*n+i, x); } }
     long left = 0, left90 = 0, exact = 0, exactIn = 0, all = 0;
-    for (int s=0;s<n;s++) { double v = 1 - WSS[s];   // the departing subsection's dip-slip share
+    for (int s=0;s<n;s++) { double v = DSCAPALL ? 1 : 1 - WSS[s];   // the departing subsection's dip-slip share (-Ddscapall: 1, the whole jump)
       for (int d=0;d<2;d++) { int[] cl = cand[s][d]; int k = cl.length/3;
         int[] f2 = new int[cl.length], m2 = new int[k], c32 = new int[k]; double[] g2 = new double[k]; int kk = 0;
         for (int q=0;q<cl.length;q+=3) { int j = cl[q]; all++;
@@ -974,7 +980,9 @@ public class Build {
           f2[3*kk] = cl[q]; f2[3*kk+1] = cl[q+1]; f2[3*kk+2] = cl[q+2]; m2[kk] = candM[s][d][q/3]; c32[kk] = cand3[s][d][q/3]; g2[kk] = candG[s][d][q/3]; kk++; }
         cand[s][d] = Arrays.copyOf(f2, 3*kk); candM[s][d] = Arrays.copyOf(m2, kk); cand3[s][d] = Arrays.copyOf(c32, kk);
         candG[s][d] = Arrays.copyOf(g2, kk); } }
-    System.out.printf("dip-slip cap (-Ddscap=%s): a jump's dip-slip part, (1 - w) times the closest 3D approach of its two subsections (steps and gaps alike), at most %s km: candidates over it left out before a fault's landing is chosen, every other's q as without the cap; of %d candidate landings, %d left out (%d of them rake +-90, w 0); exact 3D distances (%s) for the %d over it by near.csv's, %d of them within it%n",
+    if (DSCAPALL) System.out.printf("dip-slip cap (-Ddscap=%s) on every jump (-Ddscapall): the closest 3D approach of its two subsections (steps and gaps alike), whatever the departing subsection's mechanism, at most %s km: candidates over it left out before a fault's landing is chosen, every other's q as without the cap; of %d candidate landings, %d left out (%d of them rake +-90, w 0); exact 3D distances (%s) for the %d over it by near.csv's, %d of them within it%n",
+        DSCAP, DSCAP, all, left, left90, new File(DSEXACT).getName(), exact, exactIn);
+    else System.out.printf("dip-slip cap (-Ddscap=%s): a jump's dip-slip part, (1 - w) times the closest 3D approach of its two subsections (steps and gaps alike), at most %s km: candidates over it left out before a fault's landing is chosen, every other's q as without the cap; of %d candidate landings, %d left out (%d of them rake +-90, w 0); exact 3D distances (%s) for the %d over it by near.csv's, %d of them within it%n",
         DSCAP, DSCAP, all, left, left90, new File(DSEXACT).getName(), exact, exactIn); }
   // the turn (degrees) from s's direction of travel (d) to j's (e): travel() and ang() as the candidate tests compute them
   static double turn(int s, int d, int j, int e) { return ang(travel(s, d), travel(j, e)); }

@@ -12,7 +12,7 @@
 // too large for memory; the histograms then use every rupture's values from FILE, the summary table's rows for the
 // primary set are FILE's (the whole set's), and the page says which parts come from the sample.
 // --extra-scalars FILE NAME (2027-01-02; RupScalars.java's output for another rupture set; not an OpenSHA option, and
-// repeatable): that set's values drawn in the histograms too (green, then orange), between the comparison set and
+// repeatable): that set's values drawn in the histograms too (red, then orange, lines), between the comparison set and
 // the primary; the rest of the report is unchanged.
 import java.awt.Color;
 import java.io.File;
@@ -36,8 +36,10 @@ import org.opensha.sha.earthquake.faultSysSolution.reports.plots.RupHistogramPlo
 import org.opensha.sha.earthquake.faultSysSolution.reports.plots.RupHistogramPlots.HistScalarValues;
 
 public class Report {
-  static final Color MAIN = Color.RED, COMP = Color.BLUE;   // OpenSHA's colours for the primary and comparison sets
-  static final Color[] EXTRA_C = {new Color(0, 150, 0), new Color(230, 120, 0)};   // --extra-scalars sets, in order
+  // (2027-01-02, the user's choice) the primary set blue, the comparison set black, the --extra-scalars sets red, then
+  // orange (OpenSHA's: red and blue; the extra sets green then orange before)
+  static final Color MAIN = new Color(0, 96, 192), COMP = Color.BLACK;
+  static final Color[] EXTRA_C = {new Color(228, 15, 15), new Color(230, 120, 0)};   // --extra-scalars sets, in order
   static final List<String> EXTRA_NAMES = new ArrayList<>(); static final List<Map<String, double[]>> EXTRA = new ArrayList<>();
 
   static Map<String, double[]> FULL = null;     // --full-scalars: every rupture's values, by HistScalar name
@@ -111,12 +113,16 @@ public class Report {
   }
 
   // ---------- drawing ----------
-  static class Series { String name; HistogramFunction h; Color c; Series(String n, HistogramFunction h, Color c) { name = n; this.h = h; this.c = c; } }
+  // bars: translucent bars under the outline (2027-01-02, the user's choice: the primary set only; the comparison and
+  // --extra-scalars sets as lines; every set before)
+  static class Series { String name; HistogramFunction h; Color c; boolean bars;
+    Series(String n, HistogramFunction h, Color c, boolean bars) { name = n; this.h = h; this.c = c; this.bars = bars; } }
 
-  /** One panel of overlaid histograms: translucent bars with a solid outline per set. x of h is log10 when logX. */
+  /** One panel of overlaid histograms: a solid outline per set, over translucent bars where the set has them. x of h is log10 when logX. */
   static PlotSpec overlaySpec(List<Series> ss, String title, String xLabel, String yLabel, boolean logX) {
     List<XY_DataSet> funcs = new ArrayList<>(); List<PlotCurveCharacterstics> chars = new ArrayList<>();
     for (Series s : ss) {
+      if (!s.bars) continue;
       DefaultXY_DataSet bars = new DefaultXY_DataSet(); bars.setName(null);
       for (int i = 0; i < s.h.size(); i++) bars.set(logX ? Math.pow(10, s.h.getX(i)) : s.h.getX(i), s.h.getY(i));
       funcs.add(bars); chars.add(new PlotCurveCharacterstics(PlotLineType.HISTOGRAM, 1f, new Color(s.c.getRed(), s.c.getGreen(), s.c.getBlue(), 70)));
@@ -197,10 +203,10 @@ public class Report {
           double[] v = j == 0 ? Cv : P; HistogramFunction h = sc.getHistogram(track);
           for (double x : v) h.add(bin(h, x, logX), 1d);
           scale(h, 1d/v.length);
-          ss.add(new Series(label(j == 0 ? meta.comparison.name : meta.primary.name, v.length, "ruptures"), h, j == 0 ? COMP : MAIN));
+          ss.add(new Series(label(j == 0 ? meta.comparison.name : meta.primary.name, v.length, "ruptures"), h, j == 0 ? COMP : MAIN, !(comp && j == 0)));
           if (j == 0 || !comp) for (int e = 0; e < Ev.size(); e++) {   // the extra sets, after the comparison (before the primary)
             HistogramFunction he = sc.getHistogram(track); for (double x : Ev.get(e)) he.add(bin(he, x, logX), 1d);
-            scale(he, 1d/Ev.get(e).length); ss.add(new Series(label(En.get(e), Ev.get(e).length, "ruptures"), he, Ec.get(e)));
+            scale(he, 1d/Ev.get(e).length); ss.add(new Series(label(En.get(e), Ev.get(e).length, "ruptures"), he, Ec.get(e), false));
           }
         }
         drawOverlay(res, pre, ss, sc.getName()+" Histogram", sc.getxAxisLabel(), "Fraction of ruptures", logX, ss.get(0).h);
